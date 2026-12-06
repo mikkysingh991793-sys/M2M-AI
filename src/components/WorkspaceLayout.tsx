@@ -182,7 +182,7 @@ export function WorkspaceLayout({
 
         <div>
           <p className="px-2 mb-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            All 12 AI Tools
+            All {AI_TOOLS.length} AI Tools
           </p>
           <div className="space-y-0.5">
             {filteredTools.map((tool) => {

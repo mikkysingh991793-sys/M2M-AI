@@ -39,6 +39,7 @@ import { StudyVisualPanel } from '../components/StudyVisualPanel';
 import { YouTubeVideoPlayerPanel } from '../components/YouTubeVideoPlayerPanel';
 import { ImageStudioPanel } from '../components/ImageStudioPanel';
 import { UltronAssistantWorkspace } from '../components/UltronAssistantWorkspace';
+import { WebBrowserWorkspace } from '../components/WebBrowserWorkspace';
 import {
   AttachmentPreviewBar,
   MultimodalActionBar,
@@ -995,7 +996,7 @@ export function ToolWorkspacePage({
                     ))}
                   </div>
                 )}
-                {tool.id !== 'voice' && tool.id !== 'image' && tool.id !== 'ultron' && (
+                {tool.id !== 'voice' && tool.id !== 'image' && tool.id !== 'ultron' && tool.id !== 'browser' && (
                   <div className="flex items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
                     <button
                       type="button"
@@ -1042,7 +1043,7 @@ export function ToolWorkspacePage({
                     <span>Talk Live</span>
                   </button>
                 )}
-                {tool.id !== 'image' && tool.id !== 'ultron' && (
+                {tool.id !== 'image' && tool.id !== 'ultron' && tool.id !== 'browser' && (
                   <>
                     <button
                       type="button"
@@ -1098,6 +1099,8 @@ export function ToolWorkspacePage({
           />
         ) : tool.id === 'ultron' ? (
           <UltronAssistantWorkspace />
+        ) : tool.id === 'browser' ? (
+          <WebBrowserWorkspace />
         ) : tool.engineStatus === 'integration_pending' ? (
           <div className="flex-1 overflow-y-auto p-4 sm:p-8">
             <div className="max-w-3xl mx-auto space-y-6">
@@ -1773,7 +1776,7 @@ export function ToolWorkspacePage({
       </div>
 
       {/* Right Conversation History Panel (Text Tools) */}
-      {tool.engineStatus === 'active' && tool.id !== 'image' && tool.id !== 'ultron' && (
+      {tool.engineStatus === 'active' && tool.id !== 'image' && tool.id !== 'ultron' && tool.id !== 'browser' && (
         <aside
           className={`${
             historyOpen

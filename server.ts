@@ -32,6 +32,13 @@ import {
   fetchYouTubePublicData,
   searchYouTubeVideos,
 } from './server/services/youtubeService.ts';
+import { inspectWebPage } from './server/services/webBrowserService.ts';
+import {
+  createBrowserProxySession,
+  destroyBrowserProxySession,
+  handleBrowserProxyRequest,
+  updateBrowserProxySessionUa,
+} from './server/services/browserProxyService.ts';
 import {
   validateAiRequest,
   validateAttachmentsInput,
@@ -67,6 +74,21 @@ async function bootstrap() {
         return;
       }
       res.json({ received: true });
+    }
+  );
+
+  // In-App Browser Proxy route must receive raw unparsed request bodies before express.json()
+  const browserProxyRateLimiter = createRateLimiter({
+    windowMs: 60 * 1000,
+    maxRequests: 400,
+    prefix: 'browser_proxy',
+  });
+  app.all(
+    '/api/browser/p',
+    browserProxyRateLimiter,
+    express.raw({ type: '*/*', limit: '5mb' }),
+    (req, res) => {
+      void handleBrowserProxyRequest(req, res);
     }
   );
 
@@ -394,6 +416,51 @@ async function bootstrap() {
       const message = error instanceof Error ? error.message : 'Unable to search YouTube videos.';
       res.status(500).json({ error: message });
     }
+  });
+
+  // SSRF-hardened Web Page & Video Embed Inspector for Integrated Browser
+  app.get('/api/browser/inspect', aiRateLimiter, async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!rawUrl || rawUrl.length > 2000) {
+      res.status(400).json({ error: 'Please provide a valid http:// or https:// web URL.' });
+      return;
+    }
+
+    try {
+      const inspected = await inspectWebPage(rawUrl);
+      res.json(inspected);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to inspect web page.';
+      res.status(400).json({ error: message });
+    }
+  });
+
+  // In-App Browser isolated Cookie Jar session management (Regular vs Incognito)
+  app.post('/api/browser/session', aiRateLimiter, (req, res) => {
+    const body = (req.body || {}) as { isIncognito?: unknown; uaMode?: unknown };
+    const isIncognito = Boolean(body.isIncognito);
+    const uaMode = body.uaMode === 'desktop' ? 'desktop' : 'mobile';
+    res.json(createBrowserProxySession(isIncognito, uaMode));
+  });
+
+  app.patch('/api/browser/session', aiRateLimiter, (req, res) => {
+    const body = (req.body || {}) as { sessionId?: unknown; sig?: unknown; uaMode?: unknown };
+    const sessionId = typeof body.sessionId === 'string' ? body.sessionId : '';
+    const sig = typeof body.sig === 'string' ? body.sig : '';
+    const uaMode = body.uaMode === 'desktop' ? 'desktop' : 'mobile';
+    const ok = updateBrowserProxySessionUa(sessionId, sig, uaMode);
+    if (!ok) {
+      res.status(404).json({ error: 'Browser session not found.' });
+      return;
+    }
+    res.json({ ok: true, uaMode });
+  });
+
+  app.delete('/api/browser/session', (req, res) => {
+    const sessionId = typeof req.query.ctx === 'string' ? req.query.ctx : '';
+    const sig = typeof req.query.sig === 'string' ? req.query.sig : '';
+    const removed = destroyBrowserProxySession(sessionId, sig);
+    res.json({ ok: removed });
   });
 
   // Issue authenticated pairing code for connecting Python Desktop + ADB Phone Agent or mobile devices

@@ -19,7 +19,8 @@ export interface AiToolDefinition {
     | 'translation'
     | 'social'
     | 'voice'
-    | 'ultron';
+    | 'ultron'
+    | 'browser';
   index: string;
   name: string;
   shortName: string;
@@ -478,6 +479,21 @@ export const AI_TOOLS: AiToolDefinition[] = [
     ],
     options: [],
   },
+  {
+    id: 'browser',
+    index: '13',
+    name: 'Web Browser & Video Player',
+    shortName: 'Browser',
+    category: 'creative',
+    categoryLabel: 'Browser & Media',
+    engineStatus: 'active',
+    engineLabel: 'Tabs, Windows, Incognito & Player Active',
+    description:
+      'Multi-window, multi-tab web browser with Incognito mode, browsing history, bookmarks, social embeds (Instagram, Facebook, TikTok, YouTube), and an integrated HTML5 video player.',
+    placeholder: 'Enter website URL (instagram.com, facebook.com, tiktok.com) or video link...',
+    starterPrompts: [],
+    options: [],
+  },
 ];
 
 export interface SubscriptionPlanSpec {
@@ -500,10 +516,10 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlanSpec[] = [
     monthlyUsd: 0,
     annualMonthlyUsd: 0,
     dailyLimit: 25,
-    summary: 'Explore all 12 AI workspaces including Free Image Studio, Live Voice & ULTRON.',
+    summary: 'Explore all 13 AI workspaces including Web Browser, Free Image Studio, Live Voice & ULTRON.',
     specs: [
       '25 AI requests per day',
-      'All 12 active AI tools including Free Image Studio',
+      'All 13 active AI tools including Web Browser & Video Player',
       'Live Research Chat, YouTube Player & ULTRON Voice OS',
       'Saved cloud conversation history',
       'Standard response speed',

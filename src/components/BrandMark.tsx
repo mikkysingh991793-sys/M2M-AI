@@ -4,6 +4,7 @@ import {
   Cpu,
   FileSpreadsheet,
   Film,
+  Globe,
   GraduationCap,
   Image as ImageIcon,
   Languages,
@@ -81,5 +82,7 @@ export function ToolIcon({
       return <Mic className={className} />;
     case 'ultron':
       return <Cpu className={className} />;
+    case 'browser':
+      return <Globe className={className} />;
   }
 }
