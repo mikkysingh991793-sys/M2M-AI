@@ -1,0 +1,6 @@
+{
+  "name": "M2M AI",
+  "description": "One Platform. Every AI Tool. Worldwide multi-tool AI SaaS workspace powered by Gemini.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

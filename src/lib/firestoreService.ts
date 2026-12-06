@@ -1,0 +1,1177 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+  writeBatch,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import { db } from './firebase';
+import { handleFirestoreError, OperationType } from './firestoreErrors';
+
+export type UserRole = 'user' | 'admin';
+export type PlanTier = 'free' | 'pro' | 'enterprise';
+
+export interface UserProfile {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: UserRole;
+  plan: PlanTier;
+  dailyLimit: number;
+  requestsToday: number;
+  totalRequests: number;
+  lastRequestDate: string;
+  activeSubscriptionId?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface ConversationRecord {
+  id: string;
+  userId: string;
+  toolId: string;
+  title: string;
+  messageCount: number;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface ChatMessageRecord {
+  id: string;
+  userId: string;
+  role: 'user' | 'assistant';
+  content: string;
+  model: string;
+  createdAt?: Timestamp;
+}
+
+export interface UsageLogRecord {
+  id: string;
+  userId: string;
+  toolId: string;
+  model: string;
+  status: 'success' | 'rate_limited' | 'error' | 'pending_integration';
+  promptChars: number;
+  responseChars: number;
+  createdAt?: Timestamp;
+}
+
+export type SubscriptionStatus = 'active' | 'pending_payment' | 'payment_submitted' | 'canceled';
+export type SubscriptionProvider =
+  | 'free_tier'
+  | 'stripe_pending'
+  | 'paypal'
+  | 'wise'
+  | 'payoneer'
+  | 'upi'
+  | 'phonepe'
+  | 'gpay'
+  | 'amazon_pay'
+  | 'bank_transfer'
+  | 'admin_granted';
+
+export interface SubscriptionRecord {
+  id: string;
+  userId: string;
+  plan: PlanTier;
+  billingCycle: 'monthly' | 'annual';
+  countryCode?: string;
+  currency?: string;
+  amount?: number;
+  paymentMethod?: string;
+  paymentReference?: string;
+  status: SubscriptionStatus;
+  provider: SubscriptionProvider;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface ContactMessageRecord {
+  id: string;
+  name: string;
+  email: string;
+  subject: string;
+  message: string;
+  createdAt?: Timestamp;
+}
+
+export interface YoutubeSearchHistoryItem {
+  id: string;
+  userId: string;
+  query: string;
+  category: string;
+  resultCount: number;
+  searchedAt?: Timestamp;
+  createdAt?: Timestamp;
+}
+
+export interface YoutubeWatchHistoryItem {
+  videoId: string;
+  userId: string;
+  title: string;
+  channelName: string;
+  thumbnailUrl: string;
+  canonicalUrl: string;
+  durationText: string;
+  lastPositionSeconds: number;
+  watchCount: number;
+  watchedAt?: Timestamp;
+  createdAt?: Timestamp;
+}
+
+export interface MerchantSettings {
+  merchantName: string;
+  upiId: string;
+  paypalLink: string;
+  wiseLink: string;
+  payoneerHandle: string;
+  amazonPayId: string;
+  bankDetails: string;
+  customQrUrl: string;
+  autoActivatePayments: boolean;
+  updatedAt?: Timestamp;
+}
+
+export const DEFAULT_MERCHANT_SETTINGS: MerchantSettings = {
+  merchantName: 'M2M AI',
+  upiId: '',
+  paypalLink: '',
+  wiseLink: '',
+  payoneerHandle: '',
+  amazonPayId: '',
+  bankDetails: '',
+  customQrUrl: '',
+  autoActivatePayments: true,
+};
+
+export const BOOTSTRAP_ADMIN_EMAIL = 'mikkysingh991793@gmail.com';
+
+export function getTodayUtcDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export function generateSafeId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 10);
+  const ts = Date.now().toString(36);
+  return `${prefix}_${ts}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+}
+
+export async function ensureUserProfile(params: {
+  uid: string;
+  email: string;
+  displayName: string;
+}): Promise<UserProfile> {
+  const path = `users/${params.uid}`;
+  try {
+    const ref = doc(db, 'users', params.uid);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      return snap.data() as UserProfile;
+    }
+
+    const isBootstrapAdmin =
+      params.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
+    const today = getTodayUtcDate();
+
+    const payload = {
+      uid: params.uid,
+      email: params.email.slice(0, 200),
+      displayName: (params.displayName || params.email.split('@')[0] || 'M2M User').slice(0, 120),
+      role: (isBootstrapAdmin ? 'admin' : 'user') as UserRole,
+      plan: (isBootstrapAdmin ? 'enterprise' : 'free') as PlanTier,
+      dailyLimit: isBootstrapAdmin ? 100000 : 25,
+      requestsToday: 0,
+      totalRequests: 0,
+      lastRequestDate: today,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    await setDoc(ref, payload);
+    const createdSnap = await getDoc(ref);
+    return createdSnap.data() as UserProfile;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeToUserProfile(
+  uid: string,
+  onData: (profile: UserProfile | null) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const path = `users/${uid}`;
+  return onSnapshot(
+    doc(db, 'users', uid),
+    (snapshot) => {
+      onData(snapshot.exists() ? (snapshot.data() as UserProfile) : null);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function updateDisplayName(uid: string, displayName: string): Promise<void> {
+  const path = `users/${uid}`;
+  const clean = displayName.trim().slice(0, 120);
+  if (!clean) throw new Error('Display name cannot be empty.');
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      displayName: clean,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function recordUserUsageIncrement(profile: UserProfile): Promise<void> {
+  const path = `users/${profile.uid}`;
+  const today = getTodayUtcDate();
+  const nextRequestsToday =
+    profile.lastRequestDate === today ? profile.requestsToday + 1 : 1;
+
+  if (nextRequestsToday > profile.dailyLimit) {
+    throw new Error('Daily usage limit reached for your current plan.');
+  }
+
+  try {
+    await updateDoc(doc(db, 'users', profile.uid), {
+      requestsToday: nextRequestsToday,
+      totalRequests: profile.totalRequests + 1,
+      lastRequestDate: today,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function createConversation(params: {
+  userId: string;
+  toolId: string;
+  title: string;
+}): Promise<string> {
+  const id = generateSafeId('conv');
+  const path = `conversations/${id}`;
+  try {
+    await setDoc(doc(db, 'conversations', id), {
+      id,
+      userId: params.userId,
+      toolId: params.toolId,
+      title: params.title.trim().slice(0, 160) || 'New Session',
+      messageCount: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function appendMessageToConversation(params: {
+  conversationId: string;
+  userId: string;
+  role: 'user' | 'assistant';
+  content: string;
+  model: string;
+  nextMessageCount: number;
+  updatedTitle?: string;
+}): Promise<string> {
+  const msgId = generateSafeId('msg');
+  const msgPath = `conversations/${params.conversationId}/messages/${msgId}`;
+  const convPath = `conversations/${params.conversationId}`;
+  const truncatedContent = params.content.slice(0, 32000);
+
+  try {
+    await setDoc(doc(db, 'conversations', params.conversationId, 'messages', msgId), {
+      id: msgId,
+      userId: params.userId,
+      role: params.role,
+      content: truncatedContent,
+      model: params.model.slice(0, 80),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, msgPath);
+  }
+
+  try {
+    const updatePayload: Record<string, unknown> = {
+      messageCount: params.nextMessageCount,
+      updatedAt: serverTimestamp(),
+    };
+    if (params.updatedTitle) {
+      updatePayload.title = params.updatedTitle.trim().slice(0, 160);
+    }
+    await updateDoc(doc(db, 'conversations', params.conversationId), updatePayload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, convPath);
+  }
+
+  return msgId;
+}
+
+export function subscribeToUserConversations(
+  userId: string,
+  toolId: string | null,
+  onData: (items: ConversationRecord[]) => void
+): Unsubscribe {
+  const path = 'conversations';
+  const baseQuery = toolId
+    ? query(
+        collection(db, 'conversations'),
+        where('userId', '==', userId),
+        where('toolId', '==', toolId),
+        orderBy('updatedAt', 'desc'),
+        limit(30)
+      )
+    : query(
+        collection(db, 'conversations'),
+        where('userId', '==', userId),
+        orderBy('updatedAt', 'desc'),
+        limit(40)
+      );
+
+  return onSnapshot(
+    baseQuery,
+    (snapshot) => {
+      onData(snapshot.docs.map((d) => d.data() as ConversationRecord));
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeToConversationMessages(
+  conversationId: string,
+  userId: string,
+  onData: (messages: ChatMessageRecord[]) => void
+): Unsubscribe {
+  const path = `conversations/${conversationId}/messages`;
+  const q = query(
+    collection(db, 'conversations', conversationId, 'messages'),
+    where('userId', '==', userId),
+    orderBy('createdAt', 'asc'),
+    limit(200)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      onData(snapshot.docs.map((d) => d.data() as ChatMessageRecord));
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function clearConversationMessages(
+  conversationId: string,
+  userId: string
+): Promise<void> {
+  const path = `conversations/${conversationId}/messages`;
+  try {
+    const q = query(
+      collection(db, 'conversations', conversationId, 'messages'),
+      where('userId', '==', userId)
+    );
+    const snap = await getDocs(q);
+    await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
+    await deleteDoc(doc(db, 'conversations', conversationId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteMessagesByIds(
+  conversationId: string,
+  messageIds: string[]
+): Promise<void> {
+  if (messageIds.length === 0) return;
+  const path = `conversations/${conversationId}/messages`;
+  try {
+    await Promise.all(
+      messageIds.map((id) => deleteDoc(doc(db, 'conversations', conversationId, 'messages', id)))
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+const VALID_USAGE_TOOL_IDS = new Set([
+  'chat',
+  'writing',
+  'image',
+  'video',
+  'coding',
+  'business',
+  'excel',
+  'study',
+  'translation',
+  'social',
+  'voice',
+  'ultron',
+]);
+
+const VALID_USAGE_STATUSES = new Set([
+  'success',
+  'rate_limited',
+  'error',
+  'pending_integration',
+]);
+
+export async function createUsageLog(params: {
+  userId: string;
+  toolId: string;
+  model: string;
+  status: 'success' | 'rate_limited' | 'error' | 'pending_integration';
+  promptChars: number;
+  responseChars: number;
+}): Promise<void> {
+  if (!params.userId) return;
+  const id = generateSafeId('log');
+  const path = `usageLogs/${id}`;
+  const safeToolId = VALID_USAGE_TOOL_IDS.has(params.toolId) ? params.toolId : 'chat';
+  const safeModel =
+    (params.model || 'gemini-4-hydrogen').replace(/\s+/g, ' ').trim().slice(0, 80) ||
+    'gemini-4-hydrogen';
+  const safeStatus = VALID_USAGE_STATUSES.has(params.status) ? params.status : 'error';
+  const safePromptChars = Math.max(
+    0,
+    Math.min(100000, Math.trunc(Number(params.promptChars) || 0))
+  );
+  const safeResponseChars = Math.max(
+    0,
+    Math.min(100000, Math.trunc(Number(params.responseChars) || 0))
+  );
+
+  try {
+    await setDoc(doc(db, 'usageLogs', id), {
+      userId: params.userId,
+      toolId: safeToolId,
+      model: safeModel,
+      status: safeStatus,
+      promptChars: safePromptChars,
+      responseChars: safeResponseChars,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export function subscribeToUserUsageLogs(
+  userId: string,
+  onData: (logs: UsageLogRecord[]) => void
+): Unsubscribe {
+  const path = 'usageLogs';
+  const q = query(
+    collection(db, 'usageLogs'),
+    where('userId', '==', userId),
+    orderBy('createdAt', 'desc'),
+    limit(25)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      onData(
+        snapshot.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<UsageLogRecord, 'id'>),
+        }))
+      );
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function createSubscriptionIntent(params: {
+  userId: string;
+  plan: PlanTier;
+  billingCycle: 'monthly' | 'annual';
+  countryCode?: string;
+  currency?: string;
+  amount?: number;
+  paymentMethod?:
+    | 'free_tier'
+    | 'stripe_card'
+    | 'paypal'
+    | 'wise'
+    | 'payoneer'
+    | 'upi'
+    | 'phonepe'
+    | 'gpay'
+    | 'amazon_pay'
+    | 'bank_transfer';
+  paymentReference?: string;
+  status?: SubscriptionStatus;
+  provider?: SubscriptionProvider;
+}): Promise<string> {
+  const id = generateSafeId('sub');
+  const path = `subscriptions/${id}`;
+  const isFree = params.plan === 'free';
+  const cleanCountry = (params.countryCode || 'US')
+    .toUpperCase()
+    .replace(/[^A-Z]/g, '')
+    .slice(0, 10) || 'US';
+  const cleanCurrency = (params.currency || 'USD')
+    .toUpperCase()
+    .replace(/[^A-Z]/g, '')
+    .slice(0, 5) || 'USD';
+  const safeAmount = isFree
+    ? 0
+    : Math.max(0.01, Math.min(10000000, Number(params.amount) || 0));
+  const cleanRef = isFree
+    ? ''
+    : (params.paymentReference || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120);
+  const resolvedMethod = isFree ? 'free_tier' : params.paymentMethod || 'stripe_card';
+  const resolvedProvider: SubscriptionProvider = isFree
+    ? 'free_tier'
+    : params.provider ||
+      (resolvedMethod === 'stripe_card' ? 'stripe_pending' : resolvedMethod);
+  const resolvedStatus: SubscriptionStatus = isFree
+    ? 'active'
+    : params.status || (cleanRef.length >= 3 ? 'payment_submitted' : 'pending_payment');
+
+  try {
+    await setDoc(doc(db, 'subscriptions', id), {
+      userId: params.userId,
+      plan: params.plan,
+      billingCycle: params.billingCycle,
+      countryCode: cleanCountry.length >= 2 ? cleanCountry : 'US',
+      currency: cleanCurrency.length >= 3 ? cleanCurrency : 'USD',
+      amount: safeAmount,
+      paymentMethod: resolvedMethod,
+      paymentReference: cleanRef,
+      status: resolvedStatus,
+      provider: resolvedProvider,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export function subscribeToUserSubscriptions(
+  userId: string,
+  onData: (subs: SubscriptionRecord[]) => void
+): Unsubscribe {
+  const path = 'subscriptions';
+  const q = query(
+    collection(db, 'subscriptions'),
+    where('userId', '==', userId),
+    orderBy('createdAt', 'desc'),
+    limit(15)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      onData(
+        snapshot.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<SubscriptionRecord, 'id'>),
+        }))
+      );
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function getMerchantSettings(): Promise<MerchantSettings> {
+  try {
+    const snap = await getDoc(doc(db, 'merchantSettings', 'public'));
+    if (!snap.exists()) {
+      return { ...DEFAULT_MERCHANT_SETTINGS };
+    }
+    return {
+      ...DEFAULT_MERCHANT_SETTINGS,
+      ...(snap.data() as Partial<MerchantSettings>),
+    };
+  } catch {
+    return { ...DEFAULT_MERCHANT_SETTINGS };
+  }
+}
+
+export function subscribeToMerchantSettings(
+  onData: (settings: MerchantSettings, configured: boolean) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'merchantSettings', 'public'),
+    (snapshot) => {
+      if (!snapshot.exists()) {
+        onData({ ...DEFAULT_MERCHANT_SETTINGS }, false);
+        return;
+      }
+      onData(
+        {
+          ...DEFAULT_MERCHANT_SETTINGS,
+          ...(snapshot.data() as Partial<MerchantSettings>),
+        },
+        true
+      );
+    },
+    () => {
+      onData({ ...DEFAULT_MERCHANT_SETTINGS }, false);
+    }
+  );
+}
+
+export async function adminSaveMerchantSettings(
+  input: Omit<MerchantSettings, 'updatedAt'>
+): Promise<void> {
+  const path = 'merchantSettings/public';
+  const payload = {
+    merchantName: input.merchantName.trim().slice(0, 120) || 'M2M AI',
+    upiId: input.upiId.trim().slice(0, 120),
+    paypalLink: input.paypalLink.trim().slice(0, 300),
+    wiseLink: input.wiseLink.trim().slice(0, 300),
+    payoneerHandle: input.payoneerHandle.trim().slice(0, 200),
+    amazonPayId: input.amazonPayId.trim().slice(0, 200),
+    bankDetails: input.bankDetails.trim().slice(0, 1000),
+    customQrUrl: input.customQrUrl.trim().slice(0, 500),
+    autoActivatePayments: Boolean(input.autoActivatePayments),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'merchantSettings', 'public'), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function activatePaidSubscriptionWithBatch(params: {
+  uid: string;
+  userRole: UserRole;
+  currentDailyLimit: number;
+  plan: 'pro' | 'enterprise';
+  billingCycle: 'monthly' | 'annual';
+  countryCode: string;
+  currency: string;
+  amount: number;
+  paymentMethod:
+    | 'stripe_card'
+    | 'paypal'
+    | 'wise'
+    | 'payoneer'
+    | 'upi'
+    | 'phonepe'
+    | 'gpay'
+    | 'amazon_pay'
+    | 'bank_transfer';
+  paymentReference: string;
+  provider?: SubscriptionProvider;
+}): Promise<{ subscriptionId: string; dailyLimit: number }> {
+  const subId = generateSafeId('sub');
+  const cleanCountry =
+    params.countryCode.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 10) || 'US';
+  const cleanCurrency =
+    params.currency.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5) || 'USD';
+  const safeAmount = Math.max(0.01, Math.min(10000000, Number(params.amount) || 0));
+  const cleanRef = params.paymentReference.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120);
+
+  if (cleanRef.length < 6) {
+    throw new Error('Transaction / UTR reference must be at least 6 characters for instant activation.');
+  }
+
+  const resolvedProvider: SubscriptionProvider =
+    params.provider ||
+    (params.paymentMethod === 'stripe_card' ? 'stripe_pending' : params.paymentMethod);
+
+  const planLimit = PLAN_DAILY_LIMIT_MAP[params.plan];
+  const nextDailyLimit =
+    params.userRole === 'admin' ? Math.max(params.currentDailyLimit, planLimit) : planLimit;
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'subscriptions', subId), {
+    userId: params.uid,
+    plan: params.plan,
+    billingCycle: params.billingCycle,
+    countryCode: cleanCountry.length >= 2 ? cleanCountry : 'US',
+    currency: cleanCurrency.length >= 3 ? cleanCurrency : 'USD',
+    amount: safeAmount,
+    paymentMethod: params.paymentMethod,
+    paymentReference: cleanRef,
+    status: 'active' as SubscriptionStatus,
+    provider: resolvedProvider,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.update(doc(db, 'users', params.uid), {
+    plan: params.plan,
+    dailyLimit: nextDailyLimit,
+    activeSubscriptionId: subId,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return { subscriptionId: subId, dailyLimit: nextDailyLimit };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${params.uid}`);
+  }
+}
+
+export async function cancelUserSubscriptionAnytime(params: {
+  uid: string;
+  userRole: UserRole;
+  currentDailyLimit: number;
+  subscriptionIdsToCancel: string[];
+  revertUserPlan: boolean;
+}): Promise<void> {
+  const batch = writeBatch(db);
+
+  for (const subId of params.subscriptionIdsToCancel) {
+    if (subId && /^[a-zA-Z0-9_-]{1,128}$/.test(subId)) {
+      batch.update(doc(db, 'subscriptions', subId), {
+        status: 'canceled' as SubscriptionStatus,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+
+  if (params.revertUserPlan) {
+    batch.update(doc(db, 'users', params.uid), {
+      plan: 'free' as PlanTier,
+      dailyLimit: params.userRole === 'admin' ? params.currentDailyLimit : 25,
+      activeSubscriptionId: '',
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${params.uid}`);
+  }
+}
+
+export async function submitContactMessage(params: {
+  name: string;
+  email: string;
+  subject: string;
+  message: string;
+}): Promise<void> {
+  const id = generateSafeId('contact');
+  const path = `contactMessages/${id}`;
+  try {
+    await setDoc(doc(db, 'contactMessages', id), {
+      name: params.name.trim().slice(0, 120),
+      email: params.email.trim().slice(0, 200),
+      subject: params.subject.trim().slice(0, 200),
+      message: params.message.trim().slice(0, 4000),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+// --- Admin Queries & Mutations ---
+
+export async function adminListAllUsers(): Promise<UserProfile[]> {
+  const path = 'users';
+  try {
+    const q = query(collection(db, 'users'), orderBy('createdAt', 'desc'), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as UserProfile);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function adminUpdateUserPlanAndRole(params: {
+  targetUid: string;
+  plan: PlanTier;
+  role: UserRole;
+  dailyLimit: number;
+}): Promise<void> {
+  const path = `users/${params.targetUid}`;
+  try {
+    await updateDoc(doc(db, 'users', params.targetUid), {
+      plan: params.plan,
+      role: params.role,
+      dailyLimit: params.dailyLimit,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminListRecentUsageLogs(): Promise<UsageLogRecord[]> {
+  const path = 'usageLogs';
+  try {
+    const q = query(collection(db, 'usageLogs'), orderBy('createdAt', 'desc'), limit(50));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<UsageLogRecord, 'id'>),
+    }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function adminListSubscriptions(): Promise<SubscriptionRecord[]> {
+  const path = 'subscriptions';
+  try {
+    const q = query(collection(db, 'subscriptions'), orderBy('createdAt', 'desc'), limit(50));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<SubscriptionRecord, 'id'>),
+    }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+const PLAN_DAILY_LIMIT_MAP: Record<PlanTier, number> = {
+  free: 25,
+  pro: 500,
+  enterprise: 5000,
+};
+
+export async function adminUpdateSubscriptionStatus(params: {
+  subscription: SubscriptionRecord;
+  status: SubscriptionStatus;
+  provider?: SubscriptionProvider;
+  upgradeUserAccount?: boolean;
+}): Promise<{ upgradedLimit?: number }> {
+  const sub = params.subscription;
+  const path = `subscriptions/${sub.id}`;
+  const resolvedProvider: SubscriptionProvider =
+    params.provider ||
+    (sub.provider === 'stripe_pending' ? 'admin_granted' : sub.provider || 'admin_granted');
+
+  try {
+    await updateDoc(doc(db, 'subscriptions', sub.id), {
+      countryCode: (sub.countryCode || 'US').toUpperCase(),
+      currency: (sub.currency || 'USD').toUpperCase(),
+      amount: typeof sub.amount === 'number' ? sub.amount : 0,
+      paymentMethod: sub.paymentMethod || 'stripe_card',
+      paymentReference: (sub.paymentReference || '').slice(0, 120),
+      status: params.status,
+      provider: resolvedProvider,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  if (params.upgradeUserAccount && params.status === 'active') {
+    const userPath = `users/${sub.userId}`;
+    try {
+      const userSnap = await getDoc(doc(db, 'users', sub.userId));
+      if (userSnap.exists()) {
+        const userData = userSnap.data() as UserProfile;
+        const targetLimit =
+          userData.role === 'admin'
+            ? Math.max(userData.dailyLimit, PLAN_DAILY_LIMIT_MAP[sub.plan])
+            : PLAN_DAILY_LIMIT_MAP[sub.plan];
+        await updateDoc(doc(db, 'users', sub.userId), {
+          plan: sub.plan,
+          role: userData.role,
+          dailyLimit: targetLimit,
+          activeSubscriptionId: sub.id,
+          updatedAt: serverTimestamp(),
+        });
+        return { upgradedLimit: targetLimit };
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, userPath);
+    }
+  } else if (params.status === 'canceled' && sub.status === 'active') {
+    const userPath = `users/${sub.userId}`;
+    try {
+      const userSnap = await getDoc(doc(db, 'users', sub.userId));
+      if (userSnap.exists()) {
+        const userData = userSnap.data() as UserProfile;
+        if (userData.activeSubscriptionId === sub.id || userData.plan === sub.plan) {
+          await updateDoc(doc(db, 'users', sub.userId), {
+            plan: 'free',
+            dailyLimit: userData.role === 'admin' ? userData.dailyLimit : 25,
+            activeSubscriptionId: '',
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, userPath);
+    }
+  }
+
+  return {};
+}
+
+export async function adminListContactMessages(): Promise<ContactMessageRecord[]> {
+  const path = 'contactMessages';
+  try {
+    const q = query(collection(db, 'contactMessages'), orderBy('createdAt', 'desc'), limit(50));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<ContactMessageRecord, 'id'>),
+    }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+// --- YouTube Search History & Watch History ---
+
+function buildYoutubeSearchId(rawQuery: string): string {
+  const normalized = rawQuery.replace(/\s+/g, ' ').trim().toLowerCase();
+  let hash = 2166136261;
+  for (let i = 0; i < normalized.length; i++) {
+    hash ^= normalized.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const hexHash = (hash >>> 0).toString(36);
+  const slug = normalized
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+  return `q_${slug || 'search'}_${hexHash}`.slice(0, 96);
+}
+
+export async function recordYoutubeSearchHistory(params: {
+  userId: string;
+  query: string;
+  category?: string;
+  resultCount?: number;
+}): Promise<void> {
+  const cleanQuery = params.query.replace(/\s+/g, ' ').trim().slice(0, 140);
+  if (!cleanQuery || !params.userId) return;
+
+  const searchId = buildYoutubeSearchId(cleanQuery);
+  const cleanCategory = (params.category || 'custom').trim().slice(0, 40);
+  const safeResultCount = Math.max(0, Math.min(50, Math.trunc(params.resultCount ?? 0)));
+  const path = `users/${params.userId}/youtubeSearchHistory/${searchId}`;
+  const ref = doc(db, 'users', params.userId, 'youtubeSearchHistory', searchId);
+
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      await updateDoc(ref, {
+        query: cleanQuery,
+        category: cleanCategory,
+        resultCount: safeResultCount,
+        searchedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: searchId,
+        userId: params.userId,
+        query: cleanQuery,
+        category: cleanCategory,
+        resultCount: safeResultCount,
+        searchedAt: serverTimestamp(),
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchYoutubeSearchHistory(
+  userId: string
+): Promise<YoutubeSearchHistoryItem[]> {
+  if (!userId) return [];
+  const path = `users/${userId}/youtubeSearchHistory`;
+  try {
+    const q = query(
+      collection(db, 'users', userId, 'youtubeSearchHistory'),
+      where('userId', '==', userId),
+      limit(40)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as YoutubeSearchHistoryItem)
+      .sort((a, b) => (b.searchedAt?.toMillis() ?? 0) - (a.searchedAt?.toMillis() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function deleteYoutubeSearchHistoryItem(
+  userId: string,
+  searchId: string
+): Promise<void> {
+  if (!userId || !/^[a-zA-Z0-9_-]{1,128}$/.test(searchId)) return;
+  const path = `users/${userId}/youtubeSearchHistory/${searchId}`;
+  try {
+    await deleteDoc(doc(db, 'users', userId, 'youtubeSearchHistory', searchId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function clearYoutubeSearchHistory(userId: string): Promise<void> {
+  if (!userId) return;
+  const path = `users/${userId}/youtubeSearchHistory`;
+  try {
+    const q = query(
+      collection(db, 'users', userId, 'youtubeSearchHistory'),
+      where('userId', '==', userId),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    if (snap.empty) return;
+    const batch = writeBatch(db);
+    snap.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function recordYoutubeWatchHistory(params: {
+  userId: string;
+  videoId: string;
+  title: string;
+  channelName?: string;
+  thumbnailUrl?: string;
+  canonicalUrl?: string;
+  durationText?: string;
+  lastPositionSeconds?: number;
+}): Promise<void> {
+  const cleanVideoId = params.videoId.trim();
+  if (!params.userId || !/^[a-zA-Z0-9_-]{1,32}$/.test(cleanVideoId)) return;
+
+  const cleanTitle =
+    params.title.replace(/\s+/g, ' ').trim().slice(0, 200) || `YouTube Video (${cleanVideoId})`;
+  const cleanChannel =
+    (params.channelName || '').replace(/\s+/g, ' ').trim().slice(0, 120) || 'YouTube';
+  const cleanThumbnail =
+    (params.thumbnailUrl || `https://i.ytimg.com/vi/${cleanVideoId}/hqdefault.jpg`)
+      .trim()
+      .slice(0, 400);
+  const cleanCanonical =
+    (params.canonicalUrl || `https://www.youtube.com/watch?v=${cleanVideoId}`)
+      .trim()
+      .slice(0, 200);
+  const cleanDuration = (params.durationText || '').trim().slice(0, 32);
+  const safePos = Math.max(0, Math.min(86400, Math.trunc(params.lastPositionSeconds ?? 0)));
+
+  const path = `users/${params.userId}/youtubeWatchHistory/${cleanVideoId}`;
+  const ref = doc(db, 'users', params.userId, 'youtubeWatchHistory', cleanVideoId);
+
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      const existingData = existingSnap.data() as Partial<YoutubeWatchHistoryItem>;
+      const prevCount =
+        typeof existingData.watchCount === 'number' && existingData.watchCount >= 1
+          ? Math.trunc(existingData.watchCount)
+          : 1;
+      const nextCount = Math.min(100000, prevCount + 1);
+      await updateDoc(ref, {
+        title: cleanTitle,
+        channelName: cleanChannel,
+        thumbnailUrl: cleanThumbnail,
+        canonicalUrl: cleanCanonical,
+        durationText: cleanDuration,
+        lastPositionSeconds: safePos,
+        watchCount: nextCount,
+        watchedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        videoId: cleanVideoId,
+        userId: params.userId,
+        title: cleanTitle,
+        channelName: cleanChannel,
+        thumbnailUrl: cleanThumbnail,
+        canonicalUrl: cleanCanonical,
+        durationText: cleanDuration,
+        lastPositionSeconds: safePos,
+        watchCount: 1,
+        watchedAt: serverTimestamp(),
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchYoutubeWatchHistory(
+  userId: string
+): Promise<YoutubeWatchHistoryItem[]> {
+  if (!userId) return [];
+  const path = `users/${userId}/youtubeWatchHistory`;
+  try {
+    const q = query(
+      collection(db, 'users', userId, 'youtubeWatchHistory'),
+      where('userId', '==', userId),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as YoutubeWatchHistoryItem)
+      .sort((a, b) => (b.watchedAt?.toMillis() ?? 0) - (a.watchedAt?.toMillis() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function deleteYoutubeWatchHistoryItem(
+  userId: string,
+  videoId: string
+): Promise<void> {
+  if (!userId || !/^[a-zA-Z0-9_-]{1,32}$/.test(videoId)) return;
+  const path = `users/${userId}/youtubeWatchHistory/${videoId}`;
+  try {
+    await deleteDoc(doc(db, 'users', userId, 'youtubeWatchHistory', videoId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function clearYoutubeWatchHistory(userId: string): Promise<void> {
+  if (!userId) return;
+  const path = `users/${userId}/youtubeWatchHistory`;
+  try {
+    const q = query(
+      collection(db, 'users', userId, 'youtubeWatchHistory'),
+      where('userId', '==', userId),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    if (snap.empty) return;
+    const batch = writeBatch(db);
+    snap.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}

@@ -1,0 +1,1834 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  Check,
+  Copy,
+  History,
+  Info,
+  Loader2,
+  MessageSquarePlus,
+  Mic,
+  Pencil,
+  RefreshCw,
+  Send,
+  Square,
+  Trash2,
+  Volume2,
+  X,
+} from 'lucide-react';
+import { AI_TOOLS, type AiToolDefinition } from '../data/tools';
+import { useAuth } from '../context/AuthContext';
+import {
+  appendMessageToConversation,
+  clearConversationMessages,
+  createConversation,
+  createUsageLog,
+  deleteMessagesByIds,
+  getTodayUtcDate,
+  recordUserUsageIncrement,
+  subscribeToConversationMessages,
+  subscribeToUserConversations,
+  type ChatMessageRecord,
+  type ConversationRecord,
+} from '../lib/firestoreService';
+import { MarkdownMessage } from '../components/MarkdownMessage';
+import { ToolIcon } from '../components/BrandMark';
+import { VoiceAssistantWorkspace } from '../components/VoiceAssistantWorkspace';
+import { CodingPreviewPanel } from '../components/CodingPreviewPanel';
+import { StudyVisualPanel } from '../components/StudyVisualPanel';
+import { YouTubeVideoPlayerPanel } from '../components/YouTubeVideoPlayerPanel';
+import { ImageStudioPanel } from '../components/ImageStudioPanel';
+import { UltronAssistantWorkspace } from '../components/UltronAssistantWorkspace';
+import {
+  AttachmentPreviewBar,
+  MultimodalActionBar,
+  type AttachmentItem,
+  type PluginId,
+} from '../components/MultimodalControls';
+import { useBackgroundPlayer } from '../context/BackgroundPlayerContext';
+import { findFirstYouTubeUrlInText } from '../../shared/youtubeUtils';
+import type { AppRoute } from '../components/Navbar';
+
+interface ToolWorkspacePageProps {
+  toolId: string;
+  isActive?: boolean;
+  initialConversationId?: string;
+  conversationRequest?: { convId: string; nonce: number } | null;
+  onNavigate: (route: AppRoute) => void;
+  onOpenAuth: (mode: 'login' | 'signup') => void;
+}
+
+export function ToolWorkspacePage({
+  toolId,
+  isActive = true,
+  initialConversationId,
+  conversationRequest,
+  onNavigate,
+  onOpenAuth,
+}: ToolWorkspacePageProps) {
+  const {
+    firebaseUser,
+    userProfile,
+    isVerified,
+    resendVerificationEmail,
+    getIdToken,
+  } = useAuth();
+  const {
+    activeVideoUrl: activeYouTubeUrl,
+    playVideo: playYouTubeVideo,
+    setPassiveVideoUrl: setPassiveYouTubeUrl,
+    reportToolStatus,
+  } = useBackgroundPlayer();
+
+  const tool: AiToolDefinition = useMemo(
+    () => AI_TOOLS.find((t) => t.id === toolId) || AI_TOOLS[0],
+    [toolId]
+  );
+
+  const [selectedOptions, setSelectedOptions] = useState<Record<string, string>>(() => {
+    const initialTool = AI_TOOLS.find((t) => t.id === toolId) || AI_TOOLS[0];
+    const defaults: Record<string, string> = {};
+    for (const opt of initialTool.options) {
+      defaults[opt.key] = opt.choices[0];
+    }
+    return defaults;
+  });
+  const [conversations, setConversations] = useState<ConversationRecord[]>([]);
+  const [activeConvId, setActiveConvId] = useState<string | null>(
+    initialConversationId || null
+  );
+  const [messages, setMessages] = useState<ChatMessageRecord[]>([]);
+  const [prompt, setPrompt] = useState('');
+  const [streamingText, setStreamingText] = useState('');
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [verificationSent, setVerificationSent] = useState(false);
+  const [researchMode, setResearchMode] = useState<'standard' | 'deep_research' | 'think_harder'>(() =>
+    toolId === 'chat' ? 'deep_research' : 'standard'
+  );
+  const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
+  const [plugins, setPlugins] = useState<PluginId[]>(() =>
+    toolId === 'chat' ? ['web_search', 'diagrams_charts'] : []
+  );
+  const [codingLayout, setCodingLayout] = useState<'split' | 'chat' | 'builder'>('split');
+  const [studyLayout, setStudyLayout] = useState<'split' | 'notes' | 'visuals'>('split');
+  const [videoLayout, setVideoLayout] = useState<'split' | 'analysis' | 'player'>('split');
+  const [ttsVoice, setTtsVoice] = useState<'Kore' | 'Zephyr' | 'Puck' | 'Charon' | 'Fenrir'>('Kore');
+
+  // Inline word & sentence editing states
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editingDraft, setEditingDraft] = useState('');
+  const [localEditedOutputs, setLocalEditedOutputs] = useState<Record<string, string>>({});
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [loadingAudioId, setLoadingAudioId] = useState<string | null>(null);
+  const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  // Dedicated state for Image & Video honest integration status
+  const [mediaIntegrationNotice, setMediaIntegrationNotice] = useState<{
+    targetModel: string;
+    message: string;
+    refinedPrompt?: string;
+  } | null>(null);
+
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  // Handle explicit saved-conversation selection from User Dashboard without wiping tool state
+  useEffect(() => {
+    if (!conversationRequest?.convId) return;
+    setActiveConvId(conversationRequest.convId);
+    setError(null);
+    setStreamingText('');
+  }, [conversationRequest?.nonce, conversationRequest?.convId]);
+
+  // Report live background generation & audio state to sidebar navigation
+  useEffect(() => {
+    reportToolStatus(tool.id, {
+      isGenerating,
+      hasAudio: Boolean(speakingMsgId),
+    });
+  }, [tool.id, isGenerating, speakingMsgId, reportToolStatus]);
+
+  // Clean up TTS audio on unmount only
+  useEffect(() => {
+    return () => {
+      if (ttsAudioRef.current) {
+        ttsAudioRef.current.pause();
+        ttsAudioRef.current = null;
+      }
+      reportToolStatus(tool.id, { isGenerating: false, hasAudio: false });
+    };
+  }, [tool.id, reportToolStatus]);
+
+  // Subscribe to conversations for this user & tool (pause listener when background tab is idle)
+  useEffect(() => {
+    if (!firebaseUser || !isVerified) {
+      setConversations([]);
+      return;
+    }
+    if (!isActive && !isGenerating) {
+      return;
+    }
+    const unsub = subscribeToUserConversations(
+      firebaseUser.uid,
+      tool.id,
+      (items) => {
+        setConversations(items);
+      }
+    );
+    return () => unsub();
+  }, [firebaseUser, isVerified, tool.id, isActive, isGenerating]);
+
+  // Subscribe to messages for active conversation (pause listener when background tab is idle)
+  useEffect(() => {
+    if (!firebaseUser || !isVerified || !activeConvId) {
+      setMessages([]);
+      return;
+    }
+    if (!isActive && !isGenerating) {
+      return;
+    }
+    const unsub = subscribeToConversationMessages(
+      activeConvId,
+      firebaseUser.uid,
+      (msgs) => {
+        setMessages(msgs);
+      }
+    );
+    return () => unsub();
+  }, [firebaseUser, isVerified, activeConvId, isActive, isGenerating]);
+
+  useEffect(() => {
+    if (!isActive) return;
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, streamingText, isActive]);
+
+  // Auto-load the latest YouTube link from a loaded conversation when opening a saved video thread
+  useEffect(() => {
+    if (tool.id !== 'video' || activeYouTubeUrl || messages.length === 0) return;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const found = findFirstYouTubeUrlInText(messages[i].content);
+      if (found) {
+        setPassiveYouTubeUrl(found);
+        break;
+      }
+    }
+  }, [tool.id, messages, activeYouTubeUrl, setPassiveYouTubeUrl]);
+
+  const effectiveRequestsToday = useMemo(() => {
+    if (!userProfile) return 0;
+    return userProfile.lastRequestDate === getTodayUtcDate()
+      ? userProfile.requestsToday
+      : 0;
+  }, [userProfile]);
+
+  const isQuotaExhausted = Boolean(
+    userProfile && effectiveRequestsToday >= userProfile.dailyLimit
+  );
+
+  const latestCodingMarkdown = useMemo(() => {
+    if (tool.id !== 'coding') return '';
+    if (streamingText && streamingText.includes('```')) {
+      return streamingText;
+    }
+    const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant');
+    if (!lastAssistant) return streamingText || '';
+    return localEditedOutputs[lastAssistant.id] ?? lastAssistant.content;
+  }, [tool.id, streamingText, messages, localEditedOutputs]);
+
+  const latestAssistantMessage = useMemo(
+    () => [...messages].reverse().find((m) => m.role === 'assistant') || null,
+    [messages]
+  );
+
+  const latestStudyMarkdown = useMemo(() => {
+    if (tool.id !== 'study') return '';
+    if (streamingText && streamingText.includes('```')) {
+      return streamingText;
+    }
+    if (!latestAssistantMessage) return streamingText || '';
+    return localEditedOutputs[latestAssistantMessage.id] ?? latestAssistantMessage.content;
+  }, [tool.id, streamingText, latestAssistantMessage, localEditedOutputs]);
+
+  const latestVideoMarkdown = useMemo(() => {
+    if (tool.id !== 'video') return '';
+    if (streamingText) return streamingText;
+    if (!latestAssistantMessage) return '';
+    return localEditedOutputs[latestAssistantMessage.id] ?? latestAssistantMessage.content;
+  }, [tool.id, streamingText, latestAssistantMessage, localEditedOutputs]);
+
+  const allVideoChatText = useMemo(() => {
+    if (tool.id !== 'video') return '';
+    return messages.map((m) => localEditedOutputs[m.id] ?? m.content).join('\n') + '\n' + streamingText;
+  }, [tool.id, messages, localEditedOutputs, streamingText]);
+
+  const activeStudyLanguage = useMemo(() => {
+    const custom = selectedOptions.customLanguage?.trim();
+    if (custom) return custom;
+    if (tool.id === 'study' || tool.id === 'video') {
+      return selectedOptions.language || 'English';
+    }
+    if (tool.id === 'translation') return selectedOptions.targetLanguage || 'English';
+    return 'English';
+  }, [tool.id, selectedOptions]);
+
+  const hasSplitStudio =
+    (tool.id === 'coding' && codingLayout !== 'chat') ||
+    (tool.id === 'study' && studyLayout !== 'notes') ||
+    (tool.id === 'video' && videoLayout !== 'analysis');
+  const hideMainChatPane =
+    (tool.id === 'coding' && codingLayout === 'builder') ||
+    (tool.id === 'study' && studyLayout === 'visuals') ||
+    (tool.id === 'video' && videoLayout === 'player');
+  const isSplitChatPane =
+    (tool.id === 'coding' && codingLayout === 'split') ||
+    (tool.id === 'study' && studyLayout === 'split') ||
+    (tool.id === 'video' && videoLayout === 'split');
+
+  const handleCopyMessage = async (id: string, text: string) => {
+    await navigator.clipboard.writeText(text);
+    setCopiedMsgId(id);
+    setTimeout(() => setCopiedMsgId(null), 1800);
+  };
+
+  const handleNewChat = () => {
+    setActiveConvId(null);
+    setMessages([]);
+    setStreamingText('');
+    setError(null);
+    setMediaIntegrationNotice(null);
+  };
+
+  const handleClearChat = async () => {
+    if (!firebaseUser || !activeConvId) {
+      handleNewChat();
+      return;
+    }
+    setError(null);
+    try {
+      await clearConversationMessages(activeConvId, firebaseUser.uid);
+      handleNewChat();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to clear chat.');
+    }
+  };
+
+  const handleSpeakMessage = async (msgId: string, rawText: string) => {
+    if (speakingMsgId === msgId && ttsAudioRef.current) {
+      ttsAudioRef.current.pause();
+      ttsAudioRef.current = null;
+      setSpeakingMsgId(null);
+      return;
+    }
+
+    if (ttsAudioRef.current) {
+      ttsAudioRef.current.pause();
+      ttsAudioRef.current = null;
+      setSpeakingMsgId(null);
+    }
+
+    if (!firebaseUser || !isVerified) {
+      onOpenAuth('login');
+      return;
+    }
+
+    const plainText = rawText
+      .replace(/```[\s\S]*?```/g, ' code snippet ')
+      .replace(/[#*_`>\[\]()]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 2400);
+
+    if (!plainText) return;
+
+    setError(null);
+    setLoadingAudioId(msgId);
+    try {
+      const token = await getIdToken();
+      const ttsStyle =
+        tool.id === 'study' || tool.id === 'video'
+          ? `Clear, encouraging narration in ${activeStudyLanguage}`.slice(0, 120)
+          : tool.id === 'translation'
+            ? `Natural native pronunciation in ${activeStudyLanguage}`.slice(0, 120)
+            : undefined;
+      const resp = await fetch('/api/ai/tts', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          text: plainText,
+          voiceName: ttsVoice,
+          ...(ttsStyle ? { style: ttsStyle } : {}),
+        }),
+      });
+      const data = (await resp.json()) as {
+        error?: string;
+        audioBase64?: string;
+        mimeType?: string;
+      };
+      if (!resp.ok || !data.audioBase64) {
+        throw new Error(data.error || 'Unable to generate voice playback.');
+      }
+
+      const audio = new Audio(`data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`);
+      ttsAudioRef.current = audio;
+      setSpeakingMsgId(msgId);
+      audio.onended = () => {
+        setSpeakingMsgId(null);
+        ttsAudioRef.current = null;
+      };
+      audio.onerror = () => {
+        setSpeakingMsgId(null);
+        ttsAudioRef.current = null;
+      };
+      await audio.play();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to play speech audio.');
+    } finally {
+      setLoadingAudioId(null);
+    }
+  };
+
+  const executeTextPrompt = async (
+    inputPrompt: string,
+    editContext?: {
+      overrideHistory: ChatMessageRecord[];
+      baseCount: number;
+    },
+    optionsOverride?: Record<string, string>
+  ) => {
+    if (!firebaseUser || !userProfile || !isVerified) {
+      onOpenAuth(tool.id === 'video' ? 'signup' : 'login');
+      return;
+    }
+    const trimmed = inputPrompt.trim();
+    if (!trimmed) return;
+
+    if (isQuotaExhausted) {
+      setError(
+        `You have reached your daily limit of ${userProfile.dailyLimit} requests on the ${userProfile.plan} plan. Visit Plans & Billing to increase your quota.`
+      );
+      return;
+    }
+
+    setError(null);
+    setIsGenerating(true);
+    setStreamingText('');
+
+    try {
+      const token = await getIdToken();
+      let convId = activeConvId;
+      const activeConv = conversations.find((c) => c.id === convId);
+      let currentCount = Math.max(
+        editContext?.baseCount ?? messages.length,
+        activeConv?.messageCount ?? 0
+      );
+
+      if (!convId) {
+        convId = await createConversation({
+          userId: firebaseUser.uid,
+          toolId: tool.id,
+          title: trimmed.slice(0, 72),
+        });
+        setActiveConvId(convId);
+        currentCount = 0;
+      }
+
+      const sourceMessages = editContext ? editContext.overrideHistory : messages;
+      const lastMsg = sourceMessages[sourceMessages.length - 1];
+      const isRetryingLastUserPrompt =
+        !editContext &&
+        Boolean(lastMsg && lastMsg.role === 'user' && lastMsg.content === trimmed);
+
+      const historySource = isRetryingLastUserPrompt
+        ? sourceMessages.slice(0, -1)
+        : sourceMessages;
+      const historyPayload = historySource.slice(-16).map((m) => ({
+        role: m.role,
+        content: m.content,
+      }));
+
+      const attachmentsForRequest = attachments;
+      const attachmentLabels =
+        attachmentsForRequest.length > 0
+          ? `\n\n[Attached: ${attachmentsForRequest.map((a) => a.name).join(', ')}]`
+          : '';
+
+      // Save user message in Firestore unless retrying the already-saved prompt
+      if (!isRetryingLastUserPrompt) {
+        currentCount += 1;
+        await appendMessageToConversation({
+          conversationId: convId,
+          userId: firebaseUser.uid,
+          role: 'user',
+          content: `${trimmed}${attachmentLabels}`.slice(0, 32000),
+          model: 'user-input',
+          nextMessageCount: currentCount,
+          updatedTitle: currentCount === 1 ? trimmed.slice(0, 72) : undefined,
+        });
+      }
+
+      setPrompt('');
+      setAttachments([]);
+
+      const promptYouTubeUrl =
+        tool.id === 'video' ? findFirstYouTubeUrlInText(trimmed) : null;
+      const resolvedVideoUrl =
+        optionsOverride?.youtubeUrl || promptYouTubeUrl || activeYouTubeUrl || '';
+      if (tool.id === 'video' && promptYouTubeUrl && promptYouTubeUrl !== activeYouTubeUrl) {
+        playYouTubeVideo(promptYouTubeUrl, 0);
+      }
+
+      const effectiveOptions = {
+        ...selectedOptions,
+        ...(optionsOverride || {}),
+        ...(tool.id === 'video' && resolvedVideoUrl ? { youtubeUrl: resolvedVideoUrl } : {}),
+      };
+
+      const response = await fetch('/api/ai/stream', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          toolId: tool.id,
+          prompt: trimmed,
+          history: historyPayload,
+          options: effectiveOptions,
+          researchMode,
+          plugins,
+          attachments: attachmentsForRequest.map((att) => ({
+            name: att.name,
+            kind: att.kind,
+            mimeType: att.mimeType,
+            dataBase64: att.dataBase64,
+            textContent: att.textContent,
+          })),
+        }),
+      });
+
+      if (!response.ok) {
+        const errBody = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errBody.error || `Request failed with status ${response.status}`);
+      }
+
+      if (!response.body) {
+        throw new Error('Streaming response body was unavailable.');
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let accumulated = '';
+      let modelUsed = 'gemini-4-hydrogen';
+      let verifiedSources: Array<{ title: string; uri: string }> = [];
+      let verifiedMedia: {
+        images?: Array<{ title: string; imageUrl: string; sourceUrl: string; sourceName: string }>;
+        videos?: Array<{
+          videoId: string;
+          title: string;
+          channelName: string;
+          durationText: string;
+          viewCountText: string;
+          thumbnailUrl: string;
+          canonicalUrl: string;
+        }>;
+      } | null = null;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split('\n\n');
+        buffer = events.pop() || '';
+
+        for (const evt of events) {
+          const line = evt.trim();
+          if (!line.startsWith('data:')) continue;
+          const jsonStr = line.slice(5).trim();
+          if (!jsonStr) continue;
+          const parsed = JSON.parse(jsonStr) as {
+            type: 'chunk' | 'done' | 'error';
+            text?: string;
+            model?: string;
+            error?: string;
+            sources?: Array<{ title: string; uri: string }>;
+            media?: {
+              images?: Array<{ title: string; imageUrl: string; sourceUrl: string; sourceName: string }>;
+              videos?: Array<{
+                videoId: string;
+                title: string;
+                channelName: string;
+                durationText: string;
+                viewCountText: string;
+                thumbnailUrl: string;
+                canonicalUrl: string;
+              }>;
+            };
+          };
+          if (parsed.type === 'chunk' && parsed.text) {
+            accumulated += parsed.text;
+            setStreamingText(accumulated);
+          } else if (parsed.type === 'done') {
+            if (parsed.model) modelUsed = parsed.model;
+            if (parsed.text) accumulated = parsed.text;
+            if (Array.isArray(parsed.sources)) verifiedSources = parsed.sources;
+            if (parsed.media) verifiedMedia = parsed.media;
+          } else if (parsed.type === 'error') {
+            throw new Error(parsed.error || 'AI generation failed.');
+          }
+        }
+      }
+
+      if (!accumulated.trim()) {
+        throw new Error('No output received from the AI engine.');
+      }
+
+      if (
+        verifiedMedia &&
+        ((verifiedMedia.images && verifiedMedia.images.length > 0) ||
+          (verifiedMedia.videos && verifiedMedia.videos.length > 0))
+      ) {
+        const mediaBlock = `\n\n\`\`\`m2m-media\n${JSON.stringify({
+          images: (verifiedMedia.images || []).slice(0, 6),
+          videos: (verifiedMedia.videos || []).slice(0, 6),
+        })}\n\`\`\``;
+        if (accumulated.length + mediaBlock.length < 30500) {
+          accumulated = `${accumulated.trim()}${mediaBlock}`;
+        }
+      }
+
+      if (verifiedSources.length > 0) {
+        const citationsBlock = verifiedSources
+          .map((src) => `- [${src.title.replace(/[\[\]]/g, '')}](${src.uri})`)
+          .join('\n');
+        accumulated = `${accumulated.trim()}\n\n### Verified Sources\n${citationsBlock}`;
+      }
+
+      // Persist assistant response + increment quota + write usage log
+      await appendMessageToConversation({
+        conversationId: convId,
+        userId: firebaseUser.uid,
+        role: 'assistant',
+        content: accumulated,
+        model: modelUsed,
+        nextMessageCount: currentCount + 1,
+      });
+
+      await recordUserUsageIncrement(userProfile);
+      await createUsageLog({
+        userId: firebaseUser.uid,
+        toolId: tool.id,
+        model: modelUsed,
+        status: 'success',
+        promptChars: trimmed.length,
+        responseChars: accumulated.length,
+      });
+
+      setStreamingText('');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to complete request.';
+      setError(msg);
+      if (firebaseUser) {
+        await createUsageLog({
+          userId: firebaseUser.uid,
+          toolId: tool.id,
+          model: 'gemini-4-hydrogen',
+          status: msg.toLowerCase().includes('rate limit') ? 'rate_limited' : 'error',
+          promptChars: trimmed.length,
+          responseChars: 0,
+        }).catch(() => {});
+      }
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const executeMediaIntegration = async (refineWithTextAi: boolean) => {
+    if (!firebaseUser || !userProfile || !isVerified) {
+      onOpenAuth('login');
+      return;
+    }
+    const trimmed = prompt.trim();
+    if (!trimmed) {
+      setError('Please enter a prompt or scene concept first.');
+      return;
+    }
+    if (refineWithTextAi && isQuotaExhausted) {
+      setError('Daily usage limit reached on your current plan.');
+      return;
+    }
+
+    setError(null);
+    setIsGenerating(true);
+    try {
+      const token = await getIdToken();
+      const endpoint = tool.id === 'image' ? '/api/ai/image' : '/api/ai/video';
+      const payload =
+        tool.id === 'image'
+          ? {
+              prompt: trimmed,
+              aspectRatio: selectedOptions.aspectRatio,
+              style: selectedOptions.style,
+              refinePromptOnly: refineWithTextAi,
+            }
+          : {
+              prompt: trimmed,
+              duration: selectedOptions.duration,
+              aspectRatio: selectedOptions.aspectRatio,
+              generateStoryboardOnly: refineWithTextAi,
+            };
+
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const data = (await resp.json()) as {
+        error?: string;
+        targetModel?: string;
+        message?: string;
+        refinedPrompt?: string;
+      };
+      if (!resp.ok) {
+        throw new Error(data.error || 'Media integration request failed.');
+      }
+
+      setMediaIntegrationNotice({
+        targetModel: data.targetModel || '',
+        message: data.message || '',
+        refinedPrompt: data.refinedPrompt,
+      });
+
+      if (refineWithTextAi) {
+        await recordUserUsageIncrement(userProfile);
+        await createUsageLog({
+          userId: firebaseUser.uid,
+          toolId: tool.id,
+          model: 'gemini-4-hydrogen',
+          status: 'pending_integration',
+          promptChars: trimmed.length,
+          responseChars: data.refinedPrompt?.length || 0,
+        });
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to process request.');
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleFormSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (tool.engineStatus === 'integration_pending') {
+      void executeMediaIntegration(false);
+    } else {
+      void executeTextPrompt(prompt);
+    }
+  };
+
+  const handleRegenerate = () => {
+    const lastUserMessage = [...messages].reverse().find((m) => m.role === 'user');
+    if (lastUserMessage && !isGenerating) {
+      void executeTextPrompt(lastUserMessage.content);
+    }
+  };
+
+  const handleSaveEditedUserMessage = async (msgIndex: number) => {
+    const edited = editingDraft.trim();
+    if (!edited || !activeConvId || isGenerating) return;
+
+    const toDelete = messages.slice(msgIndex).map((m) => m.id);
+    const priorMessages = messages.slice(0, msgIndex);
+    const existingConv = conversations.find((c) => c.id === activeConvId);
+    const safeBaseCount = Math.max(existingConv?.messageCount ?? messages.length, priorMessages.length);
+
+    setEditingMsgId(null);
+    setEditingDraft('');
+
+    try {
+      await deleteMessagesByIds(activeConvId, toDelete);
+      await executeTextPrompt(edited, {
+        overrideHistory: priorMessages,
+        baseCount: safeBaseCount,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save edited message.');
+    }
+  };
+
+  // Unauthenticated or Unverified Gate (AI YouTube Player remains open so visitors can browse Home Videos & Sign Up inside the YouTube section)
+  if ((!firebaseUser || !isVerified) && tool.id !== 'video') {
+    return (
+      <div className="max-w-2xl mx-auto px-4 py-16">
+        <div className="p-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+          <div className="flex items-center gap-3">
+            <span className="w-10 h-10 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center">
+              <ToolIcon toolId={tool.id} className="w-5 h-5" />
+            </span>
+            <div>
+              <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+                {tool.name}
+              </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {tool.categoryLabel} · {tool.engineLabel}
+              </p>
+            </div>
+          </div>
+
+          <p className="mt-4 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+            {tool.description}
+          </p>
+
+          {firebaseUser && !isVerified ? (
+            <div className="mt-6 p-4 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 space-y-3">
+              <p className="text-sm font-medium text-amber-900 dark:text-amber-200">
+                Verify your email address ({firebaseUser.email}) to activate AI tools and private cloud history.
+              </p>
+              <div className="flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await resendVerificationEmail();
+                    setVerificationSent(true);
+                  }}
+                  className="px-4 py-2 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold"
+                >
+                  {verificationSent ? 'Verification Email Sent' : 'Resend Verification Email'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="px-4 py-2 rounded-lg border border-amber-300 dark:border-amber-800 text-xs font-semibold text-amber-900 dark:text-amber-200"
+                >
+                  I Have Verified
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-6 pt-6 border-t border-slate-200 dark:border-slate-800 flex flex-wrap gap-3">
+              <button
+                type="button"
+                onClick={() => onOpenAuth('signup')}
+                className="px-5 py-2.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold"
+              >
+                Create Free Account
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenAuth('login')}
+                className="px-5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-sm font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                Sign In
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="h-[calc(100vh-3.5rem)] flex flex-col lg:flex-row">
+      {/* Main Interactive Tool Column */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Tool Header & Options Bar */}
+        <div className="px-4 sm:px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 flex items-center justify-center shrink-0">
+              <ToolIcon toolId={tool.id} className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <h1 className="text-base font-bold text-slate-900 dark:text-white truncate">
+                {tool.name}
+              </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                {tool.categoryLabel} · {tool.engineLabel}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {tool.options.map((opt) => (
+              <label key={opt.key} className="inline-flex items-center gap-1.5 text-xs">
+                <span className="text-slate-500 dark:text-slate-400 hidden sm:inline">
+                  {opt.label}:
+                </span>
+                <select
+                  value={selectedOptions[opt.key] || opt.choices[0]}
+                  onChange={(e) =>
+                    setSelectedOptions((prev) => ({
+                      ...prev,
+                      [opt.key]: e.target.value,
+                    }))
+                  }
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                >
+                  {opt.choices.map((choice) => (
+                    <option key={choice} value={choice}>
+                      {choice}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+
+            {(tool.id === 'study' || tool.id === 'video') && (
+              <>
+                <input
+                  type="text"
+                  value={selectedOptions.customLanguage || ''}
+                  onChange={(e) =>
+                    setSelectedOptions((prev) => ({
+                      ...prev,
+                      customLanguage: e.target.value,
+                    }))
+                  }
+                  placeholder="Other language..."
+                  maxLength={40}
+                  aria-label="Custom output or audio language"
+                  className="w-28 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+                <label className="inline-flex items-center gap-1 text-xs">
+                  <span className="text-slate-500 dark:text-slate-400 hidden xl:inline">
+                    Voice:
+                  </span>
+                  <select
+                    value={ttsVoice}
+                    onChange={(e) =>
+                      setTtsVoice(
+                        e.target.value as 'Kore' | 'Zephyr' | 'Puck' | 'Charon' | 'Fenrir'
+                      )
+                    }
+                    aria-label="Audio lesson voice"
+                    className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  >
+                    <option value="Kore">Kore</option>
+                    <option value="Zephyr">Zephyr</option>
+                    <option value="Puck">Puck</option>
+                    <option value="Charon">Charon</option>
+                    <option value="Fenrir">Fenrir</option>
+                  </select>
+                </label>
+              </>
+            )}
+
+            {tool.engineStatus === 'active' && (
+              <>
+                {tool.id === 'coding' && (
+                  <div className="flex items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
+                    {(
+                      [
+                        { id: 'split', label: 'Split' },
+                        { id: 'chat', label: 'Chat' },
+                        { id: 'builder', label: 'Preview & Code' },
+                      ] as const
+                    ).map((viewOpt) => (
+                      <button
+                        key={viewOpt.id}
+                        type="button"
+                        onClick={() => setCodingLayout(viewOpt.id)}
+                        className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
+                          codingLayout === viewOpt.id
+                            ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        {viewOpt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {tool.id === 'study' && (
+                  <div className="flex items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
+                    {(
+                      [
+                        { id: 'split', label: 'Split' },
+                        { id: 'notes', label: 'Notes' },
+                        { id: 'visuals', label: '3D & Visuals' },
+                      ] as const
+                    ).map((viewOpt) => (
+                      <button
+                        key={viewOpt.id}
+                        type="button"
+                        onClick={() => setStudyLayout(viewOpt.id)}
+                        className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
+                          studyLayout === viewOpt.id
+                            ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        {viewOpt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {tool.id === 'video' && (
+                  <div className="flex items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
+                    {(
+                      [
+                        { id: 'split', label: 'Split' },
+                        { id: 'analysis', label: 'AI Data' },
+                        { id: 'player', label: 'Player' },
+                      ] as const
+                    ).map((viewOpt) => (
+                      <button
+                        key={viewOpt.id}
+                        type="button"
+                        onClick={() => setVideoLayout(viewOpt.id)}
+                        className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
+                          videoLayout === viewOpt.id
+                            ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        {viewOpt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {tool.id !== 'voice' && tool.id !== 'image' && tool.id !== 'ultron' && (
+                  <div className="flex items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
+                    <button
+                      type="button"
+                      onClick={() => setResearchMode('standard')}
+                      className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
+                        researchMode === 'standard'
+                          ? 'bg-blue-700 text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      Fast
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setResearchMode('deep_research')}
+                      className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
+                        researchMode === 'deep_research'
+                          ? 'bg-blue-700 text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      Live Research
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setResearchMode('think_harder')}
+                      className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
+                        researchMode === 'think_harder'
+                          ? 'bg-violet-600 text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      Think Harder
+                    </button>
+                  </div>
+                )}
+                {(tool.id === 'chat' || tool.id === 'translation' || tool.id === 'study') && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate({ view: 'tool', toolId: 'voice' })}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors whitespace-nowrap"
+                  >
+                    <Mic className="w-3.5 h-3.5" />
+                    <span>Talk Live</span>
+                  </button>
+                )}
+                {tool.id !== 'image' && tool.id !== 'ultron' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleNewChat}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+                    >
+                      <MessageSquarePlus className="w-3.5 h-3.5" />
+                      <span>New</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleClearChat}
+                      disabled={messages.length === 0 && !activeConvId}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:text-red-600 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-40 whitespace-nowrap"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Clear Chat</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHistoryOpen((prev) => !prev)}
+                      className={`${
+                        hasSplitStudio ? '' : 'xl:hidden '
+                      }inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap`}
+                    >
+                      <History className="w-3.5 h-3.5" />
+                      <span>History</span>
+                    </button>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Dedicated Live Voice, Free Image Studio & ULTRON Workspaces */}
+        {tool.id === 'voice' ? (
+          <VoiceAssistantWorkspace
+            voiceName={selectedOptions.voiceName || 'Zephyr'}
+            activeConvId={activeConvId}
+            savedMessages={messages}
+            onConversationCreated={(id) => setActiveConvId(id)}
+          />
+        ) : tool.id === 'image' ? (
+          <ImageStudioPanel
+            tool={tool}
+            selectedOptions={selectedOptions}
+            onOpenAuth={onOpenAuth}
+            onStartVoiceChat={() => onNavigate({ view: 'tool', toolId: 'voice' })}
+            onReportGenerating={(gen) =>
+              reportToolStatus('image', { isGenerating: gen, hasAudio: false })
+            }
+          />
+        ) : tool.id === 'ultron' ? (
+          <UltronAssistantWorkspace />
+        ) : tool.engineStatus === 'integration_pending' ? (
+          <div className="flex-1 overflow-y-auto p-4 sm:p-8">
+            <div className="max-w-3xl mx-auto space-y-6">
+              <div className="p-5 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30">
+                <div className="flex items-start gap-3">
+                  <Info className="w-5 h-5 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div>
+                    <h2 className="text-sm font-bold text-amber-950 dark:text-amber-200">
+                      Video Generation API Not Yet Connected
+                    </h2>
+                    <p className="mt-1 text-xs sm:text-sm text-amber-900 dark:text-amber-300 leading-relaxed">
+                      M2M AI separates video rendering into a dedicated server module (/api/ai/video -&gt; gemini-omni-1.2-flash). Video generation will activate once the model API is connected. Meanwhile, you can use our working text engine below to generate scene-by-scene storyboards and scripts.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+                <label className="block text-sm font-semibold text-slate-900 dark:text-white">
+                  Video Concept &amp; Scenes
+                </label>
+                <textarea
+                  rows={4}
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  placeholder={tool.placeholder}
+                  maxLength={2000}
+                  className="w-full px-4 py-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+
+                <div className="flex flex-wrap gap-2">
+                  {tool.starterPrompts.map((starter) => (
+                    <button
+                      key={starter}
+                      type="button"
+                      onClick={() => setPrompt(starter)}
+                      className="text-left text-xs px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors"
+                    >
+                      {starter}
+                    </button>
+                  ))}
+                </div>
+
+                {error && (
+                  <div className="flex items-start gap-2 p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{error}</span>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    disabled={isGenerating}
+                    onClick={() => void executeMediaIntegration(true)}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold transition-colors disabled:opacity-60"
+                  >
+                    {isGenerating && <Loader2 className="w-4 h-4 animate-spin" />}
+                    <span>Draft Scene Storyboard (Text AI)</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isGenerating}
+                    onClick={() => void executeMediaIntegration(false)}
+                    className="px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-sm font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-60"
+                  >
+                    Check Media API Status
+                  </button>
+                </div>
+              </div>
+
+              {mediaIntegrationNotice && (
+                <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+                  <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                    <span>Target Model: {mediaIntegrationNotice.targetModel}</span>
+                    <span>Status: Integration Pending Activation</span>
+                  </div>
+                  <p className="text-sm text-slate-700 dark:text-slate-300">
+                    {mediaIntegrationNotice.message}
+                  </p>
+                  {mediaIntegrationNotice.refinedPrompt && (
+                    <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-xs font-semibold text-slate-900 dark:text-white">
+                          Generated Storyboard &amp; Script
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleCopyMessage(
+                              'media_prompt',
+                              mediaIntegrationNotice.refinedPrompt || ''
+                            )
+                          }
+                          className="inline-flex items-center gap-1 text-xs text-blue-700 dark:text-blue-400 hover:underline"
+                        >
+                          {copiedMsgId === 'media_prompt' ? (
+                            <Check className="w-3.5 h-3.5" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          <span>{copiedMsgId === 'media_prompt' ? 'Copied' : 'Copy'}</span>
+                        </button>
+                      </div>
+                      <MarkdownMessage content={mediaIntegrationNotice.refinedPrompt} />
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          /* Active Text AI Chat & Tool Workspace (with Split Studio for Coding & Educating) */
+          <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
+            <div
+              className={`${
+                hideMainChatPane
+                  ? 'hidden'
+                  : isSplitChatPane
+                    ? 'flex-1 lg:flex-none lg:w-[46%] min-h-[300px]'
+                    : 'flex-1'
+              } min-w-0 flex flex-col min-h-0`}
+            >
+              <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
+                <div className="max-w-3xl mx-auto space-y-5">
+                {messages.length === 0 && !streamingText ? (
+                  <div className="py-8 space-y-6">
+                    <div>
+                      <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+                        {tool.name}
+                      </h2>
+                      <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400 max-w-xl">
+                        {tool.description}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-2.5">
+                        Starter prompts
+                      </p>
+                      <div className="grid sm:grid-cols-3 gap-3">
+                        {tool.starterPrompts.map((starter) => (
+                          <button
+                            key={starter}
+                            type="button"
+                            onClick={() => setPrompt(starter)}
+                            className="text-left p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-600/60 dark:hover:border-blue-500/60 text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed transition-colors"
+                          >
+                            {starter}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    {messages.map((msg, idx) => {
+                      const isAssistant = msg.role === 'assistant';
+                      const isLastAssistant =
+                        isAssistant && idx === messages.length - 1 && !streamingText;
+                      const isEditingThis = editingMsgId === msg.id;
+                      const displayContent = localEditedOutputs[msg.id] ?? msg.content;
+
+                      return (
+                        <div
+                          key={msg.id}
+                          className={`p-5 rounded-xl border ${
+                            isAssistant
+                              ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+                              : 'bg-slate-100 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5 text-xs text-slate-500 dark:text-slate-400">
+                            <span className="font-semibold text-slate-800 dark:text-slate-200">
+                              {isAssistant ? 'M2M AI' : 'You'}
+                            </span>
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {isAssistant && (
+                                <button
+                                  type="button"
+                                  disabled={loadingAudioId === msg.id}
+                                  onClick={() => void handleSpeakMessage(msg.id, displayContent)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors disabled:opacity-50"
+                                >
+                                  {loadingAudioId === msg.id ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : speakingMsgId === msg.id ? (
+                                    <Square className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
+                                  ) : (
+                                    <Volume2 className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>
+                                    {speakingMsgId === msg.id
+                                      ? 'Stop'
+                                      : tool.id === 'study'
+                                        ? 'Audio Lesson'
+                                        : 'Listen'}
+                                  </span>
+                                </button>
+                              )}
+
+                              {!isEditingThis && (
+                                <button
+                                  type="button"
+                                  disabled={isGenerating}
+                                  onClick={() => {
+                                    setEditingMsgId(msg.id);
+                                    setEditingDraft(displayContent);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors disabled:opacity-50"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                  <span>{isAssistant ? 'Edit Words' : 'Edit'}</span>
+                                </button>
+                              )}
+
+                              {isAssistant && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleCopyMessage(msg.id, displayContent)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors"
+                                  >
+                                    {copiedMsgId === msg.id ? (
+                                      <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                                    ) : (
+                                      <Copy className="w-3.5 h-3.5" />
+                                    )}
+                                    <span>{copiedMsgId === msg.id ? 'Copied' : 'Copy'}</span>
+                                  </button>
+
+                                  {isLastAssistant && (
+                                    <button
+                                      type="button"
+                                      onClick={handleRegenerate}
+                                      disabled={isGenerating}
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors disabled:opacity-50"
+                                    >
+                                      <RefreshCw className="w-3.5 h-3.5" />
+                                      <span>Regenerate</span>
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          {isEditingThis ? (
+                            <div className="space-y-2.5">
+                              <textarea
+                                rows={isAssistant ? 6 : 3}
+                                value={editingDraft}
+                                onChange={(e) => setEditingDraft(e.target.value)}
+                                className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-blue-500 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                              />
+                              <div className="flex flex-wrap items-center justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingMsgId(null);
+                                    setEditingDraft('');
+                                  }}
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                  <span>Cancel</span>
+                                </button>
+                                {isAssistant ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setLocalEditedOutputs((prev) => ({
+                                        ...prev,
+                                        [msg.id]: editingDraft,
+                                      }));
+                                      setEditingMsgId(null);
+                                      setEditingDraft('');
+                                    }}
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                    <span>Apply Word & Sentence Edits</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={!editingDraft.trim() || isGenerating}
+                                    onClick={() => void handleSaveEditedUserMessage(idx)}
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold disabled:opacity-50"
+                                  >
+                                    <Send className="w-3.5 h-3.5" />
+                                    <span>Save & Re-ask</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ) : isAssistant ? (
+                            <>
+                              <MarkdownMessage content={displayContent} />
+                              {isLastAssistant && !isGenerating && (
+                                <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2">
+                                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                    {tool.id === 'study'
+                                      ? 'Study next:'
+                                      : tool.id === 'video'
+                                        ? 'Video data:'
+                                        : 'Quick edit:'}
+                                  </span>
+                                  {tool.id === 'study'
+                                    ? [
+                                        {
+                                          label: '3D Visual Notes',
+                                          mode: '3D Concept Visual Notes',
+                                          prompt: `Create interactive 3D Concept Visual Notes in ${activeStudyLanguage} for this topic with a rotatable 3D Canvas model, clickable components, and summary.`,
+                                        },
+                                        {
+                                          label: 'Animated Explainer',
+                                          mode: 'Animated Visual Explainer',
+                                          prompt: `Build an interactive step-by-step Animated Visual Explainer in ${activeStudyLanguage} for this topic with Play, Pause, and Next Scene controls.`,
+                                        },
+                                        {
+                                          label: 'A–Z Roadmap',
+                                          mode: 'A to Z Learning Roadmap',
+                                          prompt: `Provide a complete A to Z Learning Roadmap in ${activeStudyLanguage} for mastering this topic from zero to exam ready.`,
+                                        },
+                                        {
+                                          label: '5 Exam MCQs',
+                                          mode: 'MCQs & Practice Test',
+                                          prompt: `Generate 5 exam-level MCQs with Answer Key & explanations in ${activeStudyLanguage} on this topic.`,
+                                        },
+                                        {
+                                          label: 'Easiest Exam Tricks',
+                                          mode: 'Easiest Exam-Wise Tricks',
+                                          prompt: `Give me the easiest memory tricks, mnemonics, scoring keywords, and final conclusion in ${activeStudyLanguage} for this topic.`,
+                                        },
+                                      ].map((action) => (
+                                        <button
+                                          key={action.label}
+                                          type="button"
+                                          onClick={() => {
+                                            setSelectedOptions((prev) => ({
+                                              ...prev,
+                                              mode: action.mode,
+                                            }));
+                                            void executeTextPrompt(action.prompt, undefined, {
+                                              mode: action.mode,
+                                            });
+                                          }}
+                                          className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                                        >
+                                          {action.label}
+                                        </button>
+                                      ))
+                                    : tool.id === 'video'
+                                      ? [
+                                          {
+                                            label: 'All Video Data',
+                                            mode: 'All Video Data & Full Breakdown',
+                                            prompt: `Extract all available video data, summary, timestamped [MM:SS] chapters, key takeaways, and conclusion in ${activeStudyLanguage}.`,
+                                          },
+                                          {
+                                            label: 'Chapters [MM:SS]',
+                                            mode: 'Timestamps & Chapters',
+                                            prompt: `List exact timestamped chapters ([MM:SS] format) and section breakdowns for this video in ${activeStudyLanguage}.`,
+                                          },
+                                          {
+                                            label: 'Spoken Notes',
+                                            mode: 'Transcript & Spoken Notes',
+                                            prompt: `Summarize all spoken explanations, key quotes, and step-by-step details from this video in ${activeStudyLanguage}.`,
+                                          },
+                                          {
+                                            label: 'Study Q&A & MCQs',
+                                            mode: 'Study Notes, Q&A & MCQs',
+                                            prompt: `Create structured study notes, 5 important Q&As, and 5 MCQs with answers from this video in ${activeStudyLanguage}.`,
+                                          },
+                                        ].map((action) => (
+                                          <button
+                                            key={action.label}
+                                            type="button"
+                                            onClick={() => {
+                                              setSelectedOptions((prev) => ({
+                                                ...prev,
+                                                mode: action.mode,
+                                              }));
+                                              void executeTextPrompt(action.prompt, undefined, {
+                                                mode: action.mode,
+                                              });
+                                            }}
+                                            className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                                          >
+                                            {action.label}
+                                          </button>
+                                        ))
+                                      : [
+                                          {
+                                            label: 'Fix Grammar & Words',
+                                            prompt:
+                                              'Edit the words and sentences in your previous response to fix any grammar, spelling, or phrasing issues while keeping the exact meaning.',
+                                          },
+                                          {
+                                            label: 'Make Shorter',
+                                            prompt:
+                                              'Edit the sentences in your previous response to be shorter, tighter, and easier to read.',
+                                          },
+                                          {
+                                            label: 'Clearer Sentences',
+                                            prompt:
+                                              'Rewrite the sentences in your previous response using simpler, clearer words.',
+                                          },
+                                        ].map((action) => (
+                                          <button
+                                            key={action.label}
+                                            type="button"
+                                            onClick={() => void executeTextPrompt(action.prompt)}
+                                            className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                                          >
+                                            {action.label}
+                                          </button>
+                                        ))}
+                                </div>
+                              )}
+                            </>
+                          ) : (
+                            <p className="text-sm text-slate-900 dark:text-slate-100 whitespace-pre-wrap">
+                              {msg.content}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    {isGenerating && (
+                      <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+                        <div className="flex items-center gap-2 mb-2.5 text-xs font-semibold text-blue-700 dark:text-blue-400">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>
+                            {researchMode === 'think_harder'
+                              ? 'Think Harder: Deep multi-step reasoning & verification...'
+                              : researchMode === 'deep_research'
+                                ? 'Deep Research: Verifying facts & web sources...'
+                                : 'M2M AI is generating...'}
+                          </span>
+                        </div>
+                        {streamingText && <MarkdownMessage content={streamingText} />}
+                      </div>
+                    )}
+                  </>
+                )}
+                <div ref={messagesEndRef} />
+              </div>
+            </div>
+
+            {/* Composer */}
+            <div className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 sm:px-6 py-4">
+              <div className="max-w-3xl mx-auto space-y-2.5">
+                {error && (
+                  <div className="flex items-start justify-between gap-2 p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+                    <span className="flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{error}</span>
+                    </span>
+                    {isQuotaExhausted ? (
+                      <button
+                        type="button"
+                        onClick={() => onNavigate({ view: 'billing' })}
+                        className="font-semibold underline whitespace-nowrap shrink-0"
+                      >
+                        Upgrade Plan
+                      </button>
+                    ) : (
+                      messages.some((m) => m.role === 'user') && (
+                        <button
+                          type="button"
+                          onClick={handleRegenerate}
+                          disabled={isGenerating}
+                          className="font-semibold underline whitespace-nowrap shrink-0"
+                        >
+                          Retry
+                        </button>
+                      )
+                    )}
+                  </div>
+                )}
+
+                <AttachmentPreviewBar
+                  attachments={attachments}
+                  onRemove={(id) =>
+                    setAttachments((prev) => prev.filter((item) => item.id !== id))
+                  }
+                />
+
+                <form onSubmit={handleFormSubmit} className="flex items-end gap-3">
+                  <textarea
+                    rows={2}
+                    value={prompt}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setPrompt(val);
+                      if (tool.id === 'video') {
+                        const detected = findFirstYouTubeUrlInText(val);
+                        if (detected && detected !== activeYouTubeUrl) {
+                          setPassiveYouTubeUrl(detected);
+                        }
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        if (!isGenerating && prompt.trim()) {
+                          void executeTextPrompt(prompt);
+                        }
+                      }
+                    }}
+                    placeholder={tool.placeholder}
+                    maxLength={8000}
+                    disabled={isGenerating}
+                    className="flex-1 resize-none px-4 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-60"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isGenerating || !prompt.trim()}
+                    aria-label="Send prompt"
+                    className="h-11 px-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors disabled:opacity-50 shrink-0"
+                  >
+                    {isGenerating ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Send className="w-4 h-4" />
+                    )}
+                    <span className="hidden sm:inline">Send</span>
+                  </button>
+                </form>
+
+                <MultimodalActionBar
+                  attachments={attachments}
+                  onAddAttachments={(items) =>
+                    setAttachments((prev) => [...prev, ...items].slice(0, 5))
+                  }
+                  onAttachmentError={(msg) => setError(msg)}
+                  plugins={plugins}
+                  onTogglePlugin={(id) =>
+                    setPlugins((prev) =>
+                      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+                    )
+                  }
+                  thinkHarder={researchMode === 'think_harder'}
+                  onToggleThinkHarder={() =>
+                    setResearchMode((prev) =>
+                      prev === 'think_harder'
+                        ? tool.id === 'chat'
+                          ? 'deep_research'
+                          : 'standard'
+                        : 'think_harder'
+                    )
+                  }
+                  onStartVoiceChat={() => onNavigate({ view: 'tool', toolId: 'voice' })}
+                  onDictatePrompt={(transcript) =>
+                    setPrompt((prev) => (prev ? `${prev.trim()} ${transcript}` : transcript))
+                  }
+                  disabled={isGenerating}
+                />
+
+                <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                  <span>Enter to send · Shift+Enter for new line</span>
+                  <span className="font-mono tabular-nums">
+                    {prompt.length}/8000 · Daily: {effectiveRequestsToday}/{userProfile?.dailyLimit || 25}
+                  </span>
+                </div>
+              </div>
+            </div>
+            </div>
+
+            {tool.id === 'coding' && codingLayout !== 'chat' && (
+              <div
+                className={
+                  codingLayout === 'builder'
+                    ? 'flex-1 min-w-0 min-h-0'
+                    : 'flex-1 lg:flex-none lg:w-[54%] min-w-0 min-h-[340px] lg:min-h-0'
+                }
+              >
+                <CodingPreviewPanel
+                  sourceMarkdown={latestCodingMarkdown}
+                  isGenerating={isGenerating}
+                  onQuickBuildPrompt={(nextPrompt) => {
+                    void executeTextPrompt(nextPrompt);
+                  }}
+                />
+              </div>
+            )}
+
+            {tool.id === 'study' && studyLayout !== 'notes' && (
+              <div
+                className={
+                  studyLayout === 'visuals'
+                    ? 'flex-1 min-w-0 min-h-0'
+                    : 'flex-1 lg:flex-none lg:w-[54%] min-w-0 min-h-[340px] lg:min-h-0'
+                }
+              >
+                <StudyVisualPanel
+                  sourceMarkdown={latestStudyMarkdown}
+                  isGenerating={isGenerating}
+                  activeLanguage={activeStudyLanguage}
+                  activeStream={selectedOptions.stream || 'All Streams & Subjects'}
+                  activeLevel={selectedOptions.level || 'High School (Class 9-12)'}
+                  hasAssistantMessage={Boolean(latestAssistantMessage)}
+                  isSpeakingLatest={Boolean(
+                    latestAssistantMessage && speakingMsgId === latestAssistantMessage.id
+                  )}
+                  isLoadingAudio={Boolean(
+                    latestAssistantMessage && loadingAudioId === latestAssistantMessage.id
+                  )}
+                  onSpeakLatest={() => {
+                    if (!latestAssistantMessage) return;
+                    const text =
+                      localEditedOutputs[latestAssistantMessage.id] ??
+                      latestAssistantMessage.content;
+                    void handleSpeakMessage(latestAssistantMessage.id, text);
+                  }}
+                  onQuickStudyAction={(nextMode, nextPrompt) => {
+                    setSelectedOptions((prev) => ({ ...prev, mode: nextMode }));
+                    void executeTextPrompt(nextPrompt, undefined, { mode: nextMode });
+                  }}
+                  onOpenVoiceTutor={() => onNavigate({ view: 'tool', toolId: 'voice' })}
+                />
+              </div>
+            )}
+
+            {tool.id === 'video' && videoLayout !== 'analysis' && (
+              <div
+                className={
+                  videoLayout === 'player'
+                    ? 'flex-1 min-w-0 min-h-0'
+                    : 'flex-1 lg:flex-none lg:w-[54%] min-w-0 min-h-[360px] lg:min-h-0'
+                }
+              >
+                <YouTubeVideoPlayerPanel
+                  isPanelVisible={isActive}
+                  latestAnalysisMarkdown={latestVideoMarkdown}
+                  allChatTextForLinks={allVideoChatText}
+                  activeLanguage={activeStudyLanguage}
+                  isGenerating={isGenerating}
+                  hasAssistantMessage={Boolean(latestAssistantMessage)}
+                  isSpeakingLatest={Boolean(
+                    latestAssistantMessage && speakingMsgId === latestAssistantMessage.id
+                  )}
+                  isLoadingAudio={Boolean(
+                    latestAssistantMessage && loadingAudioId === latestAssistantMessage.id
+                  )}
+                  onOpenAuth={onOpenAuth}
+                  onSpeakLatest={() => {
+                    if (!latestAssistantMessage) return;
+                    const text =
+                      localEditedOutputs[latestAssistantMessage.id] ??
+                      latestAssistantMessage.content;
+                    void handleSpeakMessage(latestAssistantMessage.id, text);
+                  }}
+                  onAnalyzeVideo={(nextMode, nextPrompt, explicitVideoUrl) => {
+                    if (explicitVideoUrl) {
+                      playYouTubeVideo(explicitVideoUrl, 0);
+                    }
+                    setSelectedOptions((prev) => ({ ...prev, mode: nextMode }));
+                    void executeTextPrompt(nextPrompt, undefined, {
+                      mode: nextMode,
+                      ...(explicitVideoUrl ? { youtubeUrl: explicitVideoUrl } : {}),
+                    });
+                  }}
+                />
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Right Conversation History Panel (Text Tools) */}
+      {tool.engineStatus === 'active' && tool.id !== 'image' && tool.id !== 'ultron' && (
+        <aside
+          className={`${
+            historyOpen
+              ? 'fixed inset-y-0 right-0 z-40 w-72 shadow-xl'
+              : hasSplitStudio
+                ? 'hidden'
+                : 'hidden xl:block xl:static xl:w-72'
+          } border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col shrink-0`}
+        >
+          <div className="h-12 px-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              {tool.shortName} History
+            </span>
+            <button
+              type="button"
+              onClick={() => setHistoryOpen(false)}
+              className={`${
+                hasSplitStudio ? '' : 'xl:hidden '
+              }text-xs text-slate-500`}
+            >
+              Close
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-3 space-y-1">
+            {conversations.length === 0 ? (
+              <p className="p-3 text-xs text-slate-500 dark:text-slate-400">
+                No saved conversations for {tool.shortName} yet. Start a prompt to save automatically.
+              </p>
+            ) : (
+              conversations.map((conv) => (
+                <button
+                  key={conv.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveConvId(conv.id);
+                    setHistoryOpen(false);
+                    setError(null);
+                  }}
+                  className={`w-full text-left px-3 py-2.5 rounded-lg text-xs transition-colors ${
+                    activeConvId === conv.id
+                      ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold'
+                      : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <p className="truncate">{conv.title}</p>
+                  <p className="mt-0.5 text-[11px] text-slate-400 font-mono tabular-nums">
+                    {conv.messageCount} messages
+                  </p>
+                </button>
+              ))
+            )}
+          </div>
+        </aside>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,864 @@
+import { useEffect, useMemo, useState } from 'react';
+import QRCode from 'qrcode';
+import { CheckCircle2, Loader2, QrCode, RefreshCw, Save, Wallet } from 'lucide-react';
+import {
+  formatCurrencyAmount,
+  getPaymentMethodDefinition,
+} from '../../shared/paymentsCatalog';
+import { useAuth } from '../context/AuthContext';
+import {
+  DEFAULT_MERCHANT_SETTINGS,
+  adminListAllUsers,
+  adminListContactMessages,
+  adminListRecentUsageLogs,
+  adminListSubscriptions,
+  adminSaveMerchantSettings,
+  adminUpdateSubscriptionStatus,
+  adminUpdateUserPlanAndRole,
+  getMerchantSettings,
+  type ContactMessageRecord,
+  type MerchantSettings,
+  type PlanTier,
+  type SubscriptionRecord,
+  type UsageLogRecord,
+  type UserProfile,
+  type UserRole,
+} from '../lib/firestoreService';
+
+function isSafeHttpUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+const PLAN_DAILY_LIMITS: Record<PlanTier, number> = {
+  free: 25,
+  pro: 500,
+  enterprise: 5000,
+};
+
+export function AdminDashboardPage() {
+  const { isAdmin, authReady } = useAuth();
+  const [tab, setTab] = useState<'users' | 'usage' | 'subscriptions' | 'payments' | 'contact'>('users');
+  const [users, setUsers] = useState<UserProfile[]>([]);
+  const [logs, setLogs] = useState<UsageLogRecord[]>([]);
+  const [subs, setSubs] = useState<SubscriptionRecord[]>([]);
+  const [messages, setMessages] = useState<ContactMessageRecord[]>([]);
+  const [merchantForm, setMerchantForm] = useState<Omit<MerchantSettings, 'updatedAt'>>({
+    ...DEFAULT_MERCHANT_SETTINGS,
+  });
+  const [previewQrDataUrl, setPreviewQrDataUrl] = useState<string>('');
+  const [savingMerchant, setSavingMerchant] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [savingUid, setSavingUid] = useState<string | null>(null);
+  const [savingSubId, setSavingSubId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const userMap = useMemo(() => {
+    const map = new Map<string, UserProfile>();
+    for (const u of users) {
+      map.set(u.uid, u);
+    }
+    return map;
+  }, [users]);
+
+  const loadAll = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [u, l, s, m, merchant] = await Promise.all([
+        adminListAllUsers(),
+        adminListRecentUsageLogs(),
+        adminListSubscriptions(),
+        adminListContactMessages(),
+        getMerchantSettings(),
+      ]);
+      setUsers(u);
+      setLogs(l);
+      setSubs(s);
+      setMessages(m);
+      setMerchantForm({
+        merchantName: merchant.merchantName || 'M2M AI',
+        upiId: merchant.upiId || '',
+        paypalLink: merchant.paypalLink || '',
+        wiseLink: merchant.wiseLink || '',
+        payoneerHandle: merchant.payoneerHandle || '',
+        amazonPayId: merchant.amazonPayId || '',
+        bankDetails: merchant.bankDetails || '',
+        customQrUrl: merchant.customQrUrl || '',
+        autoActivatePayments: Boolean(merchant.autoActivatePayments),
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load admin records.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (authReady && isAdmin) {
+      void loadAll();
+    } else if (authReady) {
+      setLoading(false);
+    }
+  }, [authReady, isAdmin]);
+
+  useEffect(() => {
+    const cleanUpi = merchantForm.upiId.trim();
+    if (!cleanUpi) {
+      setPreviewQrDataUrl('');
+      return;
+    }
+    const payeeName = merchantForm.merchantName.trim() || 'M2M AI';
+    const upiUri = `upi://pay?pa=${encodeURIComponent(cleanUpi)}&pn=${encodeURIComponent(
+      payeeName
+    )}&am=1596&cu=INR&tn=${encodeURIComponent('M2M Pro Monthly')}`;
+    let canceled = false;
+    QRCode.toDataURL(upiUri, { width: 220, margin: 2 })
+      .then((dataUrl) => {
+        if (!canceled) setPreviewQrDataUrl(dataUrl);
+      })
+      .catch(() => {
+        if (!canceled) setPreviewQrDataUrl('');
+      });
+    return () => {
+      canceled = true;
+    };
+  }, [merchantForm.upiId, merchantForm.merchantName]);
+
+  if (!isAdmin) {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-16">
+        <div className="p-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+          <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+            Admin Access Required
+          </h1>
+          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+            This console is restricted to verified M2M AI administrators.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const handlePlanChange = async (user: UserProfile, nextPlan: PlanTier) => {
+    setSavingUid(user.uid);
+    try {
+      const nextLimit = PLAN_DAILY_LIMITS[nextPlan];
+      await adminUpdateUserPlanAndRole({
+        targetUid: user.uid,
+        plan: nextPlan,
+        role: user.role,
+        dailyLimit: nextLimit,
+      });
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.uid === user.uid ? { ...u, plan: nextPlan, dailyLimit: nextLimit } : u
+        )
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update user plan.');
+    } finally {
+      setSavingUid(null);
+    }
+  };
+
+  const handleRoleChange = async (user: UserProfile, nextRole: UserRole) => {
+    setSavingUid(user.uid);
+    try {
+      await adminUpdateUserPlanAndRole({
+        targetUid: user.uid,
+        plan: user.plan,
+        role: nextRole,
+        dailyLimit: user.dailyLimit,
+      });
+      setUsers((prev) =>
+        prev.map((u) => (u.uid === user.uid ? { ...u, role: nextRole } : u))
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update user role.');
+    } finally {
+      setSavingUid(null);
+    }
+  };
+
+  const handleActivateSub = async (sub: SubscriptionRecord) => {
+    setSavingSubId(sub.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const nextProvider =
+        sub.provider === 'stripe_pending' ? 'admin_granted' : sub.provider || 'admin_granted';
+      const result = await adminUpdateSubscriptionStatus({
+        subscription: sub,
+        status: 'active',
+        provider: nextProvider,
+        upgradeUserAccount: true,
+      });
+      setSubs((prev) =>
+        prev.map((s) =>
+          s.id === sub.id ? { ...s, status: 'active', provider: nextProvider } : s
+        )
+      );
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.uid === sub.userId
+            ? {
+                ...u,
+                plan: sub.plan,
+                dailyLimit: result.upgradedLimit || PLAN_DAILY_LIMITS[sub.plan],
+              }
+            : u
+        )
+      );
+      setNotice(
+        `Payment confirmed and ${sub.plan.toUpperCase()} access activated for ${
+          userMap.get(sub.userId)?.email || sub.userId
+        }.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update subscription.');
+    } finally {
+      setSavingSubId(null);
+    }
+  };
+
+  const handleCancelSub = async (sub: SubscriptionRecord) => {
+    setSavingSubId(sub.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await adminUpdateSubscriptionStatus({
+        subscription: sub,
+        status: 'canceled',
+        provider: sub.provider,
+        upgradeUserAccount: false,
+      });
+      setSubs((prev) =>
+        prev.map((s) => (s.id === sub.id ? { ...s, status: 'canceled' } : s))
+      );
+      if (sub.status === 'active') {
+        setUsers((prev) =>
+          prev.map((u) =>
+            u.uid === sub.userId && (u.activeSubscriptionId === sub.id || u.plan === sub.plan)
+              ? {
+                  ...u,
+                  plan: 'free',
+                  dailyLimit: u.role === 'admin' ? u.dailyLimit : 25,
+                  activeSubscriptionId: '',
+                }
+              : u
+          )
+        );
+      }
+      setNotice(`Subscription ${sub.id} canceled.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to cancel subscription.');
+    } finally {
+      setSavingSubId(null);
+    }
+  };
+
+  const handleSaveMerchantSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+
+    if (merchantForm.customQrUrl.trim() && !isSafeHttpUrl(merchantForm.customQrUrl)) {
+      setError('Custom QR Image URL must start with https:// or http://.');
+      return;
+    }
+
+    setSavingMerchant(true);
+    try {
+      await adminSaveMerchantSettings(merchantForm);
+      setNotice(
+        'Merchant receiving details & QR configuration saved. All visitors will now see your live UPI ID, QR code, and payment links on Plans & Billing.'
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save payment settings.');
+    } finally {
+      setSavingMerchant(false);
+    }
+  };
+
+  return (
+    <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
+            M2M AI Admin Console
+          </h1>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+            Manage users, subscription quotas, usage audit logs, and contact inquiries.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void loadAll()}
+          disabled={loading}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          <span>Refresh Data</span>
+        </button>
+      </div>
+
+      {/* Summary Counts */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+          <p className="text-xs text-slate-500">Registered Users</p>
+          <p className="mt-1 font-mono text-2xl font-bold tabular-nums">{users.length}</p>
+        </div>
+        <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+          <p className="text-xs text-slate-500">Recent AI Calls</p>
+          <p className="mt-1 font-mono text-2xl font-bold tabular-nums">{logs.length}</p>
+        </div>
+        <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+          <p className="text-xs text-slate-500">Subscriptions</p>
+          <p className="mt-1 font-mono text-2xl font-bold tabular-nums">{subs.length}</p>
+        </div>
+        <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+          <p className="text-xs text-slate-500">Contact Inquiries</p>
+          <p className="mt-1 font-mono text-2xl font-bold tabular-nums">{messages.length}</p>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg w-fit">
+        {(
+          [
+            { id: 'users', label: 'Users & Plans' },
+            { id: 'usage', label: 'Usage Audit' },
+            { id: 'subscriptions', label: 'Subscriptions' },
+            { id: 'payments', label: 'Payment & QR Setup' },
+            { id: 'contact', label: 'Contact Inbox' },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id)}
+            className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+              tab === t.id
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {notice && (
+        <div className="flex items-start gap-2 p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-800 dark:text-emerald-200">
+          <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{notice}</span>
+        </div>
+      )}
+
+      {error && (
+        <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+          {error}
+        </div>
+      )}
+
+      {loading ? (
+        <div className="p-12 flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+          <Loader2 className="w-6 h-6 animate-spin text-blue-700" />
+        </div>
+      ) : (
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+          {tab === 'users' && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-950 text-slate-500 border-b border-slate-200 dark:border-slate-800">
+                  <tr>
+                    <th className="py-3 px-4 font-semibold">User</th>
+                    <th className="py-3 px-4 font-semibold">Plan</th>
+                    <th className="py-3 px-4 font-semibold">Role</th>
+                    <th className="py-3 px-4 font-semibold text-right">Today / Limit</th>
+                    <th className="py-3 px-4 font-semibold text-right">Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {users.map((u) => (
+                    <tr key={u.uid} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <td className="py-3 px-4">
+                        <p className="font-semibold text-slate-900 dark:text-white">
+                          {u.displayName}
+                        </p>
+                        <p className="text-slate-500">{u.email}</p>
+                      </td>
+                      <td className="py-3 px-4">
+                        <select
+                          value={u.plan}
+                          disabled={savingUid === u.uid}
+                          onChange={(e) => void handlePlanChange(u, e.target.value as PlanTier)}
+                          className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                        >
+                          <option value="free">free (25/day)</option>
+                          <option value="pro">pro (500/day)</option>
+                          <option value="enterprise">enterprise (5000/day)</option>
+                        </select>
+                      </td>
+                      <td className="py-3 px-4">
+                        <select
+                          value={u.role}
+                          disabled={savingUid === u.uid}
+                          onChange={(e) => void handleRoleChange(u, e.target.value as UserRole)}
+                          className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                        >
+                          <option value="user">user</option>
+                          <option value="admin">admin</option>
+                        </select>
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums">
+                        {u.requestsToday} / {u.dailyLimit}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums">
+                        {u.totalRequests}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {tab === 'usage' && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-950 text-slate-500 border-b border-slate-200 dark:border-slate-800">
+                  <tr>
+                    <th className="py-3 px-4 font-semibold">User ID</th>
+                    <th className="py-3 px-4 font-semibold">Tool</th>
+                    <th className="py-3 px-4 font-semibold">Model</th>
+                    <th className="py-3 px-4 font-semibold">Status</th>
+                    <th className="py-3 px-4 font-semibold text-right">Chars (In / Out)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {logs.map((log) => (
+                    <tr key={log.id}>
+                      <td className="py-3 px-4 font-mono text-slate-500 truncate max-w-[140px]">
+                        {log.userId}
+                      </td>
+                      <td className="py-3 px-4 capitalize font-medium">{log.toolId}</td>
+                      <td className="py-3 px-4 font-mono">{log.model}</td>
+                      <td className="py-3 px-4">{log.status}</td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums">
+                        {log.promptChars} / {log.responseChars}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {tab === 'subscriptions' && (
+            <div className="overflow-x-auto">
+              <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
+                Review PayPal, Wise, Payoneer, UPI, PhonePe, Google Pay, Amazon Pay, and Stripe upgrade submissions. Confirming payment received activates the subscription and upgrades the user&apos;s daily request limit.
+              </div>
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-950 text-slate-500 border-b border-slate-200 dark:border-slate-800">
+                  <tr>
+                    <th className="py-3 px-4 font-semibold">User</th>
+                    <th className="py-3 px-4 font-semibold">Plan / Cycle</th>
+                    <th className="py-3 px-4 font-semibold">Country / Amount</th>
+                    <th className="py-3 px-4 font-semibold">Method &amp; Reference</th>
+                    <th className="py-3 px-4 font-semibold">Status</th>
+                    <th className="py-3 px-4 font-semibold text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {subs.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 px-4 text-center text-slate-500">
+                        No subscription payment requests found yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    subs.map((sub) => {
+                      const matchedUser = userMap.get(sub.userId);
+                      const methodInfo = getPaymentMethodDefinition(
+                        sub.paymentMethod || sub.provider
+                      );
+                      const subCurrency = sub.currency || 'USD';
+                      const subCountry = sub.countryCode || 'US';
+                      const amountLabel =
+                        typeof sub.amount === 'number'
+                          ? `${formatCurrencyAmount(sub.amount, subCurrency)} ${subCurrency}`
+                          : '—';
+
+                      return (
+                        <tr key={sub.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                          <td className="py-3 px-4">
+                            <p className="font-semibold text-slate-900 dark:text-white">
+                              {matchedUser?.displayName || 'M2M User'}
+                            </p>
+                            <p className="text-slate-500 truncate max-w-[180px]">
+                              {matchedUser?.email || sub.userId}
+                            </p>
+                          </td>
+                          <td className="py-3 px-4 capitalize">
+                            <span className="font-semibold text-slate-900 dark:text-white">
+                              {sub.plan}
+                            </span>{' '}
+                            <span className="text-slate-500">· {sub.billingCycle}</span>
+                          </td>
+                          <td className="py-3 px-4 font-mono tabular-nums whitespace-nowrap">
+                            {subCountry} · {amountLabel}
+                          </td>
+                          <td className="py-3 px-4">
+                            <p className="font-medium text-slate-900 dark:text-white">
+                              {sub.plan === 'free' ? 'Free Tier' : methodInfo.shortName}
+                            </p>
+                            <p className="font-mono text-slate-500 truncate max-w-[180px]">
+                              {sub.paymentReference || 'No reference submitted'}
+                            </p>
+                          </td>
+                          <td
+                            className={`py-3 px-4 font-medium whitespace-nowrap ${
+                              sub.status === 'active'
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : sub.status === 'payment_submitted'
+                                  ? 'text-blue-700 dark:text-blue-400'
+                                  : sub.status === 'canceled'
+                                    ? 'text-red-600 dark:text-red-400'
+                                    : 'text-amber-700 dark:text-amber-400'
+                            }`}
+                          >
+                            {sub.status === 'payment_submitted'
+                              ? 'Payment Received · Verify'
+                              : sub.status}
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-2">
+                              {sub.status !== 'active' && (
+                                <button
+                                  type="button"
+                                  disabled={savingSubId === sub.id}
+                                  onClick={() => void handleActivateSub(sub)}
+                                  className="px-3 py-1.5 rounded bg-blue-700 hover:bg-blue-800 text-white text-[11px] font-semibold disabled:opacity-60 whitespace-nowrap"
+                                >
+                                  {savingSubId === sub.id
+                                    ? 'Activating...'
+                                    : 'Confirm & Activate'}
+                                </button>
+                              )}
+                              {sub.status !== 'canceled' && (
+                                <button
+                                  type="button"
+                                  disabled={savingSubId === sub.id}
+                                  onClick={() => void handleCancelSub(sub)}
+                                  className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold whitespace-nowrap disabled:opacity-60"
+                                >
+                                  Cancel
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {tab === 'payments' && (
+            <form onSubmit={(e) => void handleSaveMerchantSettings(e)} className="p-6 space-y-6">
+              <div className="border-b border-slate-200 dark:border-slate-800 pb-4 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    <Wallet className="w-4 h-4 text-blue-700 dark:text-blue-400" />
+                    <span>Direct Receiving Accounts &amp; Live Payment QR Setup</span>
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                    Add your UPI ID, PayPal, Wise, Payoneer, Amazon Pay, and Bank details here so anyone using your published app pays directly to your account.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid lg:grid-cols-3 gap-6">
+                <div className="lg:col-span-2 grid sm:grid-cols-2 gap-4">
+                  <div>
+                    <label
+                      htmlFor="merchant-name"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      Merchant / Business Display Name
+                    </label>
+                    <input
+                      id="merchant-name"
+                      type="text"
+                      required
+                      maxLength={120}
+                      value={merchantForm.merchantName}
+                      onChange={(e) =>
+                        setMerchantForm((prev) => ({ ...prev, merchantName: e.target.value }))
+                      }
+                      placeholder="M2M AI"
+                      className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="merchant-upi"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      UPI ID (for UPI, PhonePe, Google Pay &amp; QR)
+                    </label>
+                    <input
+                      id="merchant-upi"
+                      type="text"
+                      maxLength={120}
+                      value={merchantForm.upiId}
+                      onChange={(e) =>
+                        setMerchantForm((prev) => ({ ...prev, upiId: e.target.value }))
+                      }
+                      placeholder="yourname@okicici or 9876543210@ybl"
+                      className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="merchant-paypal"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      PayPal.me Link or PayPal Email
+                    </label>
+                    <input
+                      id="merchant-paypal"
+                      type="text"
+                      maxLength={300}
+                      value={merchantForm.paypalLink}
+                      onChange={(e) =>
+                        setMerchantForm((prev) => ({ ...prev, paypalLink: e.target.value }))
+                      }
+                      placeholder="https://paypal.me/yourname"
+                      className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="merchant-wise"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      Wise Payment Link or Wise Email
+                    </label>
+                    <input
+                      id="merchant-wise"
+                      type="text"
+                      maxLength={300}
+                      value={merchantForm.wiseLink}
+                      onChange={(e) =>
+                        setMerchantForm((prev) => ({ ...prev, wiseLink: e.target.value }))
+                      }
+                      placeholder="https://wise.com/pay/yourname"
+                      className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="merchant-payoneer"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      Payoneer Receiving Email / ID
+                    </label>
+                    <input
+                      id="merchant-payoneer"
+                      type="text"
+                      maxLength={200}
+                      value={merchantForm.payoneerHandle}
+                      onChange={(e) =>
+                        setMerchantForm((prev) => ({ ...prev, payoneerHandle: e.target.value }))
+                      }
+                      placeholder="billing@yourdomain.com"
+                      className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="merchant-amazon"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      Amazon Pay ID / Merchant UPI
+                    </label>
+                    <input
+                      id="merchant-amazon"
+                      type="text"
+                      maxLength={200}
+                      value={merchantForm.amazonPayId}
+                      onChange={(e) =>
+                        setMerchantForm((prev) => ({ ...prev, amazonPayId: e.target.value }))
+                      }
+                      placeholder="yourname@apl or Amazon Pay Merchant ID"
+                      className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="merchant-qr-url"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      Optional Custom Payment QR Image URL (https://)
+                    </label>
+                    <input
+                      id="merchant-qr-url"
+                      type="url"
+                      maxLength={500}
+                      value={merchantForm.customQrUrl}
+                      onChange={(e) =>
+                        setMerchantForm((prev) => ({ ...prev, customQrUrl: e.target.value }))
+                      }
+                      placeholder="https://example.com/your-merchant-qr.png (auto-generated from UPI ID above if blank)"
+                      className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="merchant-bank"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      Bank Transfer Details (Account Name, Number, IFSC / SWIFT / IBAN)
+                    </label>
+                    <textarea
+                      id="merchant-bank"
+                      rows={3}
+                      maxLength={1000}
+                      value={merchantForm.bankDetails}
+                      onChange={(e) =>
+                        setMerchantForm((prev) => ({ ...prev, bankDetails: e.target.value }))
+                      }
+                      placeholder="Account Name · Bank Name · Account No · IFSC / SWIFT"
+                      className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2 p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
+                    <label className="flex items-start gap-3 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={merchantForm.autoActivatePayments}
+                        onChange={(e) =>
+                          setMerchantForm((prev) => ({
+                            ...prev,
+                            autoActivatePayments: e.target.checked,
+                          }))
+                        }
+                        className="mt-0.5 w-4 h-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                      />
+                      <div>
+                        <span className="block text-xs sm:text-sm font-semibold text-slate-900 dark:text-white">
+                          Auto-Activate Plans Immediately After Payment Reference
+                        </span>
+                        <span className="block text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                          When enabled, paying users who enter a valid Transaction / UTR Reference ID (at least 6 characters) unlock Pro or Enterprise quotas automatically without waiting for manual review. Users can also cancel anytime.
+                        </span>
+                      </div>
+                    </label>
+                  </div>
+                </div>
+
+                {/* Live QR Preview */}
+                <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center text-center space-y-3">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    <QrCode className="w-4 h-4 text-blue-700 dark:text-blue-400" />
+                    <span>Live Checkout UPI QR Preview</span>
+                  </div>
+
+                  {previewQrDataUrl ? (
+                    <div className="p-3 rounded-xl bg-white border border-slate-200 shadow-xs">
+                      <img
+                        src={previewQrDataUrl}
+                        alt="Merchant UPI QR Preview"
+                        className="w-44 h-44 object-contain"
+                      />
+                    </div>
+                  ) : isSafeHttpUrl(merchantForm.customQrUrl) ? (
+                    <div className="p-3 rounded-xl bg-white border border-slate-200 shadow-xs">
+                      <img
+                        src={merchantForm.customQrUrl.trim()}
+                        alt="Custom Merchant QR Preview"
+                        className="w-44 h-44 object-contain"
+                      />
+                    </div>
+                  ) : (
+                    <div className="w-44 h-44 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 flex items-center justify-center p-4 text-xs text-slate-500">
+                      Enter your UPI ID on the left to generate a live scannable payment QR code.
+                    </div>
+                  )}
+
+                  <div className="text-xs text-slate-600 dark:text-slate-400 space-y-0.5">
+                    <p className="font-semibold text-slate-900 dark:text-white">
+                      {merchantForm.merchantName || 'M2M AI'}
+                    </p>
+                    <p className="font-mono break-all">
+                      {merchantForm.upiId.trim() || 'No UPI ID entered yet'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex justify-end pt-2">
+                <button
+                  type="submit"
+                  disabled={savingMerchant}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-semibold disabled:opacity-60"
+                >
+                  {savingMerchant ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Save className="w-4 h-4" />
+                  )}
+                  <span>{savingMerchant ? 'Saving...' : 'Save Payment & QR Settings'}</span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {tab === 'contact' && (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {messages.length === 0 ? (
+                <p className="p-6 text-sm text-slate-500">No contact inquiries yet.</p>
+              ) : (
+                messages.map((m) => (
+                  <div key={m.id} className="p-5 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                      <span className="font-semibold text-slate-900 dark:text-white">
+                        {m.name} ({m.email})
+                      </span>
+                      <span>{m.subject}</span>
+                    </div>
+                    <p className="text-sm text-slate-700 dark:text-slate-300 whitespace-pre-wrap">
+                      {m.message}
+                    </p>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

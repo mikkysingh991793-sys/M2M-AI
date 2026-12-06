@@ -1,0 +1,623 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated M2M AI user profile, plan tier, and daily usage counters.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "admin"]
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["free", "pro", "enterprise"]
+        },
+        "dailyLimit": {
+          "type": "integer"
+        },
+        "requestsToday": {
+          "type": "integer"
+        },
+        "totalRequests": {
+          "type": "integer"
+        },
+        "lastRequestDate": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "activeSubscriptionId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "role",
+        "plan",
+        "dailyLimit",
+        "requestsToday",
+        "totalRequests",
+        "lastRequestDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "A user-owned AI tool session or chat thread.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "toolId": {
+          "type": "string",
+          "enum": [
+            "chat",
+            "writing",
+            "image",
+            "video",
+            "coding",
+            "business",
+            "excel",
+            "study",
+            "translation",
+            "social",
+            "voice",
+            "ultron"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "messageCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "toolId",
+        "title",
+        "messageCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "An individual message inside a user conversation.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "assistant"]
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32000
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "role",
+        "content",
+        "model",
+        "createdAt"
+      ]
+    },
+    "UsageLog": {
+      "title": "UsageLog",
+      "description": "Audit log of an AI tool execution by a user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "toolId": {
+          "type": "string",
+          "enum": [
+            "chat",
+            "writing",
+            "image",
+            "video",
+            "coding",
+            "business",
+            "excel",
+            "study",
+            "translation",
+            "social",
+            "voice",
+            "ultron"
+          ]
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "enum": ["success", "rate_limited", "error", "pending_integration"]
+        },
+        "promptChars": {
+          "type": "integer"
+        },
+        "responseChars": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "toolId",
+        "model",
+        "status",
+        "promptChars",
+        "responseChars",
+        "createdAt"
+      ]
+    },
+    "Subscription": {
+      "title": "Subscription",
+      "description": "User subscription plan, regional currency, and payment verification record.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["free", "pro", "enterprise"]
+        },
+        "billingCycle": {
+          "type": "string",
+          "enum": ["monthly", "annual"]
+        },
+        "countryCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 10,
+          "pattern": "^[A-Z]{2,10}$"
+        },
+        "currency": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 5,
+          "pattern": "^[A-Z]{3,5}$"
+        },
+        "amount": {
+          "type": "number"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": [
+            "free_tier",
+            "stripe_card",
+            "paypal",
+            "wise",
+            "payoneer",
+            "upi",
+            "phonepe",
+            "gpay",
+            "amazon_pay",
+            "bank_transfer"
+          ]
+        },
+        "paymentReference": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "pending_payment", "payment_submitted", "canceled"]
+        },
+        "provider": {
+          "type": "string",
+          "enum": [
+            "free_tier",
+            "stripe_pending",
+            "paypal",
+            "wise",
+            "payoneer",
+            "upi",
+            "phonepe",
+            "gpay",
+            "amazon_pay",
+            "bank_transfer",
+            "admin_granted"
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "plan",
+        "billingCycle",
+        "countryCode",
+        "currency",
+        "amount",
+        "paymentMethod",
+        "paymentReference",
+        "status",
+        "provider",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ContactMessage": {
+      "title": "ContactMessage",
+      "description": "Public contact inquiry submitted to M2M AI.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "message": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 4000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "name",
+        "email",
+        "subject",
+        "message",
+        "createdAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Admin capability marker document keyed by user UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "grantedAt"]
+    },
+    "MerchantSettings": {
+      "title": "MerchantSettings",
+      "description": "Public merchant payment receiving handles (UPI, QR, PayPal, Wise, Payoneer, Amazon Pay, Bank) and auto-activation setting managed by Admin.",
+      "type": "object",
+      "properties": {
+        "merchantName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "upiId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "paypalLink": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "wiseLink": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "payoneerHandle": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "amazonPayId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "bankDetails": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1000
+        },
+        "customQrUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "autoActivatePayments": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "merchantName",
+        "upiId",
+        "paypalLink",
+        "wiseLink",
+        "payoneerHandle",
+        "amazonPayId",
+        "bankDetails",
+        "customQrUrl",
+        "autoActivatePayments",
+        "updatedAt"
+      ]
+    },
+    "YoutubeSearchHistoryItem": {
+      "title": "YoutubeSearchHistoryItem",
+      "description": "A signed-in user's saved YouTube search query inside the AI YouTube section.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "category": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "resultCount": {
+          "type": "integer"
+        },
+        "searchedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "query",
+        "category",
+        "resultCount",
+        "searchedAt",
+        "createdAt"
+      ]
+    },
+    "YoutubeWatchHistoryItem": {
+      "title": "YoutubeWatchHistoryItem",
+      "description": "A signed-in user's watched YouTube video entry inside the AI YouTube section.",
+      "type": "object",
+      "properties": {
+        "videoId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "channelName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "thumbnailUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 400
+        },
+        "canonicalUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "durationText": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32
+        },
+        "lastPositionSeconds": {
+          "type": "integer"
+        },
+        "watchCount": {
+          "type": "integer"
+        },
+        "watchedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "videoId",
+        "userId",
+        "title",
+        "channelName",
+        "thumbnailUrl",
+        "canonicalUrl",
+        "durationText",
+        "lastPositionSeconds",
+        "watchCount",
+        "watchedAt",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles and usage counters."
+    },
+    "/users/{userId}/youtubeSearchHistory/{searchId}": {
+      "schema": { "$ref": "#/entities/YoutubeSearchHistoryItem" },
+      "description": "Private user-owned YouTube search history entries."
+    },
+    "/users/{userId}/youtubeWatchHistory/{videoId}": {
+      "schema": { "$ref": "#/entities/YoutubeWatchHistoryItem" },
+      "description": "Private user-owned YouTube watch history entries keyed by videoId."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "User-owned AI tool conversations."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Messages belonging to a parent conversation."
+    },
+    "/usageLogs/{logId}": {
+      "schema": { "$ref": "#/entities/UsageLog" },
+      "description": "Per-request usage logs."
+    },
+    "/subscriptions/{subscriptionId}": {
+      "schema": { "$ref": "#/entities/Subscription" },
+      "description": "User subscription records."
+    },
+    "/contactMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/ContactMessage" },
+      "description": "Contact form messages readable only by admins."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted admin role documents."
+    },
+    "/merchantSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/MerchantSettings" },
+      "description": "Merchant receiving details and instant plan activation setting."
+    }
+  }
+}

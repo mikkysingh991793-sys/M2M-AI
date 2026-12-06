@@ -1,0 +1,339 @@
+import {
+  COUNTRY_CURRENCIES,
+  VALID_PAYMENT_METHOD_IDS,
+  type BillingCycleId,
+  type PaymentMethodId,
+} from '../shared/paymentsCatalog.ts';
+
+export const VALID_TOOL_IDS = [
+  'chat',
+  'writing',
+  'image',
+  'video',
+  'coding',
+  'business',
+  'excel',
+  'study',
+  'translation',
+  'social',
+  'voice',
+  'ultron',
+] as const;
+
+export type ToolId = (typeof VALID_TOOL_IDS)[number];
+
+export interface ChatTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export type ResearchMode = 'standard' | 'deep_research' | 'think_harder';
+
+export const VALID_PLUGIN_IDS = [
+  'web_search',
+  'diagrams_charts',
+  'youtube_media',
+  'sticker_studio',
+  'code_builder',
+] as const;
+
+export type PluginId = (typeof VALID_PLUGIN_IDS)[number];
+
+export interface ValidatedAttachment {
+  name: string;
+  kind: 'camera' | 'photo' | 'file';
+  mimeType: string;
+  dataBase64?: string;
+  textContent?: string;
+}
+
+export interface ValidatedAiRequest {
+  toolId: ToolId;
+  prompt: string;
+  history: ChatTurn[];
+  options: Record<string, string>;
+  researchMode: ResearchMode;
+  plugins: PluginId[];
+  attachments: ValidatedAttachment[];
+}
+
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+const ALLOWED_BINARY_MIME_PREFIXES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'];
+const ALLOWED_TEXT_MIME_TYPES = new Set([
+  'text/plain',
+  'text/markdown',
+  'text/csv',
+  'text/html',
+  'text/css',
+  'text/javascript',
+  'application/json',
+  'application/xml',
+  'text/xml',
+  'image/svg+xml',
+]);
+
+export function validateAttachmentsInput(
+  raw: unknown
+): { ok: true; attachments: ValidatedAttachment[] } | { ok: false; error: string } {
+  if (raw === undefined) {
+    return { ok: true, attachments: [] };
+  }
+  if (!Array.isArray(raw)) {
+    return { ok: false, error: 'Attachments must be an array.' };
+  }
+  if (raw.length > 5) {
+    return { ok: false, error: 'You can attach up to 5 photos or files per message.' };
+  }
+
+  const attachments: ValidatedAttachment[] = [];
+  for (const item of raw) {
+    if (!isPlainObject(item)) {
+      return { ok: false, error: 'Invalid attachment format.' };
+    }
+    const name =
+      typeof item.name === 'string' && item.name.trim()
+        ? item.name.replace(/[\r\n]+/g, ' ').trim().slice(0, 120)
+        : 'attachment';
+    const kind =
+      item.kind === 'camera' || item.kind === 'photo' || item.kind === 'file'
+        ? item.kind
+        : 'file';
+    const mimeType =
+      typeof item.mimeType === 'string' ? item.mimeType.trim().toLowerCase().slice(0, 80) : '';
+
+    if (typeof item.dataBase64 === 'string' && item.dataBase64.length > 0) {
+      if (!ALLOWED_BINARY_MIME_PREFIXES.includes(mimeType)) {
+        return { ok: false, error: `Unsupported binary attachment type: ${mimeType || 'unknown'}` };
+      }
+      const cleanBase64 = item.dataBase64.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+      if (cleanBase64.length > 1_600_000 || !/^[A-Za-z0-9+/=]+$/.test(cleanBase64)) {
+        return { ok: false, error: `Attachment "${name}" exceeds size limit (1.2MB) or is malformed.` };
+      }
+      attachments.push({ name, kind, mimeType, dataBase64: cleanBase64 });
+    } else if (typeof item.textContent === 'string') {
+      const safeMime =
+        ALLOWED_TEXT_MIME_TYPES.has(mimeType) || mimeType.startsWith('text/')
+          ? mimeType
+          : 'text/plain';
+      attachments.push({
+        name,
+        kind,
+        mimeType: safeMime,
+        textContent: item.textContent.slice(0, 24000),
+      });
+    } else {
+      return { ok: false, error: `Attachment "${name}" is empty.` };
+    }
+  }
+  return { ok: true, attachments };
+}
+
+export function validatePluginsInput(raw: unknown): PluginId[] {
+  if (!Array.isArray(raw)) return [];
+  const valid = new Set<PluginId>();
+  for (const entry of raw.slice(0, 8)) {
+    if (typeof entry === 'string' && VALID_PLUGIN_IDS.includes(entry as PluginId)) {
+      valid.add(entry as PluginId);
+    }
+  }
+  return Array.from(valid);
+}
+
+export function validateAiRequest(body: unknown): { ok: true; data: ValidatedAiRequest } | { ok: false; error: string } {
+  if (!isPlainObject(body)) {
+    return { ok: false, error: 'Request body must be a JSON object.' };
+  }
+
+  const rawToolId = body.toolId;
+  if (typeof rawToolId !== 'string' || !VALID_TOOL_IDS.includes(rawToolId as ToolId)) {
+    return { ok: false, error: 'Invalid or unsupported AI tool selected.' };
+  }
+
+  const rawPrompt = body.prompt;
+  if (typeof rawPrompt !== 'string') {
+    return { ok: false, error: 'Prompt must be a text string.' };
+  }
+  const prompt = rawPrompt.trim();
+  if (prompt.length === 0) {
+    return { ok: false, error: 'Please enter a prompt before sending.' };
+  }
+  if (prompt.length > 8000) {
+    return { ok: false, error: 'Prompt exceeds the 8,000-character limit.' };
+  }
+
+  const history: ChatTurn[] = [];
+  if (body.history !== undefined) {
+    if (!Array.isArray(body.history)) {
+      return { ok: false, error: 'Conversation history must be an array.' };
+    }
+    const sliced = body.history.slice(-20);
+    for (const item of sliced) {
+      if (!isPlainObject(item)) {
+        return { ok: false, error: 'Invalid conversation turn format.' };
+      }
+      if (item.role !== 'user' && item.role !== 'assistant') {
+        return { ok: false, error: 'Conversation turn role must be user or assistant.' };
+      }
+      if (typeof item.content !== 'string' || item.content.trim().length === 0 || item.content.length > 16000) {
+        return { ok: false, error: 'Conversation turn content must be between 1 and 16,000 characters.' };
+      }
+      history.push({ role: item.role, content: item.content });
+    }
+  }
+
+  const options: Record<string, string> = {};
+  if (body.options !== undefined) {
+    if (!isPlainObject(body.options)) {
+      return { ok: false, error: 'Options must be a key-value object.' };
+    }
+    const entries = Object.entries(body.options).slice(0, 12);
+    for (const [k, v] of entries) {
+      if (typeof v === 'string' && k.length <= 40 && v.length <= 200) {
+        options[k] = v.trim();
+      }
+    }
+  }
+
+  let researchMode: ResearchMode = 'standard';
+  if (body.researchMode !== undefined) {
+    if (
+      body.researchMode !== 'standard' &&
+      body.researchMode !== 'deep_research' &&
+      body.researchMode !== 'think_harder'
+    ) {
+      return { ok: false, error: 'Research mode must be "standard", "deep_research", or "think_harder".' };
+    }
+    researchMode = body.researchMode;
+  }
+
+  const plugins = validatePluginsInput(body.plugins);
+  const attachResult = validateAttachmentsInput(body.attachments);
+  if (!attachResult.ok) {
+    return attachResult;
+  }
+
+  return {
+    ok: true,
+    data: {
+      toolId: rawToolId as ToolId,
+      prompt,
+      history,
+      options,
+      researchMode,
+      plugins,
+      attachments: attachResult.attachments,
+    },
+  };
+}
+
+export interface ValidatedCheckoutRequest {
+  planId: 'pro' | 'enterprise';
+  billingCycle: BillingCycleId;
+  countryCode: string;
+  paymentMethod: PaymentMethodId;
+  paymentReceivedConfirmed: boolean;
+  paymentReference: string;
+}
+
+const VALID_COUNTRY_CODES = new Set(COUNTRY_CURRENCIES.map((c) => c.countryCode));
+
+export function validateCheckoutRequest(
+  body: unknown
+): { ok: true; data: ValidatedCheckoutRequest } | { ok: false; error: string } {
+  if (!isPlainObject(body)) {
+    return { ok: false, error: 'Request body must be a JSON object.' };
+  }
+  const { planId, billingCycle, countryCode, paymentMethod, paymentReceivedConfirmed, paymentReference } = body;
+  if (planId !== 'pro' && planId !== 'enterprise') {
+    return { ok: false, error: 'Plan must be either "pro" or "enterprise".' };
+  }
+  if (billingCycle !== 'monthly' && billingCycle !== 'annual') {
+    return { ok: false, error: 'Billing cycle must be either "monthly" or "annual".' };
+  }
+
+  const resolvedCountry = typeof countryCode === 'string' ? countryCode.trim().toUpperCase() : 'US';
+  if (!VALID_COUNTRY_CODES.has(resolvedCountry)) {
+    return { ok: false, error: 'Unsupported country or currency selected.' };
+  }
+
+  const resolvedMethod =
+    typeof paymentMethod === 'string' ? (paymentMethod.trim() as PaymentMethodId) : 'stripe_card';
+  if (!VALID_PAYMENT_METHOD_IDS.includes(resolvedMethod)) {
+    return { ok: false, error: 'Unsupported payment method selected.' };
+  }
+
+  const confirmed = Boolean(paymentReceivedConfirmed);
+  const cleanRef =
+    typeof paymentReference === 'string'
+      ? paymentReference.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120)
+      : '';
+
+  if (confirmed && cleanRef.length < 3) {
+    return {
+      ok: false,
+      error: 'Please enter your Transaction / UTR / Order Reference ID (at least 3 characters) to confirm payment received.',
+    };
+  }
+
+  return {
+    ok: true,
+    data: {
+      planId,
+      billingCycle,
+      countryCode: resolvedCountry,
+      paymentMethod: resolvedMethod,
+      paymentReceivedConfirmed: confirmed,
+      paymentReference: cleanRef,
+    },
+  };
+}
+
+export const VALID_VOICE_NAMES = ['Zephyr', 'Kore', 'Puck', 'Charon', 'Fenrir'] as const;
+export type VoiceName = (typeof VALID_VOICE_NAMES)[number];
+
+export function validateTtsRequest(
+  body: unknown
+): { ok: true; text: string; voiceName: VoiceName; style?: string } | { ok: false; error: string } {
+  if (!isPlainObject(body)) {
+    return { ok: false, error: 'Request body must be a JSON object.' };
+  }
+  if (typeof body.text !== 'string') {
+    return { ok: false, error: 'Text must be a string.' };
+  }
+  const text = body.text.trim();
+  if (text.length === 0) {
+    return { ok: false, error: 'Please provide text to speak.' };
+  }
+  if (text.length > 2500) {
+    return { ok: false, error: 'Speech text exceeds the 2,500-character limit.' };
+  }
+
+  let voiceName: VoiceName = 'Kore';
+  if (typeof body.voiceName === 'string' && VALID_VOICE_NAMES.includes(body.voiceName as VoiceName)) {
+    voiceName = body.voiceName as VoiceName;
+  }
+
+  const style =
+    typeof body.style === 'string' && body.style.trim().length > 0
+      ? body.style.trim().slice(0, 120)
+      : undefined;
+
+  return { ok: true, text, voiceName, style };
+}
+
+export function validateStripeSessionVerificationRequest(
+  body: unknown
+): { ok: true; sessionId: string } | { ok: false; error: string } {
+  if (!isPlainObject(body)) {
+    return { ok: false, error: 'Request body must be a JSON object.' };
+  }
+  const raw = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+  if (!/^cs_(test|live)_[a-zA-Z0-9]{8,200}$/.test(raw)) {
+    return { ok: false, error: 'Invalid Stripe checkout session ID.' };
+  }
+  return { ok: true, sessionId: raw };
+}
+

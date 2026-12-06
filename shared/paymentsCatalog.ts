@@ -1,0 +1,383 @@
+export type PlanTierId = 'free' | 'pro' | 'enterprise';
+export type BillingCycleId = 'monthly' | 'annual';
+
+export type PaymentMethodId =
+  | 'stripe_card'
+  | 'paypal'
+  | 'wise'
+  | 'payoneer'
+  | 'upi'
+  | 'phonepe'
+  | 'gpay'
+  | 'amazon_pay'
+  | 'bank_transfer';
+
+export interface CountryCurrencyConfig {
+  countryCode: string;
+  countryName: string;
+  currency: string;
+  symbol: string;
+  rateFromUsd: number;
+  decimals: number;
+  zeroDecimalStripe?: boolean;
+  recommendedMethods: PaymentMethodId[];
+}
+
+export interface PaymentMethodDefinition {
+  id: PaymentMethodId;
+  name: string;
+  shortName: string;
+  regionNote: string;
+  description: string;
+  referenceLabel: string;
+  referencePlaceholder: string;
+  supportsDirectCheckout: boolean;
+  upiCompatible?: boolean;
+}
+
+export interface PlanUsdBase {
+  planId: PlanTierId;
+  name: string;
+  monthlyUsd: number;
+  annualMonthlyUsd: number;
+  annualTotalUsd: number;
+  dailyLimit: number;
+}
+
+export const PLAN_USD_CATALOG: Record<PlanTierId, PlanUsdBase> = {
+  free: {
+    planId: 'free',
+    name: 'Starter Free',
+    monthlyUsd: 0,
+    annualMonthlyUsd: 0,
+    annualTotalUsd: 0,
+    dailyLimit: 25,
+  },
+  pro: {
+    planId: 'pro',
+    name: 'M2M Pro',
+    monthlyUsd: 19,
+    annualMonthlyUsd: 15,
+    annualTotalUsd: 180,
+    dailyLimit: 500,
+  },
+  enterprise: {
+    planId: 'enterprise',
+    name: 'M2M Enterprise',
+    monthlyUsd: 79,
+    annualMonthlyUsd: 63,
+    annualTotalUsd: 760,
+    dailyLimit: 5000,
+  },
+};
+
+export const COUNTRY_CURRENCIES: CountryCurrencyConfig[] = [
+  {
+    countryCode: 'US',
+    countryName: 'United States',
+    currency: 'USD',
+    symbol: '$',
+    rateFromUsd: 1,
+    decimals: 2,
+    recommendedMethods: ['stripe_card', 'paypal', 'amazon_pay', 'wise', 'payoneer'],
+  },
+  {
+    countryCode: 'IN',
+    countryName: 'India',
+    currency: 'INR',
+    symbol: '₹',
+    rateFromUsd: 84,
+    decimals: 0,
+    recommendedMethods: ['upi', 'phonepe', 'gpay', 'amazon_pay', 'stripe_card', 'paypal', 'wise'],
+  },
+  {
+    countryCode: 'GB',
+    countryName: 'United Kingdom',
+    currency: 'GBP',
+    symbol: '£',
+    rateFromUsd: 0.79,
+    decimals: 2,
+    recommendedMethods: ['stripe_card', 'paypal', 'wise', 'payoneer', 'amazon_pay', 'bank_transfer'],
+  },
+  {
+    countryCode: 'EU',
+    countryName: 'European Union',
+    currency: 'EUR',
+    symbol: '€',
+    rateFromUsd: 0.92,
+    decimals: 2,
+    recommendedMethods: ['stripe_card', 'paypal', 'wise', 'payoneer', 'amazon_pay', 'bank_transfer'],
+  },
+  {
+    countryCode: 'CA',
+    countryName: 'Canada',
+    currency: 'CAD',
+    symbol: 'C$',
+    rateFromUsd: 1.37,
+    decimals: 2,
+    recommendedMethods: ['stripe_card', 'paypal', 'wise', 'payoneer', 'bank_transfer'],
+  },
+  {
+    countryCode: 'AU',
+    countryName: 'Australia',
+    currency: 'AUD',
+    symbol: 'A$',
+    rateFromUsd: 1.53,
+    decimals: 2,
+    recommendedMethods: ['stripe_card', 'paypal', 'wise', 'payoneer', 'bank_transfer'],
+  },
+  {
+    countryCode: 'AE',
+    countryName: 'United Arab Emirates',
+    currency: 'AED',
+    symbol: 'AED ',
+    rateFromUsd: 3.67,
+    decimals: 2,
+    recommendedMethods: ['stripe_card', 'paypal', 'wise', 'payoneer', 'bank_transfer'],
+  },
+  {
+    countryCode: 'SG',
+    countryName: 'Singapore',
+    currency: 'SGD',
+    symbol: 'S$',
+    rateFromUsd: 1.34,
+    decimals: 2,
+    recommendedMethods: ['stripe_card', 'paypal', 'wise', 'payoneer', 'bank_transfer'],
+  },
+  {
+    countryCode: 'JP',
+    countryName: 'Japan',
+    currency: 'JPY',
+    symbol: '¥',
+    rateFromUsd: 154,
+    decimals: 0,
+    zeroDecimalStripe: true,
+    recommendedMethods: ['stripe_card', 'paypal', 'amazon_pay', 'wise', 'payoneer'],
+  },
+  {
+    countryCode: 'BR',
+    countryName: 'Brazil',
+    currency: 'BRL',
+    symbol: 'R$',
+    rateFromUsd: 5.65,
+    decimals: 2,
+    recommendedMethods: ['stripe_card', 'paypal', 'wise', 'payoneer', 'bank_transfer'],
+  },
+  {
+    countryCode: 'MX',
+    countryName: 'Mexico',
+    currency: 'MXN',
+    symbol: 'MX$',
+    rateFromUsd: 19.8,
+    decimals: 2,
+    recommendedMethods: ['stripe_card', 'paypal', 'wise', 'payoneer', 'bank_transfer'],
+  },
+  {
+    countryCode: 'SA',
+    countryName: 'Saudi Arabia',
+    currency: 'SAR',
+    symbol: 'SAR ',
+    rateFromUsd: 3.75,
+    decimals: 2,
+    recommendedMethods: ['stripe_card', 'paypal', 'wise', 'payoneer', 'bank_transfer'],
+  },
+  {
+    countryCode: 'NG',
+    countryName: 'Nigeria',
+    currency: 'NGN',
+    symbol: '₦',
+    rateFromUsd: 1580,
+    decimals: 0,
+    recommendedMethods: ['wise', 'payoneer', 'stripe_card', 'bank_transfer'],
+  },
+  {
+    countryCode: 'PK',
+    countryName: 'Pakistan',
+    currency: 'PKR',
+    symbol: 'Rs ',
+    rateFromUsd: 278,
+    decimals: 0,
+    recommendedMethods: ['payoneer', 'wise', 'stripe_card', 'bank_transfer'],
+  },
+  {
+    countryCode: 'PH',
+    countryName: 'Philippines',
+    currency: 'PHP',
+    symbol: '₱',
+    rateFromUsd: 58,
+    decimals: 0,
+    recommendedMethods: ['paypal', 'wise', 'payoneer', 'stripe_card', 'bank_transfer'],
+  },
+  {
+    countryCode: 'GLOBAL',
+    countryName: 'Other Country (Global USD)',
+    currency: 'USD',
+    symbol: '$',
+    rateFromUsd: 1,
+    decimals: 2,
+    recommendedMethods: ['stripe_card', 'paypal', 'wise', 'payoneer', 'bank_transfer'],
+  },
+];
+
+export const PAYMENT_METHODS: PaymentMethodDefinition[] = [
+  {
+    id: 'stripe_card',
+    name: 'Credit / Debit Card (Stripe)',
+    shortName: 'Card (Stripe)',
+    regionNote: 'Global cards & local currency checkout',
+    description: 'Pay securely by Visa, Mastercard, or Amex via Stripe Checkout.',
+    referenceLabel: 'Stripe Payment / Receipt ID',
+    referencePlaceholder: 'pi_3Q... or receipt reference',
+    supportsDirectCheckout: true,
+  },
+  {
+    id: 'paypal',
+    name: 'PayPal',
+    shortName: 'PayPal',
+    regionNote: '200+ countries & multi-currency wallet',
+    description: 'Send your plan amount via PayPal and submit your PayPal Transaction ID.',
+    referenceLabel: 'PayPal Transaction ID',
+    referencePlaceholder: 'e.g. 9AB12345CD678901E',
+    supportsDirectCheckout: false,
+  },
+  {
+    id: 'wise',
+    name: 'Wise',
+    shortName: 'Wise',
+    regionNote: 'Low-fee global transfers in 40+ currencies',
+    description: 'Transfer using Wise multi-currency bank details or Wise link and submit transfer ID.',
+    referenceLabel: 'Wise Transfer Number',
+    referencePlaceholder: 'e.g. WISE-98451234',
+    supportsDirectCheckout: false,
+  },
+  {
+    id: 'payoneer',
+    name: 'Payoneer',
+    shortName: 'Payoneer',
+    regionNote: 'Global business & creator payouts',
+    description: 'Pay from your Payoneer balance or receiving account and submit payment reference.',
+    referenceLabel: 'Payoneer Transaction ID',
+    referencePlaceholder: 'e.g. PYN-55201948',
+    supportsDirectCheckout: false,
+  },
+  {
+    id: 'upi',
+    name: 'UPI',
+    shortName: 'UPI',
+    regionNote: 'India instant bank transfer (INR)',
+    description: 'Pay with any UPI app (BHIM, Paytm, Cred, bank UPI) and submit your 12-digit UTR.',
+    referenceLabel: 'UPI UTR / Reference Number',
+    referencePlaceholder: 'e.g. 419283746501',
+    supportsDirectCheckout: false,
+    upiCompatible: true,
+  },
+  {
+    id: 'phonepe',
+    name: 'PhonePe',
+    shortName: 'PhonePe',
+    regionNote: 'India UPI & PhonePe wallet',
+    description: 'Complete payment in PhonePe and enter your PhonePe Transaction ID or UTR.',
+    referenceLabel: 'PhonePe Transaction / UTR ID',
+    referencePlaceholder: 'e.g. T26041219482716',
+    supportsDirectCheckout: false,
+    upiCompatible: true,
+  },
+  {
+    id: 'gpay',
+    name: 'Google Pay (GPay)',
+    shortName: 'GPay',
+    regionNote: 'Google Pay / India UPI & Global',
+    description: 'Send payment via Google Pay and record your Google Transaction ID / UPI Ref.',
+    referenceLabel: 'GPay / UPI Transaction ID',
+    referencePlaceholder: 'e.g. CICAgKC... or 12-digit UTR',
+    supportsDirectCheckout: false,
+    upiCompatible: true,
+  },
+  {
+    id: 'amazon_pay',
+    name: 'Amazon Pay',
+    shortName: 'Amazon Pay',
+    regionNote: 'Amazon Pay Wallet, UPI & Global',
+    description: 'Pay using Amazon Pay balance or Amazon Pay UPI and submit your Order Reference ID.',
+    referenceLabel: 'Amazon Pay Order / Reference ID',
+    referencePlaceholder: 'e.g. S01-9283746-1029384',
+    supportsDirectCheckout: false,
+  },
+  {
+    id: 'bank_transfer',
+    name: 'Direct Bank / Wire Transfer',
+    shortName: 'Bank Transfer',
+    regionNote: 'SWIFT / SEPA / ACH / NEFT / IMPS',
+    description: 'Transfer directly from your bank account and submit your wire or NEFT reference.',
+    referenceLabel: 'Bank Wire / NEFT / IMPS Reference',
+    referencePlaceholder: 'e.g. SWIFT-882910 or IMPS ref',
+    supportsDirectCheckout: false,
+  },
+];
+
+export const VALID_PAYMENT_METHOD_IDS: PaymentMethodId[] = PAYMENT_METHODS.map((m) => m.id);
+
+export function getCountryConfig(countryCode?: string): CountryCurrencyConfig {
+  const code = (countryCode || 'US').toUpperCase();
+  return COUNTRY_CURRENCIES.find((c) => c.countryCode === code) || COUNTRY_CURRENCIES[0];
+}
+
+export function getPaymentMethodDefinition(methodId?: string): PaymentMethodDefinition {
+  return PAYMENT_METHODS.find((m) => m.id === methodId) || PAYMENT_METHODS[0];
+}
+
+export function convertUsdAmount(usdAmount: number, country: CountryCurrencyConfig): number {
+  if (usdAmount <= 0) return 0;
+  const raw = usdAmount * country.rateFromUsd;
+  if (country.decimals === 0) {
+    return Math.round(raw);
+  }
+  return Math.round(raw * 100) / 100;
+}
+
+export function getPlanChargeAmount(
+  planId: PlanTierId,
+  billingCycle: BillingCycleId,
+  countryCode?: string
+): {
+  country: CountryCurrencyConfig;
+  monthlyEquivalent: number;
+  chargeTotal: number;
+  usdBase: number;
+} {
+  const country = getCountryConfig(countryCode);
+  const base = PLAN_USD_CATALOG[planId];
+  const usdBase = billingCycle === 'annual' ? base.annualTotalUsd : base.monthlyUsd;
+  const monthlyUsd = billingCycle === 'annual' ? base.annualMonthlyUsd : base.monthlyUsd;
+
+  return {
+    country,
+    monthlyEquivalent: convertUsdAmount(monthlyUsd, country),
+    chargeTotal: convertUsdAmount(usdBase, country),
+    usdBase,
+  };
+}
+
+export function formatCurrencyAmount(amount: number, countryCodeOrCurrency: string): string {
+  const match =
+    COUNTRY_CURRENCIES.find((c) => c.countryCode === countryCodeOrCurrency.toUpperCase()) ||
+    COUNTRY_CURRENCIES.find((c) => c.currency === countryCodeOrCurrency.toUpperCase()) ||
+    COUNTRY_CURRENCIES[0];
+
+  const formattedNum =
+    match.decimals === 0
+      ? Math.round(amount).toLocaleString('en-US')
+      : amount.toLocaleString('en-US', {
+          minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
+          maximumFractionDigits: 2,
+        });
+
+  return `${match.symbol}${formattedNum}`;
+}
+
+export function toStripeMinorUnits(amount: number, country: CountryCurrencyConfig): number {
+  if (country.zeroDecimalStripe) {
+    return Math.round(amount);
+  }
+  return Math.round(amount * 100);
+}

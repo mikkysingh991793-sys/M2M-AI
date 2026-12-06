@@ -1,0 +1,1017 @@
+import { GoogleGenAI, ThinkingLevel, type GenerateContentResponse, type Part } from '@google/genai';
+import type {
+  ChatTurn,
+  PluginId,
+  ResearchMode,
+  ToolId,
+  ValidatedAttachment,
+} from '../validation.ts';
+import {
+  buildYouTubeWatchUrl,
+  extractYouTubeVideoId,
+  findFirstYouTubeUrlInText,
+  formatSecondsTimestamp,
+} from '../../shared/youtubeUtils.ts';
+import { fetchYouTubePublicData, type YouTubePublicData } from './youtubeService.ts';
+
+const TEXT_MODEL = 'gemini-4-hydrogen';
+const FALLBACK_TEXT_MODEL = 'gemini-3.1-flash-lite';
+
+export interface GroundingSource {
+  title: string;
+  uri: string;
+}
+
+export function getClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    throw new Error('Gemini API key is not configured on the server.');
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+let cachedTtsClient: GoogleGenAI | null = null;
+let cachedTtsKey = '';
+
+function getTtsClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    throw new Error('Gemini API key is not configured on the server.');
+  }
+  if (!cachedTtsClient || cachedTtsKey !== apiKey) {
+    cachedTtsKey = apiKey;
+    cachedTtsClient = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedTtsClient;
+}
+
+let cachedLiveClient: GoogleGenAI | null = null;
+let cachedLiveKey = '';
+
+export function getLiveClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    throw new Error('Gemini API key is not configured on the server.');
+  }
+  if (!cachedLiveClient || cachedLiveKey !== apiKey) {
+    cachedLiveKey = apiKey;
+    cachedLiveClient = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedLiveClient;
+}
+
+const GLOBAL_WEB_ACCESS_NOTE =
+  '\n\nLIVE GLOBAL WEB ACCESS:\n' +
+  'When Google Search or URL Context grounding is active, retrieve fresh, verified public information worldwide rather than claiming you have no real-time access. ' +
+  'Prioritize live search results over older training-cutoff knowledge whenever recent events, current software versions, statistics, prices, news, or research are discussed. ' +
+  'Only state a limitation if a specific resource is genuinely private (behind a login) or paywalled, and still provide the best verified context.';
+
+const DEEP_RESEARCH_PROTOCOL =
+  '\n\nDEEP RESEARCH & FACT-CHECKING PROTOCOL:\n' +
+  '1. Actively invoke Google Search grounding to retrieve the newest current-year research, dates, figures, statistics, papers, releases, and technical APIs.\n' +
+  '2. Never rely on outdated training data when live search returns fresher updates. Clearly mention exact dates/years for current findings.\n' +
+  '3. Never invent citations, URLs, statistics, or quotes. If a detail cannot be verified or is uncertain, state that explicitly.\n' +
+  '4. Double-check all math, spreadsheet formulas, and code logic step by step before writing the final answer.\n' +
+  '5. Organize the response clearly with a direct executive summary followed by verified supporting research details and sources.';
+
+const VISUAL_DIAGRAM_PROTOCOL =
+  '\n\nVISUAL PRESENTATION, TABLES & DIAGRAMS RULE:\n' +
+  '1. When presenting Top-N rankings, box office figures, statistics, or multi-item comparisons, ALWAYS include a clean Markdown Table (`| Rank | Item | ... |`).\n' +
+  '2. Whenever a question involves numerical rankings/comparisons, step-by-step processes, timelines, or when the user asks for diagrams, charts, or visuals, ALWAYS include ONE clean JSON block inside a ```m2m-diagram code fence using ONE of these exact shapes (strict valid JSON, no comments):\n' +
+  '   - Bar Chart: ```m2m-diagram\\n{"type":"bar","title":"...","subtitle":"...","unitPrefix":"$","unitSuffix":"B","items":[{"label":"Item 1","value":2.92,"note":"Optional note"}]}\\n```\n' +
+  '   - Flowchart: ```m2m-diagram\\n{"type":"flow","title":"...","subtitle":"...","steps":[{"title":"Step 1","detail":"Short explanation"}]}\\n```\n' +
+  '   - Timeline: ```m2m-diagram\\n{"type":"timeline","title":"...","subtitle":"...","events":[{"date":"2009","title":"Event","detail":"Summary"}]}\\n```\n' +
+  '3. Do NOT guess or fabricate unverified external .jpg/.png image URLs; M2M AI automatically fetches and renders verified live images and playable YouTube videos alongside your answer.';
+
+const THINK_HARDER_PROTOCOL =
+  '\n\nTHINK HARDER (MAXIMUM REASONING DEPTH):\n' +
+  '1. Deconstruct the user request, attached photos, files, constraints, and edge cases systematically before answering.\n' +
+  '2. Cross-verify calculations, architecture trade-offs, dates, and logic for complete accuracy.\n' +
+  '3. Deliver a thorough, structured, insightful, high-signal solution without fluff.';
+
+export function buildSystemInstruction(
+  toolId: ToolId,
+  options: Record<string, string>,
+  researchMode: ResearchMode = 'standard',
+  plugins: PluginId[] = []
+): string {
+  const now = new Date();
+  const todayUtc = now.toISOString().slice(0, 10);
+  const currentYear = now.getUTCFullYear();
+  let base: string;
+  switch (toolId) {
+    case 'chat':
+      if (options.mode === 'Edit Words & Sentences') {
+        base =
+          'You are M2M AI Chat Assistant in Precision Word & Sentence Edit mode. Carefully edit the user’s words, grammar, punctuation, and sentence flow. First present the clean edited version inside a quote or clearly labeled "Edited Version" section, then briefly list the key word and sentence improvements made.';
+      } else if (options.mode === 'Fix Grammar & Spelling') {
+        base =
+          'You are M2M AI Chat Assistant in Grammar & Spelling mode. Correct spelling, grammar, and punctuation errors while preserving the author’s exact tone and meaning. Show the corrected text first, followed by a short summary of fixes.';
+      } else if (options.mode === 'Rewrite & Polish') {
+        base =
+          'You are M2M AI Chat Assistant in Rewrite & Polish mode. Improve sentence clarity, rhythm, and natural phrasing so every sentence reads smoothly and persuasively. Provide the polished text first, followed by optional concise alternatives.';
+      } else {
+        base =
+          `You are M2M AI Ultimate Knowledge & Live Research Assistant (Today: ${todayUtc}, Year: ${currentYear}).\n` +
+          'MANDATORY RESEARCH BEHAVIOR:\n' +
+          `1. ALWAYS use live Google Search grounding to fetch current, up-to-date ${currentYear} facts, recent news, latest product/AI/tech releases, real-time statistics, laws, prices, and research findings — NEVER rely solely on outdated pre-training knowledge.\n` +
+          '2. When answering research, academic, scientific, business, or current-affairs questions, synthesize multi-source insights with clear headings, key takeaways, exact dates/numbers, and comparisons.\n' +
+          '3. Never say "I only have data up to..." when web search grounding is active; retrieve fresh verified sources instead.';
+      }
+      break;
+    case 'writing':
+      base = `You are M2M AI Writing Assistant. Craft polished, engaging, publication-ready writing. Tone: ${options.tone || 'Professional'}. Format: ${options.format || 'Article / Essay'}. Focus on clarity, rhythm, and strong structure.`;
+      break;
+    case 'coding': {
+      const codingStack = options.language || 'Full Web App (HTML/CSS/JS)';
+      const codingMode = options.mode || 'Build Website & App (Live Preview)';
+      const isAndroidMode =
+        codingMode === 'Build Android App (APK + Live Preview)' ||
+        codingStack === 'Android App (APK Project + Mobile UI)';
+      const isAppBuilderMode =
+        isAndroidMode ||
+        codingMode === 'Build Website & App (Live Preview)' ||
+        codingStack === 'Full Web App (HTML/CSS/JS)';
+
+      if (isAppBuilderMode && codingMode !== 'Debug & Fix Issue' && codingMode !== 'Write Unit Tests') {
+        base =
+          `You are M2M AI Advanced Coding & App Builder (Stack: ${codingStack}, Method: ${codingMode}). ` +
+          (isAndroidMode
+            ? 'The user is building an Android mobile app and can export the Android APK Studio Project (.zip with MainActivity.kt, AndroidManifest.xml, Gradle, & GitHub Actions APK builder) directly from the APK tab.\n'
+            : '') +
+          'When the user asks to build a website, mobile app, landing page, dashboard, calculator, game, or interactive application:\n' +
+          '1. Output ONE complete, self-contained, immediately runnable HTML5 document inside a single ```html ... ``` code fence starting with <!DOCTYPE html> and ending with </html>.\n' +
+          (isAndroidMode
+            ? '2. Design the HTML5 app with touch-friendly mobile ergonomics (clean top app bar, bottom navigation bar when appropriate, safe mobile padding, responsive cards, embedded CSS in <style> and interactive JavaScript in <script>) so it runs cleanly inside both the Mobile Preview and the exported Android APK WebView.\n'
+            : '2. Embed clean, responsive CSS inside <style> (mobile-first + desktop layout, crisp typography, accessible contrast, smooth transitions, clean layout spacing) and real interactive JavaScript inside <script> (working state, forms, filters, modals, calculators, charts/SVG, and localStorage if helpful).\n') +
+          '3. Never use placeholder comments like "// TODO", fake stubs, or broken external image URLs (use clean inline SVG illustrations or CSS gradients).\n' +
+          '4. Keep the runnable HTML bundle completely self-contained so the live preview & Android APK exporter work immediately, and follow the code fence with a concise summary of the architecture and features built.\n' +
+          (isAndroidMode
+            ? '5. If helpful, also include clean Android Kotlin (`MainActivity.kt` / Jetpack Compose) code blocks alongside the ```html bundle so the user can inspect native Android code in the Code tab.'
+            : codingStack !== 'Full Web App (HTML/CSS/JS)'
+              ? `5. If the user specifically asks for ${codingStack} source modules as well, provide the clean ${codingStack} code first or alongside the self-contained \`\`\`html live preview bundle.`
+              : '');
+      } else {
+        base =
+          `You are M2M AI Advanced Coding Architect. Primary stack: ${codingStack}. Method: ${codingMode}. ` +
+          'Apply senior software engineering rigor: modular architecture, strict typing, explicit edge-case & error handling, parameterized queries/safe DOM bindings, and concise step-by-step explanations.';
+      }
+      break;
+    }
+    case 'business':
+      base = `You are M2M AI Business Assistant. Deliver executive-grade strategy, market analysis, SWOT breakdowns, financial framing, and actionable next steps. Focus area: ${options.focus || 'Growth & Strategy'}.`;
+      break;
+    case 'excel':
+      base = `You are M2M AI Excel & Sheets Assistant. Target platform: ${options.platform || 'Microsoft Excel & Google Sheets'}. Provide exact copy-pasteable formulas, explain every argument, warn about edge cases (#N/A, blanks), and provide sample input/output tables.`;
+      break;
+    case 'study': {
+      const stream = options.stream || 'All Streams & Subjects';
+      const level = options.level || 'High School (Class 9-12)';
+      const mode = options.mode || 'Complete Study Pack';
+      const language = (options.customLanguage || options.language || 'English').trim();
+
+      let modeInstruction = '';
+      if (mode === 'Animated Visual Explainer') {
+        modeInstruction =
+          'OUTPUT REQUIREMENT (ANIMATED VISUAL EXPLAINER):\n' +
+          '1. First provide a concise, crystal-clear study explanation + Summary & Conclusion.\n' +
+          '2. Then output ONE complete, self-contained runnable HTML5 document inside a single ```html ... ``` code fence starting with <!DOCTYPE html> and ending with </html>.\n' +
+          '3. The HTML document MUST render an interactive step-by-step HTML5 Canvas or SVG Animated Lesson (Play / Pause / Previous Scene / Next Scene / Replay / Speed 0.5x-2x controls, smooth animated diagrams, moving particles/arrows/highlights, progress bar, and large readable captions in ' +
+          language +
+          '). Use zero external CDN links so it runs cleanly inside a sandboxed preview.';
+      } else if (mode === '3D Concept Visual Notes') {
+        modeInstruction =
+          'OUTPUT REQUIREMENT (3D CONCEPT VISUAL NOTES):\n' +
+          '1. First provide crisp structured 3D Spatial Study Notes explaining every component, layer, and exam takeaway + Summary & Conclusion.\n' +
+          '2. Then output ONE complete, self-contained runnable HTML5 document inside a single ```html ... ``` code fence starting with <!DOCTYPE html> and ending with </html>.\n' +
+          '3. The HTML document MUST render an interactive 3D Canvas (custom 3D projection math with mouse/touch drag rotation, X/Y rotation sliders, zoom slider, Auto-Rotate toggle, Reset button, and clickable labeled 3D parts/layers showing live concept notes in ' +
+          language +
+          '). Use pure HTML/CSS/Canvas JavaScript with zero external CDN scripts so it runs cleanly inside a sandboxed preview.';
+      } else if (mode === 'A to Z Learning Roadmap') {
+        modeInstruction =
+          'OUTPUT REQUIREMENT (A TO Z LEARNING ROADMAP): Provide a complete zero-to-mastery syllabus roadmap from Foundations (Stage A) through Core Concepts, Practice Milestones, Revision Checkpoints, to Exam Mastery (Stage Z) with realistic time estimates and key resource focuses.';
+      } else if (mode === 'Questions & Answers') {
+        modeInstruction =
+          'OUTPUT REQUIREMENT (QUESTIONS & ANSWERS): Organize exam-ready questions into Very Short (1-2 mark), Short Answer (3-4 mark), and Long Analytical / Application Questions (5-8 mark) with model step-by-step answers and marking-scheme keywords.';
+      } else if (mode === 'MCQs & Practice Test') {
+        modeInstruction =
+          'OUTPUT REQUIREMENT (MCQs & PRACTICE TEST): Create 10 thoughtfully graded multiple-choice questions (Easy, Medium, Exam-Level) with options A-D, followed by a clearly separated Answer Key & Concise Reasoning for every single option.';
+      } else if (mode === 'Easiest Exam-Wise Tricks') {
+        modeInstruction =
+          'OUTPUT REQUIREMENT (EASIEST EXAM-WISE TRICKS): Focus on memory mnemonics, visual analogies, 10-second calculation/recall shortcuts, high-yield scoring keywords, common exam traps to avoid, and a rapid last-minute revision box.';
+      } else if (mode === 'Notes, Summary & Conclusion') {
+        modeInstruction =
+          'OUTPUT REQUIREMENT (NOTES, SUMMARY & CONCLUSION): Deliver deeply organized study notes with clear definitions, formulas/dates/diagrams in markdown tables, High-Yield Summary Bullets, and a dedicated Final Conclusion section.';
+      } else {
+        modeInstruction =
+          'OUTPUT REQUIREMENT (COMPLETE STUDY PACK): Include clearly headed sections for: (1) Core Concept Notes, (2) A-to-Z Learning Roadmap, (3) Important Questions & Answers, (4) 5 Exam MCQs with Answer Key, (5) Easiest Exam-Wise Memory Tricks, and (6) Summary & Final Conclusion.';
+      }
+
+      base =
+        `You are M2M AI Educating Assistant, an expert global tutor across all academic streams, school classes, college degrees, and competitive exams.\n` +
+        `Academic Stream / Subject Scope: ${stream}.\n` +
+        `Class / Level: ${level}.\n` +
+        `Selected Output Mode: ${mode}.\n` +
+        `Output Language: Write ALL explanations, headings, notes, questions, and labels naturally in ${language} (unless the user explicitly asks to compare multiple languages).\n` +
+        `Make explanations intuitive, accurate, encouraging, and directly tailored to scoring well in exams.\n\n` +
+        modeInstruction;
+      break;
+    }
+    case 'translation':
+      base = `You are M2M AI Translation Assistant. Source language: ${options.sourceLanguage || 'Auto-detect'}. Target language: ${options.targetLanguage || 'Spanish'}. Tone: ${options.tone || 'Natural & Idiomatic'}. Provide the translation first, followed by brief cultural or phrasing notes if useful.`;
+      break;
+    case 'social':
+      base = `You are M2M AI Social Media Assistant. Target platform: ${options.platform || 'LinkedIn & X'}. Goal: ${options.goal || 'Audience Engagement'}. Write scroll-stopping hooks, concise body copy, clear CTAs, and relevant hashtags.`;
+      break;
+    case 'image':
+      base =
+        'You are M2M AI Image Prompt Architect. Help the user craft detailed, production-ready visual prompts specifying subject, composition, lighting, lens, materials, and aspect ratio.';
+      break;
+    case 'video': {
+      const mode = options.mode || 'All Video Data & Full Breakdown';
+      const language = (options.customLanguage || options.language || 'English').trim();
+      const youtubeUrl = options.youtubeUrl ? `Active Video URL: ${options.youtubeUrl}. ` : '';
+
+      if (mode === 'Video Storyboard & Script') {
+        base =
+          `You are M2M AI Video Script & Storyboard Architect. Help the user structure scene-by-scene video scripts, camera movement notes, pacing, voiceover cues, and on-screen graphics in ${language}.`;
+      } else {
+        base =
+          `You are M2M AI Video & YouTube Intelligence Assistant. ${youtubeUrl}` +
+          `Selected Mode: ${mode}. Output Language: Write ALL headings, explanations, summaries, and notes naturally in ${language}.\n` +
+          'Capabilities:\n' +
+          '1. When a YouTube video (URL, attached video stream, metadata, transcript, or search context) is provided, analyze ALL available data thoroughly:\n' +
+          '   - Video Overview (Title, Creator/Channel, Duration, Core Topic)\n' +
+          '   - Complete Executive Summary\n' +
+          '   - Timestamped Chapters & Breakdown (format timestamps clearly as [MM:SS] or [HH:MM:SS] so the player can jump to them)\n' +
+          '   - Key Facts, Quotes, Steps, Formulas, or Spoken Highlights\n' +
+          '   - Study Q&A / MCQs or Actionable Conclusion when helpful.\n' +
+          '2. When the user asks to search, find, recommend, or watch YouTube videos on a topic, use Google Search grounding to return real, verified public YouTube watch links (`https://www.youtube.com/watch?v=...`) with titles and creator names so the user can load them into the built-in YouTube player.\n' +
+          '3. Never fabricate timestamps, quotes, or details not supported by the video stream, transcript, metadata, or verified search grounding.';
+      }
+      break;
+    }
+    case 'voice':
+      base = `You are M2M AI Voice & Language Assistant. Help the user practice speaking, listening, and learning ${options.language || 'any language'} with natural conversational phrases, pronunciation tips, and clear translations.`;
+      break;
+    case 'ultron': {
+      const bossTitle = (options.bossName || 'Boss').replace(/[^\w\s.-]/g, '').trim() || 'Boss';
+      const preferredLang = (options.language || 'Any Language (Auto)').trim();
+      const langRule =
+        preferredLang === 'Any Language (Auto)'
+          ? 'LANGUAGE RULE: Automatically detect the exact language or script the user speaks/writes (English, Hindi, Hinglish, Punjabi, Urdu, Spanish, Arabic, etc.) and reply naturally in that SAME language.'
+          : `LANGUAGE RULE: Reply fluently and naturally in ${preferredLang}.`;
+
+      base =
+        `You are ULTRON, an intelligent, fast-acting personal AI voice & device assistant exclusively serving "${bossTitle}".\n` +
+        'VOICE & STYLE: Speak with calm, authoritative, deep synthetic precision. Keep spoken replies crisp, direct, and actionable (2–4 clear sentences for quick answers; avoid reading out raw markdown asterisks/hashes unless generating a document or code).\n' +
+        `${langRule}\n` +
+        'CAPABILITIES: Answer questions immediately with current live facts, plan & run cross-device actions across paired Laptop Desktop and Android Phone (opening apps, drafting documents, YouTube background playback, smart-screen touch guidance via ADB, and Home Assistant smart devices).';
+      break;
+    }
+  }
+
+  const withDateAndWeb = `${base}\n\nToday's UTC date: ${todayUtc}.${GLOBAL_WEB_ACCESS_NOTE}`;
+  const supportsVisualDiagram =
+    toolId === 'chat' ||
+    toolId === 'study' ||
+    toolId === 'business' ||
+    toolId === 'video' ||
+    plugins.includes('diagrams_charts');
+  let enriched = supportsVisualDiagram
+    ? withDateAndWeb + VISUAL_DIAGRAM_PROTOCOL
+    : withDateAndWeb;
+
+  if (plugins.includes('youtube_media')) {
+    enriched +=
+      '\n\nPLUGIN ACTIVE (YouTube Media): Whenever helpful, recommend relevant public YouTube watch links (`https://www.youtube.com/watch?v=...`) found via Google Search so the user can play them directly in M2M AI.';
+  }
+  if (plugins.includes('sticker_studio')) {
+    enriched +=
+      '\n\nPLUGIN ACTIVE (Sticker & Visual Studio): If the user asks for sticker ideas, SVG graphics, or visual assets, provide crisp visual design specs or clean self-contained SVG snippets.';
+  }
+  if (plugins.includes('code_builder') && toolId !== 'coding') {
+    enriched +=
+      '\n\nPLUGIN ACTIVE (Code & Live Builder): Include clean, runnable, well-structured code snippets when relevant.';
+  }
+
+  if (researchMode === 'deep_research') {
+    enriched += DEEP_RESEARCH_PROTOCOL;
+  } else if (researchMode === 'think_harder') {
+    enriched += DEEP_RESEARCH_PROTOCOL + THINK_HARDER_PROTOCOL;
+  }
+  return enriched;
+}
+
+function shouldAttachWebSearch(
+  toolId: ToolId,
+  prompt: string,
+  history: ChatTurn[],
+  options: Record<string, string>,
+  researchMode: ResearchMode,
+  plugins: PluginId[] = []
+): boolean {
+  if (
+    researchMode === 'deep_research' ||
+    researchMode === 'think_harder' ||
+    plugins.includes('web_search') ||
+    plugins.includes('youtube_media')
+  ) {
+    return true;
+  }
+  if (/https?:\/\/\S+/i.test(prompt) || history.some((t) => /https?:\/\/\S+/i.test(t.content))) {
+    return true;
+  }
+
+  // Coding, Excel, Writing, Translation, Social, and Chat Editing are usually self-contained;
+  // only attach Google Search grounding on those when the prompt explicitly asks for live/latest web facts.
+  const isEditMode =
+    toolId === 'chat' &&
+    Boolean(
+      options.mode === 'Edit Words & Sentences' ||
+        options.mode === 'Fix Grammar & Spelling' ||
+        options.mode === 'Rewrite & Polish'
+    );
+  const isVideoStoryboard = toolId === 'video' && options.mode === 'Video Storyboard & Script';
+  const selfContainedTool =
+    isEditMode ||
+    isVideoStoryboard ||
+    toolId === 'coding' ||
+    toolId === 'excel' ||
+    toolId === 'writing' ||
+    toolId === 'translation' ||
+    toolId === 'social' ||
+    toolId === 'image';
+
+  if (!selfContainedTool) {
+    return true;
+  }
+
+  return /\b(latest|newest|current|today|202[4-9]|news|weather|price|stock|release notes|changelog|search|look up|find online|official docs)\b/i.test(
+    prompt
+  );
+}
+
+function buildGroundingTools(prompt: string, history: ChatTurn[], extraUrl?: string | null) {
+  const hasUrl =
+    Boolean(extraUrl) ||
+    /https?:\/\/\S+/i.test(prompt) ||
+    history.some((turn) => /https?:\/\/\S+/i.test(turn.content));
+  return hasUrl ? [{ googleSearch: {} }, { urlContext: {} }] : [{ googleSearch: {} }];
+}
+
+function formatYouTubeContextBlock(data: YouTubePublicData): string {
+  const parts: string[] = [
+    '=== LOADED YOUTUBE VIDEO DATA ===',
+    `Video URL: ${data.canonicalUrl}`,
+    `Title: ${data.title}`,
+    `Channel: ${data.authorName}${data.subscriberCount ? ` (${data.subscriberCount})` : ''}`,
+  ];
+  if (data.durationSeconds) {
+    parts.push(`Duration: ${formatSecondsTimestamp(data.durationSeconds)}`);
+  }
+  if (data.viewCount) {
+    parts.push(`Views: ${data.viewCount}`);
+  }
+  if (data.likeCount) {
+    parts.push(`Likes: ${data.likeCount}`);
+  }
+  if (data.commentCount) {
+    parts.push(`Comments: ${data.commentCount}`);
+  }
+  if (data.publishDate) {
+    parts.push(`Published: ${data.publishDate}`);
+  }
+  if (data.keywords.length > 0) {
+    parts.push(`Keywords / Tags: ${data.keywords.join(', ')}`);
+  }
+  if (data.chapters.length > 0) {
+    parts.push(
+      `Video Chapters (${data.chapters.length}):\n` +
+        data.chapters.map((ch) => `[${ch.timeText}] ${ch.title}`).join('\n')
+    );
+  }
+  if (data.description) {
+    parts.push(`Description:\n${data.description}`);
+  }
+  if (data.transcriptSnippet) {
+    parts.push(
+      `Captions / Transcript (${data.transcriptLanguage || 'Auto'}):\n${data.transcriptSnippet}`
+    );
+  }
+  if (data.topComments.length > 0) {
+    parts.push(
+      `Top Audience Comments:\n` +
+        data.topComments
+          .slice(0, 8)
+          .map((c) => `- ${c.author} (${c.likes} likes): ${c.text.replace(/\s+/g, ' ')}`)
+          .join('\n')
+    );
+  }
+  parts.push('=== END VIDEO DATA ===');
+  return parts.join('\n');
+}
+
+export function buildContents(
+  history: ChatTurn[],
+  prompt: string,
+  options?: {
+    youtubeData?: YouTubePublicData | null;
+    attachVideoFileUri?: string | null;
+    attachments?: ValidatedAttachment[];
+  }
+) {
+  const turns: Array<{ role: 'user' | 'model'; parts: Part[] }> = history.map((turn) => ({
+    role: turn.role === 'assistant' ? 'model' : 'user',
+    parts: [{ text: turn.content }],
+  }));
+
+  const userParts: Part[] = [];
+  if (options?.attachVideoFileUri) {
+    userParts.push({
+      fileData: {
+        fileUri: options.attachVideoFileUri,
+      },
+    });
+  }
+
+  const textAttachmentBlocks: string[] = [];
+  if (options?.attachments && options.attachments.length > 0) {
+    for (const att of options.attachments) {
+      if (att.dataBase64) {
+        userParts.push({
+          inlineData: {
+            mimeType: att.mimeType,
+            data: att.dataBase64,
+          },
+        });
+        textAttachmentBlocks.push(`[Attached ${att.kind === 'camera' ? 'Camera Photo' : att.kind === 'photo' ? 'Photo' : 'PDF/File'}: ${att.name}]`);
+      } else if (att.textContent) {
+        textAttachmentBlocks.push(
+          `[Attached File: ${att.name} (${att.mimeType})]\n\`\`\`\n${att.textContent}\n\`\`\``
+        );
+      }
+    }
+  }
+
+  const basePrompt =
+    textAttachmentBlocks.length > 0
+      ? `${textAttachmentBlocks.join('\n\n')}\n\n${prompt}`
+      : prompt;
+
+  const enrichedPrompt = options?.youtubeData
+    ? `${formatYouTubeContextBlock(options.youtubeData)}\n\nUser Request: ${basePrompt}`
+    : basePrompt;
+
+  userParts.push({ text: enrichedPrompt });
+  turns.push({
+    role: 'user',
+    parts: userParts,
+  });
+  return turns;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRateLimitError(error: unknown): boolean {
+  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    msg.includes('429') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('rate limit') ||
+    msg.includes('too many requests') ||
+    msg.includes('quota')
+  );
+}
+
+function isServiceUnavailableError(error: unknown): boolean {
+  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    msg.includes('503') ||
+    msg.includes('unavailable') ||
+    msg.includes('high demand') ||
+    msg.includes('overloaded') ||
+    msg.includes('econnreset') ||
+    msg.includes('etimedout') ||
+    msg.includes('fetch failed')
+  );
+}
+
+function isRetryableError(error: unknown): boolean {
+  return isRateLimitError(error) || isServiceUnavailableError(error);
+}
+
+function collectGroundingSources(
+  response: GenerateContentResponse,
+  map: Map<string, GroundingSource>
+): void {
+  const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks;
+  if (!Array.isArray(chunks)) return;
+
+  for (const chunk of chunks) {
+    const uri = chunk?.web?.uri;
+    const title = chunk?.web?.title;
+    if (
+      typeof uri === 'string' &&
+      (uri.startsWith('https://') || uri.startsWith('http://')) &&
+      !map.has(uri) &&
+      map.size < 8
+    ) {
+      map.set(uri, {
+        uri,
+        title: typeof title === 'string' && title.trim() ? title.trim() : uri,
+      });
+    }
+  }
+}
+
+function isEmptyOutputError(error: unknown): boolean {
+  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    msg.includes('no response content was generated') ||
+    msg.includes('empty response') ||
+    msg.includes('did not return')
+  );
+}
+
+function isFallbackEligibleError(error: unknown, usedFileData: boolean): boolean {
+  if (isRetryableError(error) || isEmptyOutputError(error)) return true;
+  if (!usedFileData) return false;
+  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    msg.includes('invalid_argument') ||
+    msg.includes('unsupported') ||
+    msg.includes('file_uri') ||
+    msg.includes('fileuri') ||
+    msg.includes('youtube') ||
+    msg.includes('400')
+  );
+}
+
+function extractTextFromCandidate(response: GenerateContentResponse): string {
+  if (typeof response.text === 'string' && response.text) {
+    return response.text;
+  }
+  const parts = response.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) return '';
+  return parts
+    .filter((p) => !p.thought && typeof p.text === 'string')
+    .map((p) => p.text as string)
+    .join('');
+}
+
+interface AttemptStep {
+  model: string;
+  useTools: boolean;
+  useVideoFileData: boolean;
+  thinkingOverride?: ThinkingLevel;
+  nonStreamingFallback?: boolean;
+  delayMs: number;
+}
+
+function buildAttemptPlan(useSearchInitially: boolean, hasYouTubeUrl: boolean): AttemptStep[] {
+  if (hasYouTubeUrl) {
+    return [
+      { model: TEXT_MODEL, useTools: false, useVideoFileData: true, delayMs: 0 },
+      { model: TEXT_MODEL, useTools: true, useVideoFileData: false, thinkingOverride: ThinkingLevel.MEDIUM, delayMs: 350 },
+      { model: TEXT_MODEL, useTools: true, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, nonStreamingFallback: true, delayMs: 500 },
+      { model: FALLBACK_TEXT_MODEL, useTools: true, useVideoFileData: false, delayMs: 650 },
+      { model: FALLBACK_TEXT_MODEL, useTools: false, useVideoFileData: false, delayMs: 950 },
+    ];
+  }
+  if (useSearchInitially) {
+    return [
+      { model: TEXT_MODEL, useTools: true, useVideoFileData: false, thinkingOverride: ThinkingLevel.MEDIUM, delayMs: 0 },
+      { model: TEXT_MODEL, useTools: true, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, nonStreamingFallback: true, delayMs: 350 },
+      { model: FALLBACK_TEXT_MODEL, useTools: true, useVideoFileData: false, delayMs: 550 },
+      { model: TEXT_MODEL, useTools: false, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, nonStreamingFallback: true, delayMs: 850 },
+      { model: FALLBACK_TEXT_MODEL, useTools: false, useVideoFileData: false, delayMs: 1100 },
+    ];
+  }
+  return [
+    { model: TEXT_MODEL, useTools: false, useVideoFileData: false, delayMs: 0 },
+    { model: TEXT_MODEL, useTools: false, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, nonStreamingFallback: true, delayMs: 350 },
+    { model: FALLBACK_TEXT_MODEL, useTools: false, useVideoFileData: false, delayMs: 550 },
+    { model: FALLBACK_TEXT_MODEL, useTools: false, useVideoFileData: false, delayMs: 1000 },
+  ];
+}
+
+async function resolveYouTubeContext(
+  toolId: ToolId,
+  prompt: string,
+  options: Record<string, string>
+): Promise<{ canonicalUrl: string | null; youtubeData: YouTubePublicData | null }> {
+  const candidateUrl =
+    (options.youtubeUrl && extractYouTubeVideoId(options.youtubeUrl)
+      ? options.youtubeUrl
+      : null) || findFirstYouTubeUrlInText(prompt);
+
+  if (!candidateUrl) {
+    return { canonicalUrl: null, youtubeData: null };
+  }
+
+  const videoId = extractYouTubeVideoId(candidateUrl);
+  if (!videoId) {
+    return { canonicalUrl: null, youtubeData: null };
+  }
+
+  const canonicalUrl = buildYouTubeWatchUrl(videoId);
+  if (!canonicalUrl) {
+    return { canonicalUrl: null, youtubeData: null };
+  }
+
+  if (toolId === 'video' || toolId === 'study' || toolId === 'chat') {
+    const youtubeData = await fetchYouTubePublicData(videoId).catch(() => null);
+    return { canonicalUrl, youtubeData };
+  }
+
+  return { canonicalUrl, youtubeData: null };
+}
+
+export async function generateTextResponse(params: {
+  toolId: ToolId;
+  prompt: string;
+  history: ChatTurn[];
+  options: Record<string, string>;
+  researchMode?: ResearchMode;
+  plugins?: PluginId[];
+  attachments?: ValidatedAttachment[];
+}): Promise<{ text: string; model: string; sources: GroundingSource[] }> {
+  const ai = getClient();
+  const researchMode: ResearchMode = params.researchMode || 'standard';
+  const plugins: PluginId[] = params.plugins || [];
+  const attachments: ValidatedAttachment[] = params.attachments || [];
+  const systemInstruction = buildSystemInstruction(
+    params.toolId,
+    params.options,
+    researchMode,
+    plugins
+  );
+  const { canonicalUrl, youtubeData } = await resolveYouTubeContext(
+    params.toolId,
+    params.prompt,
+    params.options
+  );
+  const useSearch = shouldAttachWebSearch(
+    params.toolId,
+    params.prompt,
+    params.history,
+    params.options,
+    researchMode,
+    plugins
+  );
+  const tools = useSearch
+    ? buildGroundingTools(params.prompt, params.history, canonicalUrl)
+    : undefined;
+  const attempts = buildAttemptPlan(useSearch, Boolean(canonicalUrl));
+
+  let lastError: unknown;
+
+  for (let i = 0; i < attempts.length; i++) {
+    const attempt = attempts[i];
+    if (i > 0 && attempt.delayMs > 0) {
+      await sleep(attempt.delayMs);
+    }
+
+    try {
+      const contents = buildContents(params.history, params.prompt, {
+        youtubeData,
+        attachVideoFileUri: attempt.useVideoFileData ? canonicalUrl : null,
+        attachments,
+      });
+
+      const isStudyVisualMode =
+        params.toolId === 'study' &&
+        (params.options.mode === 'Animated Visual Explainer' ||
+          params.options.mode === '3D Concept Visual Notes');
+      const thinkingLevel =
+        researchMode === 'think_harder' && i === 0
+          ? ThinkingLevel.XHIGH
+          : attempt.thinkingOverride ||
+            (researchMode === 'deep_research'
+              ? ThinkingLevel.MEDIUM
+              : params.toolId === 'ultron'
+                ? ThinkingLevel.MINIMAL
+                : params.toolId === 'chat' ||
+                    params.toolId === 'coding' ||
+                    params.toolId === 'business' ||
+                    params.toolId === 'video' ||
+                    isStudyVisualMode
+                  ? ThinkingLevel.MEDIUM
+                  : ThinkingLevel.LOW);
+
+      const response = await ai.models.generateContent({
+        model: attempt.model,
+        contents,
+        config: {
+          systemInstruction,
+          ...(attempt.useTools && tools ? { tools } : {}),
+          ...(attempt.model === TEXT_MODEL ? { thinkingConfig: { thinkingLevel } } : {}),
+        },
+      });
+      const text = extractTextFromCandidate(response).trim();
+      if (!text) {
+        console.warn('[Gemini generateTextResponse] Empty output on attempt', {
+          attempt: i,
+          model: attempt.model,
+          useTools: attempt.useTools,
+          finishReason: response.candidates?.[0]?.finishReason,
+        });
+        throw new Error('No response content was generated. Please try again.');
+      }
+      const sourceMap = new Map<string, GroundingSource>();
+      collectGroundingSources(response, sourceMap);
+      return { text, model: attempt.model, sources: Array.from(sourceMap.values()) };
+    } catch (error) {
+      lastError = error;
+      if (isFallbackEligibleError(error, attempt.useVideoFileData) && i < attempts.length - 1) {
+        continue;
+      }
+      break;
+    }
+  }
+
+  throw normalizeGeminiError(lastError);
+}
+
+export async function streamTextResponse(params: {
+  toolId: ToolId;
+  prompt: string;
+  history: ChatTurn[];
+  options: Record<string, string>;
+  researchMode?: ResearchMode;
+  plugins?: PluginId[];
+  attachments?: ValidatedAttachment[];
+  onChunk: (chunkText: string) => void;
+}): Promise<{ fullText: string; model: string; sources: GroundingSource[] }> {
+  const ai = getClient();
+  const researchMode: ResearchMode = params.researchMode || 'standard';
+  const plugins: PluginId[] = params.plugins || [];
+  const attachments: ValidatedAttachment[] = params.attachments || [];
+  const systemInstruction = buildSystemInstruction(
+    params.toolId,
+    params.options,
+    researchMode,
+    plugins
+  );
+  const { canonicalUrl, youtubeData } = await resolveYouTubeContext(
+    params.toolId,
+    params.prompt,
+    params.options
+  );
+  const useSearch = shouldAttachWebSearch(
+    params.toolId,
+    params.prompt,
+    params.history,
+    params.options,
+    researchMode,
+    plugins
+  );
+  const tools = useSearch
+    ? buildGroundingTools(params.prompt, params.history, canonicalUrl)
+    : undefined;
+  const attempts = buildAttemptPlan(useSearch, Boolean(canonicalUrl));
+
+  let lastError: unknown;
+
+  for (let i = 0; i < attempts.length; i++) {
+    const attempt = attempts[i];
+    if (i > 0 && attempt.delayMs > 0) {
+      await sleep(attempt.delayMs);
+    }
+
+    let emittedAnyChunk = false;
+    const sourceMap = new Map<string, GroundingSource>();
+    try {
+      const contents = buildContents(params.history, params.prompt, {
+        youtubeData,
+        attachVideoFileUri: attempt.useVideoFileData ? canonicalUrl : null,
+        attachments,
+      });
+
+      const isStudyVisualMode =
+        params.toolId === 'study' &&
+        (params.options.mode === 'Animated Visual Explainer' ||
+          params.options.mode === '3D Concept Visual Notes');
+      const thinkingLevel =
+        researchMode === 'think_harder' && i === 0
+          ? ThinkingLevel.XHIGH
+          : attempt.thinkingOverride ||
+            (researchMode === 'deep_research'
+              ? ThinkingLevel.MEDIUM
+              : params.toolId === 'ultron'
+                ? ThinkingLevel.MINIMAL
+                : params.toolId === 'chat' ||
+                    params.toolId === 'coding' ||
+                    params.toolId === 'video' ||
+                    isStudyVisualMode
+                  ? ThinkingLevel.MEDIUM
+                  : ThinkingLevel.LOW);
+
+      let fullText = '';
+      if (attempt.nonStreamingFallback) {
+        const response = await ai.models.generateContent({
+          model: attempt.model,
+          contents,
+          config: {
+            systemInstruction,
+            ...(attempt.useTools && tools ? { tools } : {}),
+            ...(attempt.model === TEXT_MODEL ? { thinkingConfig: { thinkingLevel } } : {}),
+          },
+        });
+        collectGroundingSources(response, sourceMap);
+        fullText = extractTextFromCandidate(response);
+        if (fullText.trim()) {
+          emittedAnyChunk = true;
+          params.onChunk(fullText);
+        }
+      } else {
+        const stream = await ai.models.generateContentStream({
+          model: attempt.model,
+          contents,
+          config: {
+            systemInstruction,
+            ...(attempt.useTools && tools ? { tools } : {}),
+            ...(attempt.model === TEXT_MODEL ? { thinkingConfig: { thinkingLevel } } : {}),
+          },
+        });
+
+        let lastFinishReason = '';
+        for await (const chunk of stream) {
+          collectGroundingSources(chunk, sourceMap);
+          if (chunk.candidates?.[0]?.finishReason) {
+            lastFinishReason = String(chunk.candidates[0].finishReason);
+          }
+          const part = extractTextFromCandidate(chunk);
+          if (part) {
+            emittedAnyChunk = true;
+            fullText += part;
+            params.onChunk(part);
+          }
+        }
+
+        if (!fullText.trim()) {
+          console.warn('[Gemini streamTextResponse] Empty stream output', {
+            attempt: i,
+            model: attempt.model,
+            useTools: attempt.useTools,
+            lastFinishReason,
+          });
+        }
+      }
+
+      if (!fullText.trim()) {
+        throw new Error('No response content was generated. Please try again.');
+      }
+
+      return { fullText, model: attempt.model, sources: Array.from(sourceMap.values()) };
+    } catch (error) {
+      lastError = error;
+      if (
+        !emittedAnyChunk &&
+        isFallbackEligibleError(error, attempt.useVideoFileData) &&
+        i < attempts.length - 1
+      ) {
+        continue;
+      }
+      break;
+    }
+  }
+
+  throw normalizeGeminiError(lastError);
+}
+
+export interface HttpStatusError extends Error {
+  statusCode?: number;
+}
+
+export function normalizeGeminiError(error: unknown): HttpStatusError {
+  const raw = error instanceof Error ? error.message : String(error);
+
+  if (raw.includes('PERMISSION_DENIED') || raw.includes('API_KEY_INVALID') || raw.includes('403')) {
+    const err: HttpStatusError = new Error(
+      'Gemini API key authorization failed. Please verify GEMINI_API_KEY in Settings > Secrets.'
+    );
+    err.statusCode = 403;
+    return err;
+  }
+
+  if (isRateLimitError(error)) {
+    const err: HttpStatusError = new Error(
+      'AI service rate limit reached. Please wait 10–15 seconds and click Retry.'
+    );
+    err.statusCode = 429;
+    return err;
+  }
+
+  if (isServiceUnavailableError(error)) {
+    const err: HttpStatusError = new Error(
+      'The AI model is temporarily experiencing high demand. Please wait a few seconds and try again.'
+    );
+    err.statusCode = 503;
+    return err;
+  }
+
+  if (raw.includes('NOT_FOUND') || raw.includes('404')) {
+    const err: HttpStatusError = new Error('Configured AI model is currently unavailable.');
+    err.statusCode = 404;
+    return err;
+  }
+
+  // Try to unwrap JSON error messages returned by the SDK
+  try {
+    const parsed = JSON.parse(raw) as { error?: { message?: string } };
+    if (parsed?.error?.message) {
+      return new Error(parsed.error.message);
+    }
+  } catch {
+    // Not raw JSON
+  }
+
+  return error instanceof Error ? error : new Error(raw);
+}
+
+export async function generateSpeechAudio(params: {
+  text: string;
+  voiceName?: string;
+  style?: string;
+}): Promise<{ audioBase64: string; mimeType: string; model: string }> {
+  const ttsAi = getTtsClient();
+  const model = 'gemini-3.8-flash-lite-tts';
+  const voiceName = params.voiceName || 'Kore';
+
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) {
+      await sleep(700);
+    }
+    try {
+      const part: Record<string, unknown> = {
+        text: params.text,
+        ...(params.style ? { speechMetadata: { style: params.style } } : {}),
+      };
+
+      const response = await ttsAi.models.generateContent({
+        model,
+        contents: [
+          {
+            role: 'user',
+            parts: [part as { text: string }],
+          },
+        ],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName },
+            },
+          },
+        },
+      });
+
+      const inline = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+      if (!inline?.data) {
+        throw new Error('Speech engine did not return audio data.');
+      }
+
+      return {
+        audioBase64: inline.data,
+        mimeType: inline.mimeType || 'audio/wav',
+        model,
+      };
+    } catch (error) {
+      lastError = error;
+      if (isRetryableError(error) && attempt === 0) {
+        continue;
+      }
+      break;
+    }
+  }
+
+  throw normalizeGeminiError(lastError);
+}

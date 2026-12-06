@@ -1,0 +1,760 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Brain,
+  Camera,
+  Check,
+  FileText,
+  ImagePlus,
+  Loader2,
+  Mic,
+  Paperclip,
+  Plug,
+  RefreshCw,
+  X,
+} from 'lucide-react';
+
+export type PluginId =
+  | 'web_search'
+  | 'diagrams_charts'
+  | 'youtube_media'
+  | 'sticker_studio'
+  | 'code_builder';
+
+export interface AttachmentItem {
+  id: string;
+  name: string;
+  kind: 'camera' | 'photo' | 'file';
+  mimeType: string;
+  dataBase64?: string;
+  textContent?: string;
+  previewUrl?: string;
+  sizeBytes?: number;
+}
+
+export const AVAILABLE_PLUGINS: Array<{
+  id: PluginId;
+  label: string;
+  description: string;
+}> = [
+  {
+    id: 'web_search',
+    label: 'Web Search',
+    description: 'Attach live Google Search & URL grounding for real-time 2026 facts.',
+  },
+  {
+    id: 'diagrams_charts',
+    label: 'Diagrams & Charts',
+    description: 'Include structured Flowcharts, Bar Charts, and Timelines.',
+  },
+  {
+    id: 'youtube_media',
+    label: 'YouTube Media',
+    description: 'Find & attach playable YouTube videos and reference links.',
+  },
+  {
+    id: 'sticker_studio',
+    label: 'Sticker & Visuals',
+    description: 'Enhance visual composition, die-cut stickers, and vector layouts.',
+  },
+  {
+    id: 'code_builder',
+    label: 'Code & Live Preview',
+    description: 'Include runnable HTML/CSS/JS or typed code implementations.',
+  },
+];
+
+function makeAttachmentId(): string {
+  return `att_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export async function compressImageFile(
+  file: File,
+  kind: 'camera' | 'photo'
+): Promise<AttachmentItem> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new window.Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error(`Unable to read image "${file.name}".`));
+      el.src = objectUrl;
+    });
+
+    const maxSide = 1280;
+    const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+    const width = Math.max(1, Math.round((img.width || 800) * scale));
+    const height = Math.max(1, Math.round((img.height || 600) * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas unavailable to process image.');
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+    const base64 = dataUrl.split(',')[1] || '';
+
+    return {
+      id: makeAttachmentId(),
+      name: file.name || (kind === 'camera' ? 'camera-photo.jpg' : 'photo.jpg'),
+      kind,
+      mimeType: 'image/jpeg',
+      dataBase64: base64,
+      previewUrl: dataUrl,
+      sizeBytes: Math.round((base64.length * 3) / 4),
+    };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+export async function readDocumentFile(file: File): Promise<AttachmentItem> {
+  const lower = file.name.toLowerCase();
+  const isPdf = file.type === 'application/pdf' || lower.endsWith('.pdf');
+
+  if (file.type.startsWith('image/') && !lower.endsWith('.svg')) {
+    return compressImageFile(file, 'photo');
+  }
+
+  if (isPdf) {
+    if (file.size > 1_100_000) {
+      throw new Error(`PDF "${file.name}" is larger than 1.1 MB. Please upload a smaller PDF.`);
+    }
+    const base64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = typeof reader.result === 'string' ? reader.result : '';
+        resolve(res.split(',')[1] || '');
+      };
+      reader.onerror = () => reject(new Error(`Unable to read "${file.name}".`));
+      reader.readAsDataURL(file);
+    });
+    return {
+      id: makeAttachmentId(),
+      name: file.name,
+      kind: 'file',
+      mimeType: 'application/pdf',
+      dataBase64: base64,
+      sizeBytes: file.size,
+    };
+  }
+
+  const text = await file.text();
+  if (!text.trim()) {
+    throw new Error(`File "${file.name}" appears to be empty.`);
+  }
+  const mimeType =
+    file.type ||
+    (lower.endsWith('.json')
+      ? 'application/json'
+      : lower.endsWith('.csv')
+        ? 'text/csv'
+        : lower.endsWith('.md')
+          ? 'text/markdown'
+          : lower.endsWith('.svg')
+            ? 'image/svg+xml'
+            : 'text/plain');
+
+  return {
+    id: makeAttachmentId(),
+    name: file.name,
+    kind: 'file',
+    mimeType,
+    textContent: text.slice(0, 24000),
+    sizeBytes: file.size,
+  };
+}
+
+interface CameraCaptureModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onCapture: (attachment: AttachmentItem) => void;
+}
+
+export function CameraCaptureModal({
+  isOpen,
+  onClose,
+  onCapture,
+}: CameraCaptureModalProps) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const fallbackInputRef = useRef<HTMLInputElement | null>(null);
+  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+  const [starting, setStarting] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
+
+  const stopStream = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    if (!isOpen) {
+      stopStream();
+      setCameraError(null);
+      return;
+    }
+
+    let cancelled = false;
+    const acquireStream = async (): Promise<MediaStream> => {
+      try {
+        return await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: facingMode },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+          audio: false,
+        });
+      } catch (firstErr) {
+        const errName = firstErr instanceof DOMException ? firstErr.name : '';
+        if (errName === 'NotAllowedError' || errName === 'SecurityError') {
+          throw firstErr;
+        }
+        return await navigator.mediaDevices.getUserMedia({
+          video: true,
+          audio: false,
+        });
+      }
+    };
+
+    const startCamera = async () => {
+      stopStream();
+      setStarting(true);
+      setCameraError(null);
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setCameraError(
+          'Live browser camera requires a secure HTTPS context with camera hardware. Use "Take Photo / Choose Image" below.'
+        );
+        setStarting(false);
+        return;
+      }
+      try {
+        const stream = await acquireStream();
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play().catch(() => {});
+        }
+      } catch (err) {
+        if (!cancelled) {
+          const msg = err instanceof Error ? err.message : 'Camera permission denied';
+          const isDenied =
+            msg.toLowerCase().includes('denied') ||
+            msg.toLowerCase().includes('notallowed') ||
+            msg.toLowerCase().includes('permission');
+          setCameraError(
+            isDenied
+              ? 'Camera access is currently blocked in your browser or preview permissions. Allow camera in your browser site settings and click "Retry Camera", or tap "Take Photo / Choose Image" below.'
+              : `No live camera stream detected (${msg}). Tap "Take Photo / Choose Image" below to capture or pick a photo.`
+          );
+        }
+      } finally {
+        if (!cancelled) setStarting(false);
+      }
+    };
+
+    void startCamera();
+    return () => {
+      cancelled = true;
+      stopStream();
+    };
+  }, [isOpen, facingMode, retryNonce]);
+
+  if (!isOpen) return null;
+
+  const handleSnapshot = () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return;
+    const maxSide = 1280;
+    const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
+    const width = Math.max(1, Math.round(video.videoWidth * scale));
+    const height = Math.max(1, Math.round(video.videoHeight * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, width, height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    const base64 = dataUrl.split(',')[1] || '';
+
+    onCapture({
+      id: makeAttachmentId(),
+      name: `camera-${new Date().toISOString().slice(11, 19).replace(/:/g, '-')}.jpg`,
+      kind: 'camera',
+      mimeType: 'image/jpeg',
+      dataBase64: base64,
+      previewUrl: dataUrl,
+      sizeBytes: Math.round((base64.length * 3) / 4),
+    });
+    stopStream();
+    onClose();
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4">
+      <div className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
+        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Camera className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Camera Capture
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close camera"
+            className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-4 space-y-4">
+          <div className="relative aspect-video rounded-xl overflow-hidden bg-slate-950 border border-slate-800 flex items-center justify-center">
+            {starting && (
+              <div className="flex items-center gap-2 text-xs text-slate-300">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Starting camera...</span>
+              </div>
+            )}
+            {cameraError && (
+              <div className="px-6 text-center space-y-3">
+                <p className="text-xs text-amber-300 leading-relaxed">
+                  {cameraError}
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRetryNonce((n) => n + 1)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Retry Camera</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fallbackInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>Take Photo / Choose Image</span>
+                  </button>
+                </div>
+              </div>
+            )}
+            <video
+              ref={videoRef}
+              playsInline
+              muted
+              className={`w-full h-full object-cover ${cameraError ? 'hidden' : 'block'}`}
+            />
+          </div>
+
+          <input
+            ref={fallbackInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              try {
+                const item = await compressImageFile(file, 'camera');
+                onCapture(item);
+                onClose();
+              } catch (err) {
+                setCameraError(err instanceof Error ? err.message : 'Unable to read photo.');
+              }
+            }}
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {!cameraError && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFacingMode((prev) => (prev === 'environment' ? 'user' : 'environment'))
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Flip Camera</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => fallbackInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <ImagePlus className="w-3.5 h-3.5" />
+                <span>Take Photo / Choose Image</span>
+              </button>
+            </div>
+
+            {!cameraError && (
+              <button
+                type="button"
+                disabled={starting}
+                onClick={handleSnapshot}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                <Camera className="w-3.5 h-3.5" />
+                <span>Capture Photo</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function AttachmentPreviewBar({
+  attachments,
+  onRemove,
+}: {
+  attachments: AttachmentItem[];
+  onRemove: (id: string) => void;
+}) {
+  if (attachments.length === 0) return null;
+
+  return (
+    <div className="flex flex-wrap gap-2">
+      {attachments.map((att) => (
+        <div
+          key={att.id}
+          className="inline-flex items-center gap-2 pl-1.5 pr-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-700 dark:text-slate-200"
+        >
+          {att.previewUrl ? (
+            <img
+              src={att.previewUrl}
+              alt={att.name}
+              className="w-7 h-7 rounded object-cover border border-slate-200 dark:border-slate-700"
+            />
+          ) : (
+            <span className="w-7 h-7 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 flex items-center justify-center">
+              <FileText className="w-3.5 h-3.5" />
+            </span>
+          )}
+          <span className="max-w-[140px] truncate font-medium">{att.name}</span>
+          <button
+            type="button"
+            onClick={() => onRemove(att.id)}
+            aria-label={`Remove ${att.name}`}
+            className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-500"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+interface MultimodalActionBarProps {
+  attachments: AttachmentItem[];
+  onAddAttachments: (items: AttachmentItem[]) => void;
+  onAttachmentError: (message: string) => void;
+  plugins: PluginId[];
+  onTogglePlugin: (id: PluginId) => void;
+  thinkHarder: boolean;
+  onToggleThinkHarder: () => void;
+  onStartVoiceChat?: () => void;
+  onDictatePrompt?: (transcript: string) => void;
+  disabled?: boolean;
+}
+
+export function MultimodalActionBar({
+  attachments,
+  onAddAttachments,
+  onAttachmentError,
+  plugins,
+  onTogglePlugin,
+  thinkHarder,
+  onToggleThinkHarder,
+  onStartVoiceChat,
+  onDictatePrompt,
+  disabled = false,
+}: MultimodalActionBarProps) {
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [pluginsOpen, setPluginsOpen] = useState(false);
+  const [isDictating, setIsDictating] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pluginsContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!pluginsOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        pluginsContainerRef.current &&
+        !pluginsContainerRef.current.contains(e.target as Node)
+      ) {
+        setPluginsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [pluginsOpen]);
+
+  const handlePhotoFiles = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const remaining = Math.max(0, 5 - attachments.length);
+    if (remaining === 0) {
+      onAttachmentError('Maximum 5 attachments allowed per request.');
+      return;
+    }
+    try {
+      const files = Array.from(fileList).slice(0, remaining);
+      const items = await Promise.all(files.map((f) => compressImageFile(f, 'photo')));
+      onAddAttachments(items);
+    } catch (err) {
+      onAttachmentError(err instanceof Error ? err.message : 'Unable to attach photo.');
+    }
+  };
+
+  const handleDocumentFiles = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const remaining = Math.max(0, 5 - attachments.length);
+    if (remaining === 0) {
+      onAttachmentError('Maximum 5 attachments allowed per request.');
+      return;
+    }
+    try {
+      const files = Array.from(fileList).slice(0, remaining);
+      const items = await Promise.all(files.map((f) => readDocumentFile(f)));
+      onAddAttachments(items);
+    } catch (err) {
+      onAttachmentError(err instanceof Error ? err.message : 'Unable to attach file.');
+    }
+  };
+
+  const handleMicDictation = () => {
+    if (!onDictatePrompt) return;
+    const win = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        maxAlternatives: number;
+        onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        maxAlternatives: number;
+        onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+      };
+    };
+    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      onStartVoiceChat?.();
+      return;
+    }
+
+    try {
+      const rec = new SpeechRec();
+      rec.lang = navigator.language || 'en-US';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      setIsDictating(true);
+      rec.onresult = (evt) => {
+        const text = evt.results?.[0]?.[0]?.transcript?.trim();
+        if (text) onDictatePrompt(text);
+      };
+      rec.onerror = () => setIsDictating(false);
+      rec.onend = () => setIsDictating(false);
+      rec.start();
+    } catch {
+      setIsDictating(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {/* Camera */}
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => setCameraOpen(true)}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
+        >
+          <Camera className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+          <span>Camera</span>
+        </button>
+
+        {/* Photos */}
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => photoInputRef.current?.click()}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
+        >
+          <ImagePlus className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+          <span>Photos</span>
+        </button>
+        <input
+          ref={photoInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            void handlePhotoFiles(e.target.files);
+            e.target.value = '';
+          }}
+        />
+
+        {/* Files */}
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => fileInputRef.current?.click()}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
+        >
+          <Paperclip className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+          <span>Files</span>
+        </button>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".pdf,.txt,.md,.csv,.json,.ts,.tsx,.js,.jsx,.py,.html,.css,.xml,.yaml,.yml,.log,.svg"
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            void handleDocumentFiles(e.target.files);
+            e.target.value = '';
+          }}
+        />
+
+        {/* Plugins Popover */}
+        <div className="relative" ref={pluginsContainerRef}>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => setPluginsOpen((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors disabled:opacity-50 ${
+              plugins.length > 0
+                ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Plug className="w-3.5 h-3.5" />
+            <span>Plugins{plugins.length > 0 ? ` (${plugins.length})` : ''}</span>
+          </button>
+
+          {pluginsOpen && (
+            <div className="absolute left-0 bottom-full mb-2 z-40 w-72 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-2 space-y-1">
+              <div className="px-2 py-1 text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                Active AI Plugins
+              </div>
+              {AVAILABLE_PLUGINS.map((plugin) => {
+                const active = plugins.includes(plugin.id);
+                return (
+                  <button
+                    key={plugin.id}
+                    type="button"
+                    onClick={() => onTogglePlugin(plugin.id)}
+                    className={`w-full text-left px-2.5 py-2 rounded-lg flex items-start gap-2.5 transition-colors ${
+                      active
+                        ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-900 dark:text-blue-100'
+                        : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <span
+                      className={`mt-0.5 w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                        active
+                          ? 'bg-blue-700 border-blue-700 text-white'
+                          : 'border-slate-300 dark:border-slate-600'
+                      }`}
+                    >
+                      {active && <Check className="w-3 h-3" />}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-xs font-semibold">{plugin.label}</span>
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                        {plugin.description}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Think Harder */}
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={onToggleThinkHarder}
+          aria-pressed={thinkHarder}
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors disabled:opacity-50 ${
+            thinkHarder
+              ? 'border-violet-600 bg-violet-600 text-white shadow-xs'
+              : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+          }`}
+        >
+          <Brain className="w-3.5 h-3.5" />
+          <span>Think Harder</span>
+        </button>
+      </div>
+
+      <div className="flex items-center gap-1.5">
+        {onDictatePrompt && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={handleMicDictation}
+            title="Dictate prompt with microphone"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors disabled:opacity-50 ${
+              isDictating
+                ? 'border-red-500 bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-300'
+                : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Mic className="w-3.5 h-3.5" />
+            <span>{isDictating ? 'Listening...' : 'Dictate'}</span>
+          </button>
+        )}
+
+        {onStartVoiceChat && (
+          <button
+            type="button"
+            onClick={onStartVoiceChat}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors"
+          >
+            <Mic className="w-3.5 h-3.5" />
+            <span>Start a Voice Chat</span>
+          </button>
+        )}
+      </div>
+
+      <CameraCaptureModal
+        isOpen={cameraOpen}
+        onClose={() => setCameraOpen(false)}
+        onCapture={(att) => onAddAttachments([att])}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,547 @@
+export type ToolCategory = 'productivity' | 'engineering' | 'creative';
+
+export interface ToolOptionField {
+  key: string;
+  label: string;
+  choices: string[];
+}
+
+export interface AiToolDefinition {
+  id:
+    | 'chat'
+    | 'writing'
+    | 'image'
+    | 'video'
+    | 'coding'
+    | 'business'
+    | 'excel'
+    | 'study'
+    | 'translation'
+    | 'social'
+    | 'voice'
+    | 'ultron';
+  index: string;
+  name: string;
+  shortName: string;
+  category: ToolCategory;
+  categoryLabel: string;
+  engineStatus: 'active' | 'integration_pending';
+  engineLabel: string;
+  description: string;
+  placeholder: string;
+  starterPrompts: string[];
+  options: ToolOptionField[];
+}
+
+export const AI_TOOLS: AiToolDefinition[] = [
+  {
+    id: 'chat',
+    index: '01',
+    name: 'AI Chat Assistant',
+    shortName: 'Chat',
+    category: 'productivity',
+    categoryLabel: 'Productivity',
+    engineStatus: 'active',
+    engineLabel: 'Live Research & Chat Active',
+    description:
+      'Advanced AI knowledge & live web research assistant with automatic up-to-date 2026 answers, verified citations, plus inline word & sentence editing.',
+    placeholder: 'Ask any current research question, news, tech topic, or paste text to edit...',
+    starterPrompts: [
+      'Give me the latest 2026 breakthroughs and current research in AI models, robotics, and chips with verified sources.',
+      'What are the newest real-time developments in electric vehicles, renewable energy, and global markets right now?',
+      'Edit these sentences for clearer wording and natural flow: "Me and my team is working on launch new app next week and we wants feedback."',
+    ],
+    options: [
+      {
+        key: 'mode',
+        label: 'Mode',
+        choices: [
+          'Live Current Research & Chat',
+          'General Chat',
+          'Edit Words & Sentences',
+          'Fix Grammar & Spelling',
+          'Rewrite & Polish',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'writing',
+    index: '02',
+    name: 'AI Writing Assistant',
+    shortName: 'Writing',
+    category: 'productivity',
+    categoryLabel: 'Productivity',
+    engineStatus: 'active',
+    engineLabel: 'Text AI Active',
+    description:
+      'Draft articles, executive emails, product briefs, and polished copy with explicit tone and format controls.',
+    placeholder: 'Describe the article, email, or document you want to draft or edit...',
+    starterPrompts: [
+      'Write a clear product launch announcement email for existing customers.',
+      'Draft a 600-word article on practical AI workflows for small businesses.',
+      'Rewrite this paragraph to be sharper, shorter, and more persuasive.',
+    ],
+    options: [
+      {
+        key: 'tone',
+        label: 'Tone',
+        choices: ['Professional', 'Editorial', 'Conversational', 'Executive Brief', 'Persuasive'],
+      },
+      {
+        key: 'format',
+        label: 'Format',
+        choices: ['Article / Essay', 'Email', 'Landing Copy', 'Report Summary', 'Proofread & Edit'],
+      },
+    ],
+  },
+  {
+    id: 'image',
+    index: '03',
+    name: 'AI Image Assistant',
+    shortName: 'Image',
+    category: 'creative',
+    categoryLabel: 'Creative & Media',
+    engineStatus: 'active',
+    engineLabel: 'Free Image Studio Active',
+    description:
+      'Free AI image studio to generate custom multi-layered illustrations, posters, scenes, and icons with instant high-res PNG and SVG downloads plus visual prompt blueprints.',
+    placeholder: 'Describe the visual scene, subject, colors, lighting, and style you want to create...',
+    starterPrompts: [
+      'Futuristic glass architectural studio at golden sunset with warm amber reflections and pine mountains.',
+      'Minimalist matte ceramics product showcase on warm travertine stone with soft sunlight shadows.',
+      'Isometric glowing AI command center desk with holographic globe and sleek dark hardware.',
+    ],
+    options: [
+      {
+        key: 'aspectRatio',
+        label: 'Aspect Ratio',
+        choices: ['16:9', '4:3', '1:1', '3:4', '9:16'],
+      },
+      {
+        key: 'style',
+        label: 'Visual Style',
+        choices: [
+          'Photorealistic Vector',
+          'Editorial Illustration',
+          'Architectural Blueprint',
+          'Minimalist Poster',
+          '3D Isometric Art',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'video',
+    index: '04',
+    name: 'AI Video & YouTube Player',
+    shortName: 'YouTube AI',
+    category: 'creative',
+    categoryLabel: 'Video & YouTube',
+    engineStatus: 'active',
+    engineLabel: 'YouTube Player & AI Active',
+    description:
+      'Watch YouTube videos directly inside M2M AI while extracting all video data: full summaries, timestamped chapters, captions, Q&A, MCQs, multilingual audio, and topic search.',
+    placeholder:
+      'Paste a YouTube link, ask about the playing video, or search YouTube for any topic...',
+    starterPrompts: [
+      'Search YouTube for clear beginner-to-advanced Machine Learning full courses with direct watch links.',
+      'Summarize the loaded YouTube video with timestamped [MM:SS] chapters, key facts, and final conclusion.',
+      'Turn this YouTube lecture into exam study notes, 5 important Q&As, and 5 MCQs with answers.',
+    ],
+    options: [
+      {
+        key: 'mode',
+        label: 'Mode',
+        choices: [
+          'All Video Data & Full Breakdown',
+          'Summary & Key Points',
+          'Timestamps & Chapters',
+          'Transcript & Spoken Notes',
+          'Study Notes, Q&A & MCQs',
+          'Find & Watch YouTube Videos',
+          'Video Storyboard & Script',
+        ],
+      },
+      {
+        key: 'language',
+        label: 'Language',
+        choices: [
+          'English',
+          'Hindi',
+          'Spanish',
+          'French',
+          'German',
+          'Arabic',
+          'Japanese',
+          'Portuguese',
+          'Bengali',
+          'Tamil',
+          'Telugu',
+          'Urdu',
+          'Korean',
+          'Mandarin Chinese',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'coding',
+    index: '05',
+    name: 'AI Coding Assistant',
+    shortName: 'Coding',
+    category: 'engineering',
+    categoryLabel: 'Engineering & Data',
+    engineStatus: 'active',
+    engineLabel: 'App Builder & Code Active',
+    description:
+      'Advanced AI coding studio for building complete websites and interactive web applications with live preview & inspectable code, plus debugging, refactoring, and tests.',
+    placeholder:
+      'Describe the website, dashboard, or app you want to build (or paste code to debug/upgrade)...',
+    starterPrompts: [
+      'Build a modern SaaS landing website with hero showcase, interactive monthly/annual pricing cards, FAQ accordion, and dark/light theme toggle.',
+      'Build an interactive personal finance & budget tracker web app with add/delete transactions, category breakdown chart, and live balance summary.',
+      'Build a responsive agency portfolio website with category filtering, project detail modal, and validated contact inquiry form.',
+    ],
+    options: [
+      {
+        key: 'mode',
+        label: 'Method',
+        choices: [
+          'Build Website & App (Live Preview)',
+          'Build Android App (APK + Live Preview)',
+          'Advanced Architecture & Code',
+          'Debug & Fix Issue',
+          'Refactor & Optimize',
+          'Write Unit Tests',
+        ],
+      },
+      {
+        key: 'language',
+        label: 'Stack',
+        choices: [
+          'Full Web App (HTML/CSS/JS)',
+          'Android App (APK Project + Mobile UI)',
+          'TypeScript / React',
+          'Node.js / Express',
+          'Python',
+          'SQL',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'business',
+    index: '06',
+    name: 'AI Business Assistant',
+    shortName: 'Business',
+    category: 'productivity',
+    categoryLabel: 'Productivity',
+    engineStatus: 'active',
+    engineLabel: 'Text AI Active',
+    description:
+      'Build market positioning memos, SWOT matrices, investor pitch outlines, pricing hypotheses, and operational checklists.',
+    placeholder: 'Describe your business challenge, product, or strategic decision...',
+    starterPrompts: [
+      'Build a go-to-market launch checklist for a B2B SaaS entering Europe.',
+      'Analyze pricing tier psychology for a $19 vs $49 SaaS subscription.',
+      'Draft a crisp 1-page executive memo for a Q1 operational review.',
+    ],
+    options: [
+      {
+        key: 'focus',
+        label: 'Focus Area',
+        choices: ['Growth & Strategy', 'Financial Framing', 'Go-to-Market', 'Operations & KPIs'],
+      },
+    ],
+  },
+  {
+    id: 'excel',
+    index: '07',
+    name: 'AI Excel Assistant',
+    shortName: 'Excel',
+    category: 'engineering',
+    categoryLabel: 'Engineering & Data',
+    engineStatus: 'active',
+    engineLabel: 'Text AI Active',
+    description:
+      'Generate exact Excel and Google Sheets formulas, array lookups, pivot logic, and Apps Script / VBA automations with clear breakdowns.',
+    placeholder: 'Describe your spreadsheet columns and the calculation you need...',
+    starterPrompts: [
+      'Write an XLOOKUP formula that returns "Missing" if an SKU is not found.',
+      'Create a Google Sheets QUERY formula to sum revenue by region and month.',
+      'How do I highlight duplicate email addresses across two sheets?',
+    ],
+    options: [
+      {
+        key: 'platform',
+        label: 'Spreadsheet',
+        choices: ['Microsoft Excel', 'Google Sheets', 'Excel VBA / Macro', 'Apps Script'],
+      },
+    ],
+  },
+  {
+    id: 'study',
+    index: '08',
+    name: 'AI Educating Assistant',
+    shortName: 'Study',
+    category: 'productivity',
+    categoryLabel: 'Education & Learning',
+    engineStatus: 'active',
+    engineLabel: 'All Streams · 3D & Audio Active',
+    description:
+      'Complete learning studio for every subject, class, and academic stream: notes, Q&A, MCQs, A-to-Z roadmaps, summaries & conclusions, exam tricks, multilingual audio, and interactive 3D & animated lessons.',
+    placeholder:
+      'Enter any subject, chapter, class, or exam topic (e.g. "Class 12 Organic Chemistry mechanisms" or "BSc Computer Science OS scheduling")...',
+    starterPrompts: [
+      'Create a Complete Study Pack with Notes, Q&A, 5 MCQs, A-Z Roadmap, Exam Tricks, and Conclusion on Human Circulatory System.',
+      'Build an interactive 3D Concept Visual Note explaining Atomic Orbitals (s, p, d) for Class 11-12 Science.',
+      'Build a step-by-step Animated Visual Explainer on Photosynthesis Light & Dark Reactions with Play/Pause controls.',
+    ],
+    options: [
+      {
+        key: 'stream',
+        label: 'Stream',
+        choices: [
+          'All Streams & Subjects',
+          'Science (Physics / Chemistry / Bio)',
+          'Mathematics & Statistics',
+          'Computer Science & Engineering',
+          'Commerce, Accounting & Finance',
+          'Arts, History & Humanities',
+          'Medical & Health Sciences',
+          'Law & Competitive Exams',
+        ],
+      },
+      {
+        key: 'level',
+        label: 'Class',
+        choices: [
+          'High School (Class 9-12)',
+          'Primary & Middle (Class 1-8)',
+          'Undergraduate / College',
+          'Postgraduate / Research',
+          'Competitive & Entrance Exams',
+        ],
+      },
+      {
+        key: 'mode',
+        label: 'Format',
+        choices: [
+          'Complete Study Pack',
+          'Notes, Summary & Conclusion',
+          'Questions & Answers',
+          'MCQs & Practice Test',
+          'A to Z Learning Roadmap',
+          'Easiest Exam-Wise Tricks',
+          'Animated Visual Explainer',
+          '3D Concept Visual Notes',
+        ],
+      },
+      {
+        key: 'language',
+        label: 'Language',
+        choices: [
+          'English',
+          'Hindi',
+          'Spanish',
+          'French',
+          'German',
+          'Arabic',
+          'Japanese',
+          'Portuguese',
+          'Bengali',
+          'Tamil',
+          'Telugu',
+          'Urdu',
+          'Korean',
+          'Mandarin Chinese',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'translation',
+    index: '09',
+    name: 'AI Translation Assistant',
+    shortName: 'Translate',
+    category: 'productivity',
+    categoryLabel: 'Productivity',
+    engineStatus: 'active',
+    engineLabel: 'Text AI Active',
+    description:
+      'Accurate, natural-sounding multilingual translation with regional phrasing guidance for global teams and worldwide customers.',
+    placeholder: 'Paste the text you want translated and note any audience context...',
+    starterPrompts: [
+      'Translate our SaaS onboarding welcome message into natural Spanish and French.',
+      'Localize this customer support apology into polite Japanese business phrasing.',
+      'Translate this technical product spec into German while keeping UI terms clear.',
+    ],
+    options: [
+      {
+        key: 'sourceLanguage',
+        label: 'From',
+        choices: ['Auto-detect', 'English', 'Spanish', 'French', 'German', 'Hindi', 'Japanese'],
+      },
+      {
+        key: 'targetLanguage',
+        label: 'To',
+        choices: [
+          'Spanish',
+          'French',
+          'German',
+          'English',
+          'Hindi',
+          'Japanese',
+          'Portuguese',
+          'Arabic',
+        ],
+      },
+      {
+        key: 'tone',
+        label: 'Register',
+        choices: ['Natural & Idiomatic', 'Formal Business', 'Friendly Casual', 'Technical Precise'],
+      },
+    ],
+  },
+  {
+    id: 'social',
+    index: '10',
+    name: 'AI Social Media Assistant',
+    shortName: 'Social Media',
+    category: 'creative',
+    categoryLabel: 'Creative & Media',
+    engineStatus: 'active',
+    engineLabel: 'Text AI Active',
+    description:
+      'Create platform-native posts, LinkedIn carousels, X threads, YouTube hooks, and weekly content calendars built for engagement.',
+    placeholder: 'Share your topic, product update, or audience to generate social posts...',
+    starterPrompts: [
+      'Write a 5-post X thread announcing a free productivity tool launch.',
+      'Draft a thoughtful LinkedIn post sharing 3 lessons from shipping our MVP.',
+      'Create a 5-day Instagram caption & reel hook calendar for a fitness brand.',
+    ],
+    options: [
+      {
+        key: 'platform',
+        label: 'Platform',
+        choices: ['LinkedIn', 'X / Twitter Thread', 'Instagram', 'YouTube Script Hook', 'TikTok'],
+      },
+      {
+        key: 'goal',
+        label: 'Goal',
+        choices: ['Audience Engagement', 'Product Launch', 'Educational Value', 'Lead Generation'],
+      },
+    ],
+  },
+  {
+    id: 'voice',
+    index: '11',
+    name: 'AI Voice & Language Assistant',
+    shortName: 'Voice',
+    category: 'productivity',
+    categoryLabel: 'Voice & Languages',
+    engineStatus: 'active',
+    engineLabel: 'Live Voice Active',
+    description:
+      'Talk live with M2M AI like a real person, practice speaking and learning any language with a patient voice coach, or run live speech-to-speech translation.',
+    placeholder: 'Type or speak in any language to start a real-time voice conversation...',
+    starterPrompts: [
+      'Greet me naturally and ask about my day.',
+      'Help me practice ordering food and asking for directions in Spanish.',
+      'Teach me 5 useful everyday phrases in Japanese and listen to my pronunciation.',
+    ],
+    options: [
+      {
+        key: 'voiceName',
+        label: 'Voice',
+        choices: ['Zephyr', 'Kore', 'Puck', 'Charon', 'Fenrir'],
+      },
+    ],
+  },
+  {
+    id: 'ultron',
+    index: '12',
+    name: 'ULTRON Personal Assistant',
+    shortName: 'ULTRON',
+    category: 'productivity',
+    categoryLabel: 'Voice & Device AI',
+    engineStatus: 'active',
+    engineLabel: 'Hey ULTRON Active',
+    description:
+      'Personal "Hey ULTRON" voice-first assistant with Boss voice identity, background YouTube playback, document preparation, and Desktop, Android & Smart Home automation bridges.',
+    placeholder: 'Say or type a command for ULTRON (e.g. "Hey ULTRON, open YouTube and play...")',
+    starterPrompts: [
+      'Hey ULTRON, open YouTube and play relaxing focus music.',
+      'ULTRON, open my desktop and type a professional project proposal document.',
+      'ULTRON, turn on living room lights.',
+    ],
+    options: [],
+  },
+];
+
+export interface SubscriptionPlanSpec {
+  id: 'free' | 'pro' | 'enterprise';
+  audience: string;
+  name: string;
+  monthlyUsd: number;
+  annualMonthlyUsd: number;
+  dailyLimit: number;
+  summary: string;
+  specs: string[];
+  cta: string;
+}
+
+export const SUBSCRIPTION_PLANS: SubscriptionPlanSpec[] = [
+  {
+    id: 'free',
+    audience: 'For individuals',
+    name: 'Free Starter',
+    monthlyUsd: 0,
+    annualMonthlyUsd: 0,
+    dailyLimit: 25,
+    summary: 'Explore all 12 AI workspaces including Free Image Studio, Live Voice & ULTRON.',
+    specs: [
+      '25 AI requests per day',
+      'All 12 active AI tools including Free Image Studio',
+      'Live Research Chat, YouTube Player & ULTRON Voice OS',
+      'Saved cloud conversation history',
+      'Standard response speed',
+    ],
+    cta: 'Start Free',
+  },
+  {
+    id: 'pro',
+    audience: 'For professionals',
+    name: 'M2M Pro',
+    monthlyUsd: 19,
+    annualMonthlyUsd: 15,
+    dailyLimit: 500,
+    summary: 'High-volume daily throughput for creators, engineers, and consultants.',
+    specs: [
+      '500 AI requests per day',
+      'Priority streaming throughput',
+      'Full multi-turn workspace memory',
+      'Priority access to Image & Video engines',
+      'Exportable conversation transcripts',
+    ],
+    cta: 'Upgrade to Pro',
+  },
+  {
+    id: 'enterprise',
+    audience: 'For scaling teams',
+    name: 'M2M Enterprise',
+    monthlyUsd: 79,
+    annualMonthlyUsd: 63,
+    dailyLimit: 5000,
+    summary: 'Dedicated organizational quotas, role governance, and audit logs.',
+    specs: [
+      '5,000 AI requests per day',
+      'Role-based access & admin console',
+      'Detailed usage audit telemetry',
+      'Dedicated onboarding & SLA support',
+      'Custom billing & invoice integration',
+    ],
+    cta: 'Choose Enterprise',
+  },
+];
