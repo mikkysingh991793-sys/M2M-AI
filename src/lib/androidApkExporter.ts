@@ -127,6 +127,78 @@ export function sanitizePackageName(raw: string): string {
   return cleaned.slice(0, 4).join('.');
 }
 
+export function buildDefaultM2mAndroidShellHtml(appName = 'M2M Mobile App'): string {
+  const safeTitle = appName.replace(/[<>&"]/g, '').trim() || 'M2M Mobile App';
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>${safeTitle}</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: #0b1020; color: #f8fafc; min-height: 100vh; display: flex; flex-direction: column; }
+    header { padding: 16px; background: #111827; border-bottom: 1px solid #1f2937; display: flex; align-items: center; justify-content: space-between; }
+    header h1 { font-size: 16px; font-weight: 700; }
+    main { flex: 1; padding: 16px; display: grid; gap: 12px; align-content: start; }
+    .card { background: #161f33; border: 1px solid #26324d; border-radius: 14px; padding: 14px; }
+    .card h2 { font-size: 14px; margin-bottom: 6px; color: #93c5fd; }
+    .card p { font-size: 12px; line-height: 1.5; color: #cbd5e1; }
+    .row { display: flex; gap: 8px; margin-top: 10px; }
+    input { flex: 1; background: #0b1020; border: 1px solid #334155; color: #fff; border-radius: 10px; padding: 10px 12px; font-size: 13px; }
+    button { background: #2563eb; color: #fff; border: 0; border-radius: 10px; padding: 10px 14px; font-size: 13px; font-weight: 600; }
+    ul { list-style: none; display: grid; gap: 8px; margin-top: 10px; }
+    li { background: #0f172a; padding: 10px 12px; border-radius: 10px; font-size: 13px; display: flex; justify-content: space-between; align-items: center; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>${safeTitle}</h1>
+    <span style="font-size:11px;color:#34d399;font-weight:600;">Android Ready</span>
+  </header>
+  <main>
+    <div class="card">
+      <h2>Quick Notes &amp; Offline Tasks</h2>
+      <p>Packaged inside Android WebView with localStorage persistence.</p>
+      <div class="row">
+        <input id="noteInput" type="text" placeholder="Add a quick note..." />
+        <button id="addBtn" type="button">Add</button>
+      </div>
+      <ul id="noteList"></ul>
+    </div>
+  </main>
+  <script>
+    (function(){
+      var key = 'm2m_android_notes_v1';
+      var list = document.getElementById('noteList');
+      var input = document.getElementById('noteInput');
+      var notes = [];
+      try { notes = JSON.parse(localStorage.getItem(key) || '[]'); } catch(e) {}
+      function render() {
+        list.innerHTML = notes.map(function(n, idx){
+          return '<li><span>' + n.replace(/</g,'&lt;') + '</span><button type="button" onclick="window.__delNote(' + idx + ')" style="background:#dc2626;padding:4px 8px;font-size:11px;">Del</button></li>';
+        }).join('');
+      }
+      window.__delNote = function(idx) {
+        notes.splice(idx, 1);
+        try { localStorage.setItem(key, JSON.stringify(notes)); } catch(e) {}
+        render();
+      };
+      document.getElementById('addBtn').onclick = function() {
+        var v = (input.value || '').trim();
+        if (!v) return;
+        notes.unshift(v);
+        input.value = '';
+        try { localStorage.setItem(key, JSON.stringify(notes)); } catch(e) {}
+        render();
+      };
+      render();
+    })();
+  </script>
+</body>
+</html>`;
+}
+
 export function buildAndroidApkProjectFiles(
   htmlContent: string,
   config: AndroidApkConfig

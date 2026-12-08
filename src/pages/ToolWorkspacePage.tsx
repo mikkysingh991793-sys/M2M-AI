@@ -8,6 +8,7 @@ import {
   Loader2,
   MessageSquarePlus,
   Mic,
+  Package,
   Pencil,
   RefreshCw,
   Send,
@@ -114,6 +115,10 @@ export function ToolWorkspacePage({
     toolId === 'chat' ? ['web_search', 'diagrams_charts'] : []
   );
   const [codingLayout, setCodingLayout] = useState<'split' | 'chat' | 'builder'>('split');
+  const [codingTabRequest, setCodingTabRequest] = useState<{
+    tab: 'preview' | 'code' | 'apk';
+    nonce: number;
+  } | null>(null);
   const [studyLayout, setStudyLayout] = useState<'split' | 'notes' | 'visuals'>('split');
   const [videoLayout, setVideoLayout] = useState<'split' | 'analysis' | 'player'>('split');
   const [ttsVoice, setTtsVoice] = useState<'Kore' | 'Zephyr' | 'Puck' | 'Charon' | 'Fenrir'>('Kore');
@@ -134,6 +139,7 @@ export function ToolWorkspacePage({
   } | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const inFlightRequestRef = useRef(false);
 
   // Handle explicit saved-conversation selection from User Dashboard without wiping tool state
   useEffect(() => {
@@ -162,9 +168,11 @@ export function ToolWorkspacePage({
     };
   }, [tool.id, reportToolStatus]);
 
+  const workspaceUid = firebaseUser?.uid || '';
+
   // Subscribe to conversations for this user & tool (pause listener when background tab is idle)
   useEffect(() => {
-    if (!firebaseUser || !isVerified) {
+    if (!workspaceUid || !isVerified) {
       setConversations([]);
       return;
     }
@@ -172,18 +180,18 @@ export function ToolWorkspacePage({
       return;
     }
     const unsub = subscribeToUserConversations(
-      firebaseUser.uid,
+      workspaceUid,
       tool.id,
       (items) => {
         setConversations(items);
       }
     );
     return () => unsub();
-  }, [firebaseUser, isVerified, tool.id, isActive, isGenerating]);
+  }, [workspaceUid, isVerified, tool.id, isActive, isGenerating]);
 
   // Subscribe to messages for active conversation (pause listener when background tab is idle)
   useEffect(() => {
-    if (!firebaseUser || !isVerified || !activeConvId) {
+    if (!workspaceUid || !isVerified || !activeConvId) {
       setMessages([]);
       return;
     }
@@ -192,13 +200,13 @@ export function ToolWorkspacePage({
     }
     const unsub = subscribeToConversationMessages(
       activeConvId,
-      firebaseUser.uid,
+      workspaceUid,
       (msgs) => {
         setMessages(msgs);
       }
     );
     return () => unsub();
-  }, [firebaseUser, isVerified, activeConvId, isActive, isGenerating]);
+  }, [workspaceUid, isVerified, activeConvId, isActive, isGenerating]);
 
   useEffect(() => {
     if (!isActive) return;
@@ -415,6 +423,10 @@ export function ToolWorkspacePage({
       return;
     }
 
+    if (inFlightRequestRef.current) {
+      return;
+    }
+    inFlightRequestRef.current = true;
     setError(null);
     setIsGenerating(true);
     setStreamingText('');
@@ -449,7 +461,7 @@ export function ToolWorkspacePage({
         : sourceMessages;
       const historyPayload = historySource.slice(-16).map((m) => ({
         role: m.role,
-        content: m.content,
+        content: m.content.slice(0, 30000),
       }));
 
       const attachmentsForRequest = attachments;
@@ -489,45 +501,25 @@ export function ToolWorkspacePage({
         ...(tool.id === 'video' && resolvedVideoUrl ? { youtubeUrl: resolvedVideoUrl } : {}),
       };
 
-      const response = await fetch('/api/ai/stream', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          toolId: tool.id,
-          prompt: trimmed,
-          history: historyPayload,
-          options: effectiveOptions,
-          researchMode,
-          plugins,
-          attachments: attachmentsForRequest.map((att) => ({
-            name: att.name,
-            kind: att.kind,
-            mimeType: att.mimeType,
-            dataBase64: att.dataBase64,
-            textContent: att.textContent,
-          })),
-        }),
+      const requestBodyPayload = JSON.stringify({
+        toolId: tool.id,
+        prompt: trimmed,
+        history: historyPayload,
+        options: effectiveOptions,
+        researchMode,
+        plugins,
+        attachments: attachmentsForRequest.map((att) => ({
+          name: att.name,
+          kind: att.kind,
+          mimeType: att.mimeType,
+          dataBase64: att.dataBase64,
+          textContent: att.textContent,
+        })),
       });
 
-      if (!response.ok) {
-        const errBody = (await response.json().catch(() => ({}))) as { error?: string };
-        throw new Error(errBody.error || `Request failed with status ${response.status}`);
-      }
-
-      if (!response.body) {
-        throw new Error('Streaming response body was unavailable.');
-      }
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
       let accumulated = '';
       let modelUsed = 'gemini-4-hydrogen';
-      let verifiedSources: Array<{ title: string; uri: string }> = [];
-      let verifiedMedia: {
+      type VerifiedMediaPayload = {
         images?: Array<{ title: string; imageUrl: string; sourceUrl: string; sourceName: string }>;
         videos?: Array<{
           videoId: string;
@@ -538,65 +530,152 @@ export function ToolWorkspacePage({
           thumbnailUrl: string;
           canonicalUrl: string;
         }>;
-      } | null = null;
+      };
+      let verifiedSources: Array<{ title: string; uri: string }> = [];
+      let verifiedMedia: VerifiedMediaPayload | null = null;
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const events = buffer.split('\n\n');
-        buffer = events.pop() || '';
+      let receivedBackendError = false;
+      const processSseEventChunk = (rawEvt: string) => {
+        const line = rawEvt.trim();
+        if (!line.startsWith('data:')) return;
+        const jsonStr = line.slice(5).trim();
+        if (!jsonStr) return;
+        const parsed = JSON.parse(jsonStr) as {
+          type: 'chunk' | 'done' | 'error';
+          text?: string;
+          model?: string;
+          error?: string;
+          statusCode?: number;
+          sources?: Array<{ title: string; uri: string }>;
+          media?: VerifiedMediaPayload | null;
+        };
+        if (parsed.type === 'chunk' && parsed.text) {
+          accumulated += parsed.text;
+          setStreamingText(accumulated);
+        } else if (parsed.type === 'done') {
+          if (parsed.model) modelUsed = parsed.model;
+          if (parsed.text) accumulated = parsed.text;
+          if (Array.isArray(parsed.sources)) verifiedSources = parsed.sources;
+          if (parsed.media) verifiedMedia = parsed.media;
+        } else if (parsed.type === 'error') {
+          receivedBackendError = true;
+          throw new Error(parsed.error || 'AI generation failed.');
+        }
+      };
 
-        for (const evt of events) {
-          const line = evt.trim();
-          if (!line.startsWith('data:')) continue;
-          const jsonStr = line.slice(5).trim();
-          if (!jsonStr) continue;
-          const parsed = JSON.parse(jsonStr) as {
-            type: 'chunk' | 'done' | 'error';
-            text?: string;
-            model?: string;
-            error?: string;
-            sources?: Array<{ title: string; uri: string }>;
-            media?: {
-              images?: Array<{ title: string; imageUrl: string; sourceUrl: string; sourceName: string }>;
-              videos?: Array<{
-                videoId: string;
-                title: string;
-                channelName: string;
-                durationText: string;
-                viewCountText: string;
-                thumbnailUrl: string;
-                canonicalUrl: string;
-              }>;
-            };
-          };
-          if (parsed.type === 'chunk' && parsed.text) {
-            accumulated += parsed.text;
-            setStreamingText(accumulated);
-          } else if (parsed.type === 'done') {
-            if (parsed.model) modelUsed = parsed.model;
-            if (parsed.text) accumulated = parsed.text;
-            if (Array.isArray(parsed.sources)) verifiedSources = parsed.sources;
-            if (parsed.media) verifiedMedia = parsed.media;
-          } else if (parsed.type === 'error') {
-            throw new Error(parsed.error || 'AI generation failed.');
+      const isTransientTransportFailure = (message: string) => {
+        const lower = message.toLowerCase();
+        return (
+          lower.includes('no output received') ||
+          lower.includes('streaming response body') ||
+          lower.includes('network') ||
+          lower.includes('failed to fetch')
+        );
+      };
+
+      let streamFailedError: Error | null = null;
+      try {
+        const response = await fetch('/api/ai/stream', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: requestBodyPayload,
+        });
+
+        if (!response.ok) {
+          receivedBackendError = true;
+          const errBody = (await response.json().catch(() => ({}))) as { error?: string };
+          throw new Error(errBody.error || `Request failed with status ${response.status}`);
+        }
+
+        if (!response.body) {
+          throw new Error('Streaming response body was unavailable.');
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const events = buffer.split('\n\n');
+          buffer = events.pop() || '';
+          for (const evt of events) {
+            processSseEventChunk(evt);
           }
         }
+
+        buffer += decoder.decode();
+        if (buffer.trim()) {
+          for (const evt of buffer.split('\n\n')) {
+            if (evt.trim()) {
+              processSseEventChunk(evt);
+            }
+          }
+        }
+
+        if (!accumulated.trim()) {
+          throw new Error('No output received from the AI engine.');
+        }
+      } catch (streamErr) {
+        streamFailedError =
+          streamErr instanceof Error ? streamErr : new Error('Streaming request failed.');
+      }
+
+      // Only fall back to /api/ai/generate if streaming broke due to transport/empty stream BEFORE the backend returned an explicit error
+      if (
+        streamFailedError &&
+        !receivedBackendError &&
+        !accumulated.trim() &&
+        isTransientTransportFailure(streamFailedError.message)
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 900));
+        const fallbackResp = await fetch('/api/ai/generate', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: requestBodyPayload,
+        });
+        const fallbackData = (await fallbackResp.json().catch(() => ({}))) as {
+          error?: string;
+          text?: string;
+          model?: string;
+          sources?: Array<{ title: string; uri: string }>;
+          media?: VerifiedMediaPayload | null;
+        };
+        if (!fallbackResp.ok || !fallbackData.text?.trim()) {
+          throw new Error(fallbackData.error || streamFailedError.message);
+        }
+        accumulated = fallbackData.text;
+        if (fallbackData.model) modelUsed = fallbackData.model;
+        if (Array.isArray(fallbackData.sources)) verifiedSources = fallbackData.sources;
+        if (fallbackData.media) verifiedMedia = fallbackData.media;
+        streamFailedError = null;
+      }
+
+      if (streamFailedError) {
+        throw streamFailedError;
       }
 
       if (!accumulated.trim()) {
         throw new Error('No output received from the AI engine.');
       }
 
+      const finalMedia = verifiedMedia as VerifiedMediaPayload | null;
       if (
-        verifiedMedia &&
-        ((verifiedMedia.images && verifiedMedia.images.length > 0) ||
-          (verifiedMedia.videos && verifiedMedia.videos.length > 0))
+        finalMedia &&
+        ((finalMedia.images && finalMedia.images.length > 0) ||
+          (finalMedia.videos && finalMedia.videos.length > 0))
       ) {
         const mediaBlock = `\n\n\`\`\`m2m-media\n${JSON.stringify({
-          images: (verifiedMedia.images || []).slice(0, 6),
-          videos: (verifiedMedia.videos || []).slice(0, 6),
+          images: (finalMedia.images || []).slice(0, 6),
+          videos: (finalMedia.videos || []).slice(0, 6),
         })}\n\`\`\``;
         if (accumulated.length + mediaBlock.length < 30500) {
           accumulated = `${accumulated.trim()}${mediaBlock}`;
@@ -645,6 +724,7 @@ export function ToolWorkspacePage({
         }).catch(() => {});
       }
     } finally {
+      inFlightRequestRef.current = false;
       setIsGenerating(false);
     }
   };
@@ -664,6 +744,10 @@ export function ToolWorkspacePage({
       return;
     }
 
+    if (inFlightRequestRef.current) {
+      return;
+    }
+    inFlightRequestRef.current = true;
     setError(null);
     setIsGenerating(true);
     try {
@@ -723,6 +807,7 @@ export function ToolWorkspacePage({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to process request.');
     } finally {
+      inFlightRequestRef.current = false;
       setIsGenerating(false);
     }
   };
@@ -925,27 +1010,44 @@ export function ToolWorkspacePage({
             {tool.engineStatus === 'active' && (
               <>
                 {tool.id === 'coding' && (
-                  <div className="flex items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
-                    {(
-                      [
-                        { id: 'split', label: 'Split' },
-                        { id: 'chat', label: 'Chat' },
-                        { id: 'builder', label: 'Preview & Code' },
-                      ] as const
-                    ).map((viewOpt) => (
-                      <button
-                        key={viewOpt.id}
-                        type="button"
-                        onClick={() => setCodingLayout(viewOpt.id)}
-                        className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
-                          codingLayout === viewOpt.id
-                            ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs'
-                            : 'text-slate-600 dark:text-slate-400'
-                        }`}
-                      >
-                        {viewOpt.label}
-                      </button>
-                    ))}
+                  <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
+                      {(
+                        [
+                          { id: 'split', label: 'Split' },
+                          { id: 'chat', label: 'Chat' },
+                          { id: 'builder', label: 'Preview & Code' },
+                        ] as const
+                      ).map((viewOpt) => (
+                        <button
+                          key={viewOpt.id}
+                          type="button"
+                          onClick={() => setCodingLayout(viewOpt.id)}
+                          className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
+                            codingLayout === viewOpt.id
+                              ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs'
+                              : 'text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          {viewOpt.label}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCodingLayout('builder');
+                        setCodingTabRequest({ tab: 'apk', nonce: Date.now() });
+                      }}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                        codingLayout === 'builder' && codingTabRequest?.tab === 'apk'
+                          ? 'border-emerald-600 bg-emerald-700 text-white'
+                          : 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60'
+                      }`}
+                    >
+                      <Package className="w-3.5 h-3.5" />
+                      <span>APK Builder</span>
+                    </button>
                   </div>
                 )}
                 {tool.id === 'study' && (
@@ -1100,7 +1202,15 @@ export function ToolWorkspacePage({
         ) : tool.id === 'ultron' ? (
           <UltronAssistantWorkspace />
         ) : tool.id === 'browser' ? (
-          <WebBrowserWorkspace />
+          <WebBrowserWorkspace
+            userLabel={userProfile?.displayName || firebaseUser?.displayName || userProfile?.email || firebaseUser?.email || 'Guest'}
+            onOpenTool={(targetToolId) =>
+              onNavigate({
+                view: 'tool',
+                toolId: targetToolId,
+              })
+            }
+          />
         ) : tool.engineStatus === 'integration_pending' ? (
           <div className="flex-1 overflow-y-auto p-4 sm:p-8">
             <div className="max-w-3xl mx-auto space-y-6">
@@ -1685,6 +1795,7 @@ export function ToolWorkspacePage({
                 <CodingPreviewPanel
                   sourceMarkdown={latestCodingMarkdown}
                   isGenerating={isGenerating}
+                  requestedTab={codingTabRequest}
                   onQuickBuildPrompt={(nextPrompt) => {
                     void executeTextPrompt(nextPrompt);
                   }}

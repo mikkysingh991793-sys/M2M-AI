@@ -177,8 +177,8 @@ export function validateAiRequest(body: unknown): { ok: true; data: ValidatedAiR
       if (item.role !== 'user' && item.role !== 'assistant') {
         return { ok: false, error: 'Conversation turn role must be user or assistant.' };
       }
-      if (typeof item.content !== 'string' || item.content.trim().length === 0 || item.content.length > 16000) {
-        return { ok: false, error: 'Conversation turn content must be between 1 and 16,000 characters.' };
+      if (typeof item.content !== 'string' || item.content.trim().length === 0 || item.content.length > 32000) {
+        return { ok: false, error: 'Conversation turn content must be between 1 and 32,000 characters.' };
       }
       history.push({ role: item.role, content: item.content });
     }
@@ -236,6 +236,8 @@ export interface ValidatedCheckoutRequest {
   paymentMethod: PaymentMethodId;
   paymentReceivedConfirmed: boolean;
   paymentReference: string;
+  autopayEnabled: boolean;
+  autopayMandateRef: string;
 }
 
 const VALID_COUNTRY_CODES = new Set(COUNTRY_CURRENCIES.map((c) => c.countryCode));
@@ -246,7 +248,16 @@ export function validateCheckoutRequest(
   if (!isPlainObject(body)) {
     return { ok: false, error: 'Request body must be a JSON object.' };
   }
-  const { planId, billingCycle, countryCode, paymentMethod, paymentReceivedConfirmed, paymentReference } = body;
+  const {
+    planId,
+    billingCycle,
+    countryCode,
+    paymentMethod,
+    paymentReceivedConfirmed,
+    paymentReference,
+    autopayEnabled,
+    autopayMandateRef,
+  } = body;
   if (planId !== 'pro' && planId !== 'enterprise') {
     return { ok: false, error: 'Plan must be either "pro" or "enterprise".' };
   }
@@ -254,7 +265,7 @@ export function validateCheckoutRequest(
     return { ok: false, error: 'Billing cycle must be either "monthly" or "annual".' };
   }
 
-  const resolvedCountry = typeof countryCode === 'string' ? countryCode.trim().toUpperCase() : 'US';
+  const resolvedCountry = typeof countryCode === 'string' ? countryCode.trim().toUpperCase() : 'IN';
   if (!VALID_COUNTRY_CODES.has(resolvedCountry)) {
     return { ok: false, error: 'Unsupported country or currency selected.' };
   }
@@ -269,6 +280,11 @@ export function validateCheckoutRequest(
   const cleanRef =
     typeof paymentReference === 'string'
       ? paymentReference.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120)
+      : '';
+  const autopay = autopayEnabled === undefined ? true : Boolean(autopayEnabled);
+  const cleanMandateRef =
+    typeof autopayMandateRef === 'string'
+      ? autopayMandateRef.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120)
       : '';
 
   if (confirmed && cleanRef.length < 3) {
@@ -287,8 +303,35 @@ export function validateCheckoutRequest(
       paymentMethod: resolvedMethod,
       paymentReceivedConfirmed: confirmed,
       paymentReference: cleanRef,
+      autopayEnabled: autopay,
+      autopayMandateRef: cleanMandateRef,
     },
   };
+}
+
+export function validateCreateApiKeyRequest(
+  body: unknown
+): { ok: true; name: string; autopayConnected: boolean } | { ok: false; error: string } {
+  if (!isPlainObject(body)) {
+    return { ok: false, error: 'Request body must be a JSON object.' };
+  }
+  const rawName = typeof body.name === 'string' ? body.name.replace(/[\r\n\t]+/g, ' ').trim() : '';
+  const name = (rawName || 'M2M Production Key').slice(0, 80);
+  const autopayConnected = Boolean(body.autopayConnected);
+  return { ok: true, name, autopayConnected };
+}
+
+export function validateRevokeApiKeyRequest(
+  body: unknown
+): { ok: true; keyId: string } | { ok: false; error: string } {
+  if (!isPlainObject(body)) {
+    return { ok: false, error: 'Request body must be a JSON object.' };
+  }
+  const rawId = typeof body.keyId === 'string' ? body.keyId.trim() : '';
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(rawId)) {
+    return { ok: false, error: 'Invalid API key ID.' };
+  }
+  return { ok: true, keyId: rawId };
 }
 
 export const VALID_VOICE_NAMES = ['Zephyr', 'Kore', 'Puck', 'Charon', 'Fenrir'] as const;

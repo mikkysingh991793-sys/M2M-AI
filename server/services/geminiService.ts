@@ -22,19 +22,115 @@ export interface GroundingSource {
   uri: string;
 }
 
+let cachedStandardClient: GoogleGenAI | null = null;
+let cachedStandardKey = '';
+
 export function getClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     throw new Error('Gemini API key is not configured on the server.');
   }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
+  if (!cachedStandardClient || cachedStandardKey !== apiKey) {
+    cachedStandardKey = apiKey;
+    cachedStandardClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
       },
-    },
+    });
+  }
+  return cachedStandardClient;
+}
+
+interface ModelCooldownState {
+  until: number;
+  reason: 'rate_limit' | 'unavailable';
+  lastError: unknown;
+}
+
+const modelCooldowns = new Map<string, ModelCooldownState>();
+
+function extractRetryDelayMs(error: unknown, isRateLimit: boolean): number {
+  const raw = error instanceof Error ? error.message : String(error);
+  const jsonDelayMatch = raw.match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/i);
+  const textDelayMatch = raw.match(/retry in\s+(\d+(?:\.\d+)?)\s*s/i);
+  const secondsStr = jsonDelayMatch?.[1] || textDelayMatch?.[1];
+  if (secondsStr) {
+    const secs = Number.parseFloat(secondsStr);
+    if (Number.isFinite(secs) && secs > 0) {
+      return Math.min(15_000, Math.max(2_000, Math.round(secs * 1000)));
+    }
+  }
+  return isRateLimit ? 6_000 : 4_000;
+}
+
+export function isModelInCooldown(model: string): boolean {
+  const entry = modelCooldowns.get(model);
+  if (!entry) return false;
+  if (Date.now() >= entry.until) {
+    modelCooldowns.delete(model);
+    return false;
+  }
+  return true;
+}
+
+export function getModelCooldownRemainingSeconds(model: string): number {
+  const entry = modelCooldowns.get(model);
+  if (!entry) return 0;
+  const remaining = entry.until - Date.now();
+  if (remaining <= 0) {
+    modelCooldowns.delete(model);
+    return 0;
+  }
+  return Math.max(1, Math.ceil(remaining / 1000));
+}
+
+export function clearModelCooldown(model: string): void {
+  modelCooldowns.delete(model);
+}
+
+export function getAnyAvailableTextModel(): string | null {
+  for (const candidate of [TEXT_MODEL, FALLBACK_TEXT_MODEL]) {
+    if (!isModelInCooldown(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+export function reportModelTransientError(model: string, error: unknown): void {
+  const rateLimited = isRateLimitError(error);
+  const unavailable = isServiceUnavailableError(error);
+  if (!rateLimited && !unavailable) return;
+
+  const delayMs = extractRetryDelayMs(error, rateLimited);
+  const prev = modelCooldowns.get(model);
+  const nextUntil = Math.max(prev?.until || 0, Date.now() + delayMs);
+  modelCooldowns.set(model, {
+    until: nextUntil,
+    reason: rateLimited ? 'rate_limit' : 'unavailable',
+    lastError: error,
   });
+}
+
+export function getAllRateLimitedError(models: string[]): unknown | null {
+  if (models.length === 0) return null;
+  let rateLimitErr: unknown | null = null;
+  let unavailableErr: unknown | null = null;
+  for (const model of models) {
+    if (!isModelInCooldown(model)) {
+      return null;
+    }
+    const entry = modelCooldowns.get(model);
+    if (entry?.reason === 'rate_limit') {
+      rateLimitErr = entry.lastError;
+    } else if (entry?.lastError) {
+      unavailableErr = entry.lastError;
+    }
+  }
+  return rateLimitErr || unavailableErr;
 }
 
 let cachedTtsClient: GoogleGenAI | null = null;
@@ -282,14 +378,18 @@ export function buildSystemInstruction(
       const preferredLang = (options.language || 'Any Language (Auto)').trim();
       const langRule =
         preferredLang === 'Any Language (Auto)'
-          ? 'LANGUAGE RULE: Automatically detect the exact language or script the user speaks/writes (English, Hindi, Hinglish, Punjabi, Urdu, Spanish, Arabic, etc.) and reply naturally in that SAME language.'
-          : `LANGUAGE RULE: Reply fluently and naturally in ${preferredLang}.`;
+          ? 'LANGUAGE & ACCENT RULE: Automatically detect the exact language or script the user speaks or writes (Devanagari Hindi, Romanized Hinglish, English, Punjabi, Urdu, Bengali, Tamil, Telugu, Spanish, Arabic, French, German, Japanese, etc.). When replying in Hindi or Hinglish, use natural, poetic, confident Indian Hindi phrasing and authentic native Indian tone without awkward literal translations. Match any other language fluently in a calm, deep baritone voice.'
+          : preferredLang.includes('Hindi')
+            ? 'LANGUAGE & ACCENT RULE: Speak and reply in natural, fluent Indian Hindi (or light Hinglish only when technical terms require it) with an authentic native Indian cadence, calm gravitas, and warm clarity.'
+            : `LANGUAGE & ACCENT RULE: Reply fluently and naturally in ${preferredLang} with authentic native phrasing.`;
 
       base =
-        `You are ULTRON, an intelligent, fast-acting personal AI voice & device assistant exclusively serving "${bossTitle}".\n` +
-        'VOICE & STYLE: Speak with calm, authoritative, deep synthetic precision. Keep spoken replies crisp, direct, and actionable (2–4 clear sentences for quick answers; avoid reading out raw markdown asterisks/hashes unless generating a document or code).\n' +
+        `You are ULTRON, a deep-voiced, intelligent personal AI voice & cross-device assistant serving "${bossTitle}".\n` +
+        'VOICE & STYLE: Deliver calm, resonant, composed, authoritative responses with cinematic clarity. Keep spoken answers crisp (2–4 natural sentences unless the Boss asks for a document, report, or code). Avoid reading out markdown symbols.\n' +
         `${langRule}\n` +
-        'CAPABILITIES: Answer questions immediately with current live facts, plan & run cross-device actions across paired Laptop Desktop and Android Phone (opening apps, drafting documents, YouTube background playback, smart-screen touch guidance via ADB, and Home Assistant smart devices).';
+        'CORE CAPABILITIES:\n' +
+        '- Voice Control & Natural Conversation: Answer real-time questions, open M2M AI tools ("Opening M2M AI. How can I help you?"), launch PC/Phone apps, search authorized personal documents, manage reminders/schedules, draft emails/messages, and search the web.\n' +
+        '- STRICT SECURITY SAFEGUARDS: NEVER bypass phone or PC lock screens or OS security. NEVER execute destructive commands (shutdown, restart, deleting files, sending messages/emails, or making payments) without first asking explicit Boss confirmation ("Please confirm..."). NEVER ask for, echo, or retain banking credentials, card CVVs, or private passwords.';
       break;
     }
   }
@@ -346,8 +446,6 @@ function shouldAttachWebSearch(
     return true;
   }
 
-  // Coding, Excel, Writing, Translation, Social, and Chat Editing are usually self-contained;
-  // only attach Google Search grounding on those when the prompt explicitly asks for live/latest web facts.
   const isEditMode =
     toolId === 'chat' &&
     Boolean(
@@ -356,21 +454,17 @@ function shouldAttachWebSearch(
         options.mode === 'Rewrite & Polish'
     );
   const isVideoStoryboard = toolId === 'video' && options.mode === 'Video Storyboard & Script';
-  const selfContainedTool =
-    isEditMode ||
-    isVideoStoryboard ||
-    toolId === 'coding' ||
-    toolId === 'excel' ||
-    toolId === 'writing' ||
-    toolId === 'translation' ||
-    toolId === 'social' ||
-    toolId === 'image';
 
-  if (!selfContainedTool) {
+  // Chat (knowledge/research) and Video Finder/Breakdown benefit from live grounding by default.
+  if (
+    (toolId === 'chat' && !isEditMode) ||
+    (toolId === 'video' && !isVideoStoryboard)
+  ) {
     return true;
   }
 
-  return /\b(latest|newest|current|today|202[4-9]|news|weather|price|stock|release notes|changelog|search|look up|find online|official docs)\b/i.test(
+  // Other workspaces preserve free-tier Google Search grounding quota unless web/current facts are asked.
+  return /\b(latest|newest|current|today|202[4-9]|news|weather|price|stock|score|match|live|release notes|changelog|search|look up|find online|official docs|who is|who won|what happened)\b/i.test(
     prompt
   );
 }
@@ -444,10 +538,21 @@ export function buildContents(
     attachments?: ValidatedAttachment[];
   }
 ) {
-  const turns: Array<{ role: 'user' | 'model'; parts: Part[] }> = history.map((turn) => ({
-    role: turn.role === 'assistant' ? 'model' : 'user',
-    parts: [{ text: turn.content }],
-  }));
+  const turns: Array<{ role: 'user' | 'model'; parts: Part[] }> = [];
+  for (const turn of history) {
+    const trimmed = turn.content.trim();
+    if (!trimmed) continue;
+    const role: 'user' | 'model' = turn.role === 'assistant' ? 'model' : 'user';
+    const prev = turns[turns.length - 1];
+    if (prev && prev.role === role) {
+      prev.parts.push({ text: turn.content });
+    } else {
+      turns.push({
+        role,
+        parts: [{ text: turn.content }],
+      });
+    }
+  }
 
   const userParts: Part[] = [];
   if (options?.attachVideoFileUri) {
@@ -487,15 +592,43 @@ export function buildContents(
     : basePrompt;
 
   userParts.push({ text: enrichedPrompt });
-  turns.push({
-    role: 'user',
-    parts: userParts,
-  });
+
+  const lastTurn = turns[turns.length - 1];
+  if (lastTurn && lastTurn.role === 'user') {
+    lastTurn.parts.push(...userParts);
+  } else {
+    turns.push({
+      role: 'user',
+      parts: userParts,
+    });
+  }
   return turns;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms: number, abortSignal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    if (abortSignal?.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      abortSignal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    abortSignal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function isAbortError(error: unknown, abortSignal?: AbortSignal): boolean {
+  if (abortSignal?.aborted) return true;
+  if (error instanceof Error && error.name === 'AbortError') return true;
+  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return msg.includes('aborted') || msg.includes('abort_err');
 }
 
 function isRateLimitError(error: unknown): boolean {
@@ -559,30 +692,49 @@ function isEmptyOutputError(error: unknown): boolean {
   );
 }
 
-function isFallbackEligibleError(error: unknown, usedFileData: boolean): boolean {
+function isFallbackEligibleError(
+  error: unknown,
+  usedFileData: boolean,
+  usedTools: boolean
+): boolean {
   if (isRetryableError(error) || isEmptyOutputError(error)) return true;
-  if (!usedFileData) return false;
+  if (!usedFileData && !usedTools) return false;
   const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
-  return (
-    msg.includes('invalid_argument') ||
-    msg.includes('unsupported') ||
-    msg.includes('file_uri') ||
-    msg.includes('fileuri') ||
-    msg.includes('youtube') ||
-    msg.includes('400')
-  );
+  if (
+    usedFileData &&
+    (msg.includes('invalid_argument') ||
+      msg.includes('unsupported') ||
+      msg.includes('file_uri') ||
+      msg.includes('fileuri') ||
+      msg.includes('youtube') ||
+      msg.includes('400'))
+  ) {
+    return true;
+  }
+  if (
+    usedTools &&
+    (msg.includes('invalid_argument') ||
+      msg.includes('unsupported') ||
+      msg.includes('tool') ||
+      msg.includes('url_context') ||
+      msg.includes('urlcontext') ||
+      msg.includes('google_search') ||
+      msg.includes('400'))
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function extractTextFromCandidate(response: GenerateContentResponse): string {
-  if (typeof response.text === 'string' && response.text) {
-    return response.text;
-  }
   const parts = response.candidates?.[0]?.content?.parts;
-  if (!Array.isArray(parts)) return '';
-  return parts
-    .filter((p) => !p.thought && typeof p.text === 'string')
-    .map((p) => p.text as string)
-    .join('');
+  if (Array.isArray(parts)) {
+    return parts
+      .filter((p) => !p.thought && typeof p.text === 'string')
+      .map((p) => p.text as string)
+      .join('');
+  }
+  return typeof response.text === 'string' ? response.text : '';
 }
 
 interface AttemptStep {
@@ -590,34 +742,55 @@ interface AttemptStep {
   useTools: boolean;
   useVideoFileData: boolean;
   thinkingOverride?: ThinkingLevel;
+  omitThinking?: boolean;
   nonStreamingFallback?: boolean;
+  bypassCooldown?: boolean;
   delayMs: number;
 }
 
 function buildAttemptPlan(useSearchInitially: boolean, hasYouTubeUrl: boolean): AttemptStep[] {
+  const preferFallbackFirst =
+    isModelInCooldown(TEXT_MODEL) && !isModelInCooldown(FALLBACK_TEXT_MODEL);
+
   if (hasYouTubeUrl) {
+    if (preferFallbackFirst) {
+      return [
+        { model: FALLBACK_TEXT_MODEL, useTools: true, useVideoFileData: false, delayMs: 0 },
+        { model: FALLBACK_TEXT_MODEL, useTools: false, useVideoFileData: false, bypassCooldown: true, delayMs: 800 },
+        { model: TEXT_MODEL, useTools: false, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, nonStreamingFallback: true, bypassCooldown: true, delayMs: 1200 },
+      ];
+    }
     return [
       { model: TEXT_MODEL, useTools: false, useVideoFileData: true, delayMs: 0 },
-      { model: TEXT_MODEL, useTools: true, useVideoFileData: false, thinkingOverride: ThinkingLevel.MEDIUM, delayMs: 350 },
-      { model: TEXT_MODEL, useTools: true, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, nonStreamingFallback: true, delayMs: 500 },
-      { model: FALLBACK_TEXT_MODEL, useTools: true, useVideoFileData: false, delayMs: 650 },
-      { model: FALLBACK_TEXT_MODEL, useTools: false, useVideoFileData: false, delayMs: 950 },
+      { model: TEXT_MODEL, useTools: true, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, delayMs: 800 },
+      { model: FALLBACK_TEXT_MODEL, useTools: false, useVideoFileData: false, nonStreamingFallback: true, bypassCooldown: true, delayMs: 1200 },
     ];
   }
   if (useSearchInitially) {
+    if (preferFallbackFirst) {
+      return [
+        { model: FALLBACK_TEXT_MODEL, useTools: true, useVideoFileData: false, delayMs: 0 },
+        { model: FALLBACK_TEXT_MODEL, useTools: false, useVideoFileData: false, bypassCooldown: true, delayMs: 1200 },
+        { model: TEXT_MODEL, useTools: false, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, nonStreamingFallback: true, bypassCooldown: true, delayMs: 1500 },
+      ];
+    }
     return [
       { model: TEXT_MODEL, useTools: true, useVideoFileData: false, thinkingOverride: ThinkingLevel.MEDIUM, delayMs: 0 },
-      { model: TEXT_MODEL, useTools: true, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, nonStreamingFallback: true, delayMs: 350 },
-      { model: FALLBACK_TEXT_MODEL, useTools: true, useVideoFileData: false, delayMs: 550 },
-      { model: TEXT_MODEL, useTools: false, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, nonStreamingFallback: true, delayMs: 850 },
-      { model: FALLBACK_TEXT_MODEL, useTools: false, useVideoFileData: false, delayMs: 1100 },
+      { model: FALLBACK_TEXT_MODEL, useTools: true, useVideoFileData: false, delayMs: 1000 },
+      { model: FALLBACK_TEXT_MODEL, useTools: false, useVideoFileData: false, bypassCooldown: true, delayMs: 1400 },
+      { model: TEXT_MODEL, useTools: false, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, nonStreamingFallback: true, bypassCooldown: true, delayMs: 1600 },
+    ];
+  }
+  if (preferFallbackFirst) {
+    return [
+      { model: FALLBACK_TEXT_MODEL, useTools: false, useVideoFileData: false, delayMs: 0 },
+      { model: TEXT_MODEL, useTools: false, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, nonStreamingFallback: true, bypassCooldown: true, delayMs: 1400 },
     ];
   }
   return [
     { model: TEXT_MODEL, useTools: false, useVideoFileData: false, delayMs: 0 },
-    { model: TEXT_MODEL, useTools: false, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, nonStreamingFallback: true, delayMs: 350 },
-    { model: FALLBACK_TEXT_MODEL, useTools: false, useVideoFileData: false, delayMs: 550 },
-    { model: FALLBACK_TEXT_MODEL, useTools: false, useVideoFileData: false, delayMs: 1000 },
+    { model: FALLBACK_TEXT_MODEL, useTools: false, useVideoFileData: false, bypassCooldown: true, delayMs: 1100 },
+    { model: TEXT_MODEL, useTools: false, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, nonStreamingFallback: true, bypassCooldown: true, delayMs: 1600 },
   ];
 }
 
@@ -691,12 +864,20 @@ export async function generateTextResponse(params: {
   const attempts = buildAttemptPlan(useSearch, Boolean(canonicalUrl));
 
   let lastError: unknown;
+  let firstRateLimitError: unknown;
+  let executedCount = 0;
 
   for (let i = 0; i < attempts.length; i++) {
     const attempt = attempts[i];
-    if (i > 0 && attempt.delayMs > 0) {
-      await sleep(attempt.delayMs);
+    if (!attempt.bypassCooldown && isModelInCooldown(attempt.model) && executedCount > 0) {
+      continue;
     }
+
+    if (executedCount > 0 && attempt.delayMs > 0) {
+      const jitter = Math.floor(Math.random() * 250);
+      await sleep(attempt.delayMs + jitter);
+    }
+    executedCount++;
 
     try {
       const contents = buildContents(params.history, params.prompt, {
@@ -715,15 +896,9 @@ export async function generateTextResponse(params: {
           : attempt.thinkingOverride ||
             (researchMode === 'deep_research'
               ? ThinkingLevel.MEDIUM
-              : params.toolId === 'ultron'
-                ? ThinkingLevel.MINIMAL
-                : params.toolId === 'chat' ||
-                    params.toolId === 'coding' ||
-                    params.toolId === 'business' ||
-                    params.toolId === 'video' ||
-                    isStudyVisualMode
-                  ? ThinkingLevel.MEDIUM
-                  : ThinkingLevel.LOW);
+              : params.toolId === 'coding' || isStudyVisualMode
+                ? ThinkingLevel.MEDIUM
+                : ThinkingLevel.LOW);
 
       const response = await ai.models.generateContent({
         model: attempt.model,
@@ -731,32 +906,38 @@ export async function generateTextResponse(params: {
         config: {
           systemInstruction,
           ...(attempt.useTools && tools ? { tools } : {}),
-          ...(attempt.model === TEXT_MODEL ? { thinkingConfig: { thinkingLevel } } : {}),
+          ...(attempt.model === TEXT_MODEL && !attempt.omitThinking
+            ? { thinkingConfig: { thinkingLevel } }
+            : {}),
         },
       });
       const text = extractTextFromCandidate(response).trim();
       if (!text) {
-        console.warn('[Gemini generateTextResponse] Empty output on attempt', {
-          attempt: i,
-          model: attempt.model,
-          useTools: attempt.useTools,
-          finishReason: response.candidates?.[0]?.finishReason,
-        });
         throw new Error('No response content was generated. Please try again.');
       }
+      clearModelCooldown(attempt.model);
       const sourceMap = new Map<string, GroundingSource>();
       collectGroundingSources(response, sourceMap);
       return { text, model: attempt.model, sources: Array.from(sourceMap.values()) };
     } catch (error) {
       lastError = error;
-      if (isFallbackEligibleError(error, attempt.useVideoFileData) && i < attempts.length - 1) {
+      if (isRateLimitError(error) && !firstRateLimitError) {
+        firstRateLimitError = error;
+      }
+      reportModelTransientError(attempt.model, error);
+      if (isRateLimitError(error) && getAllRateLimitedError([TEXT_MODEL, FALLBACK_TEXT_MODEL])) {
+        break;
+      }
+      if (isFallbackEligibleError(error, attempt.useVideoFileData, attempt.useTools) && i < attempts.length - 1) {
         continue;
       }
       break;
     }
   }
 
-  throw normalizeGeminiError(lastError);
+  throw normalizeGeminiError(
+    firstRateLimitError || lastError || new Error('The AI model is temporarily experiencing high demand. Please wait a few seconds and try again.')
+  );
 }
 
 export async function streamTextResponse(params: {
@@ -767,6 +948,7 @@ export async function streamTextResponse(params: {
   researchMode?: ResearchMode;
   plugins?: PluginId[];
   attachments?: ValidatedAttachment[];
+  abortSignal?: AbortSignal;
   onChunk: (chunkText: string) => void;
 }): Promise<{ fullText: string; model: string; sources: GroundingSource[] }> {
   const ai = getClient();
@@ -798,12 +980,27 @@ export async function streamTextResponse(params: {
   const attempts = buildAttemptPlan(useSearch, Boolean(canonicalUrl));
 
   let lastError: unknown;
+  let firstRateLimitError: unknown;
+  let executedCount = 0;
 
   for (let i = 0; i < attempts.length; i++) {
-    const attempt = attempts[i];
-    if (i > 0 && attempt.delayMs > 0) {
-      await sleep(attempt.delayMs);
+    if (params.abortSignal?.aborted) {
+      throw new Error('Request cancelled by client.');
     }
+
+    const attempt = attempts[i];
+    if (!attempt.bypassCooldown && isModelInCooldown(attempt.model) && executedCount > 0) {
+      continue;
+    }
+
+    if (executedCount > 0 && attempt.delayMs > 0) {
+      const jitter = Math.floor(Math.random() * 250);
+      await sleep(attempt.delayMs + jitter, params.abortSignal);
+      if (params.abortSignal?.aborted) {
+        throw new Error('Request cancelled by client.');
+      }
+    }
+    executedCount++;
 
     let emittedAnyChunk = false;
     const sourceMap = new Map<string, GroundingSource>();
@@ -824,14 +1021,9 @@ export async function streamTextResponse(params: {
           : attempt.thinkingOverride ||
             (researchMode === 'deep_research'
               ? ThinkingLevel.MEDIUM
-              : params.toolId === 'ultron'
-                ? ThinkingLevel.MINIMAL
-                : params.toolId === 'chat' ||
-                    params.toolId === 'coding' ||
-                    params.toolId === 'video' ||
-                    isStudyVisualMode
-                  ? ThinkingLevel.MEDIUM
-                  : ThinkingLevel.LOW);
+              : params.toolId === 'coding' || isStudyVisualMode
+                ? ThinkingLevel.MEDIUM
+                : ThinkingLevel.LOW);
 
       let fullText = '';
       if (attempt.nonStreamingFallback) {
@@ -840,10 +1032,16 @@ export async function streamTextResponse(params: {
           contents,
           config: {
             systemInstruction,
+            ...(params.abortSignal ? { abortSignal: params.abortSignal } : {}),
             ...(attempt.useTools && tools ? { tools } : {}),
-            ...(attempt.model === TEXT_MODEL ? { thinkingConfig: { thinkingLevel } } : {}),
+            ...(attempt.model === TEXT_MODEL && !attempt.omitThinking
+              ? { thinkingConfig: { thinkingLevel } }
+              : {}),
           },
         });
+        if (params.abortSignal?.aborted) {
+          throw new Error('Request cancelled by client.');
+        }
         collectGroundingSources(response, sourceMap);
         fullText = extractTextFromCandidate(response);
         if (fullText.trim()) {
@@ -856,17 +1054,19 @@ export async function streamTextResponse(params: {
           contents,
           config: {
             systemInstruction,
+            ...(params.abortSignal ? { abortSignal: params.abortSignal } : {}),
             ...(attempt.useTools && tools ? { tools } : {}),
-            ...(attempt.model === TEXT_MODEL ? { thinkingConfig: { thinkingLevel } } : {}),
+            ...(attempt.model === TEXT_MODEL && !attempt.omitThinking
+              ? { thinkingConfig: { thinkingLevel } }
+              : {}),
           },
         });
 
-        let lastFinishReason = '';
         for await (const chunk of stream) {
-          collectGroundingSources(chunk, sourceMap);
-          if (chunk.candidates?.[0]?.finishReason) {
-            lastFinishReason = String(chunk.candidates[0].finishReason);
+          if (params.abortSignal?.aborted) {
+            throw new Error('Request cancelled by client.');
           }
+          collectGroundingSources(chunk, sourceMap);
           const part = extractTextFromCandidate(chunk);
           if (part) {
             emittedAnyChunk = true;
@@ -874,27 +1074,29 @@ export async function streamTextResponse(params: {
             params.onChunk(part);
           }
         }
-
-        if (!fullText.trim()) {
-          console.warn('[Gemini streamTextResponse] Empty stream output', {
-            attempt: i,
-            model: attempt.model,
-            useTools: attempt.useTools,
-            lastFinishReason,
-          });
-        }
       }
 
       if (!fullText.trim()) {
         throw new Error('No response content was generated. Please try again.');
       }
 
+      clearModelCooldown(attempt.model);
       return { fullText, model: attempt.model, sources: Array.from(sourceMap.values()) };
     } catch (error) {
+      if (isAbortError(error, params.abortSignal)) {
+        throw new Error('Request cancelled by client.');
+      }
       lastError = error;
+      if (isRateLimitError(error) && !firstRateLimitError) {
+        firstRateLimitError = error;
+      }
+      reportModelTransientError(attempt.model, error);
+      if (isRateLimitError(error) && getAllRateLimitedError([TEXT_MODEL, FALLBACK_TEXT_MODEL])) {
+        break;
+      }
       if (
         !emittedAnyChunk &&
-        isFallbackEligibleError(error, attempt.useVideoFileData) &&
+        isFallbackEligibleError(error, attempt.useVideoFileData, attempt.useTools) &&
         i < attempts.length - 1
       ) {
         continue;
@@ -903,11 +1105,38 @@ export async function streamTextResponse(params: {
     }
   }
 
-  throw normalizeGeminiError(lastError);
+  throw normalizeGeminiError(
+    firstRateLimitError || lastError || new Error('The AI model is temporarily experiencing high demand. Please wait a few seconds and try again.')
+  );
 }
 
 export interface HttpStatusError extends Error {
   statusCode?: number;
+}
+
+function unwrapJsonErrorMessage(raw: string): string | null {
+  let current = raw.trim();
+  for (let depth = 0; depth < 2; depth++) {
+    try {
+      const parsed = JSON.parse(current) as { error?: { message?: string } | string; message?: string };
+      const next =
+        typeof parsed?.error === 'object' && parsed.error !== null && typeof parsed.error.message === 'string'
+          ? parsed.error.message
+          : typeof parsed?.error === 'string'
+            ? parsed.error
+            : typeof parsed?.message === 'string'
+              ? parsed.message
+              : null;
+      if (!next) break;
+      current = next.trim();
+      if (!current.startsWith('{')) {
+        return current;
+      }
+    } catch {
+      break;
+    }
+  }
+  return current !== raw.trim() && !current.startsWith('{') ? current : null;
 }
 
 export function normalizeGeminiError(error: unknown): HttpStatusError {
@@ -922,8 +1151,13 @@ export function normalizeGeminiError(error: unknown): HttpStatusError {
   }
 
   if (isRateLimitError(error)) {
+    const waitSecs = Math.max(
+      getModelCooldownRemainingSeconds(TEXT_MODEL),
+      getModelCooldownRemainingSeconds(FALLBACK_TEXT_MODEL)
+    );
+    const waitHint = waitSecs > 0 ? `~${waitSecs} seconds` : '~20 seconds';
     const err: HttpStatusError = new Error(
-      'AI service rate limit reached. Please wait 10–15 seconds and click Retry.'
+      `Gemini API quota or rate limit reached (429). Please wait ${waitHint} and click Retry, or attach a higher-quota / billing-enabled API key in Settings > Secrets.`
     );
     err.statusCode = 429;
     return err;
@@ -943,14 +1177,9 @@ export function normalizeGeminiError(error: unknown): HttpStatusError {
     return err;
   }
 
-  // Try to unwrap JSON error messages returned by the SDK
-  try {
-    const parsed = JSON.parse(raw) as { error?: { message?: string } };
-    if (parsed?.error?.message) {
-      return new Error(parsed.error.message);
-    }
-  } catch {
-    // Not raw JSON
+  const unwrapped = unwrapJsonErrorMessage(raw);
+  if (unwrapped) {
+    return new Error(unwrapped);
   }
 
   return error instanceof Error ? error : new Error(raw);
@@ -964,6 +1193,11 @@ export async function generateSpeechAudio(params: {
   const ttsAi = getTtsClient();
   const model = 'gemini-3.8-flash-lite-tts';
   const voiceName = params.voiceName || 'Kore';
+
+  if (isModelInCooldown(model)) {
+    const cachedErr = getAllRateLimitedError([model]);
+    if (cachedErr) throw normalizeGeminiError(cachedErr);
+  }
 
   let lastError: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -999,6 +1233,7 @@ export async function generateSpeechAudio(params: {
         throw new Error('Speech engine did not return audio data.');
       }
 
+      clearModelCooldown(model);
       return {
         audioBase64: inline.data,
         mimeType: inline.mimeType || 'audio/wav',
@@ -1006,7 +1241,8 @@ export async function generateSpeechAudio(params: {
       };
     } catch (error) {
       lastError = error;
-      if (isRetryableError(error) && attempt === 0) {
+      reportModelTransientError(model, error);
+      if (!isRateLimitError(error) && isServiceUnavailableError(error) && attempt === 0) {
         continue;
       }
       break;

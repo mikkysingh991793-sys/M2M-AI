@@ -4,8 +4,19 @@ import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
 import { createServer as createViteServer } from 'vite';
-import { requireAuth, type AuthenticatedRequest } from './server/middleware/auth.ts';
+import {
+  requireAiAccess,
+  requireAiAccessReadOnly,
+  requireAuth,
+  type AuthenticatedRequest,
+} from './server/middleware/auth.ts';
 import { createRateLimiter } from './server/middleware/rateLimit.ts';
+import {
+  fetchUserPlanFromFirestoreWithIdToken,
+  getApiKeyUsageStatus,
+  mintUserApiKey,
+  revokeUserApiKey,
+} from './server/services/apiKeyService.ts';
 import {
   generateSpeechAudio,
   generateTextResponse,
@@ -39,11 +50,14 @@ import {
   handleBrowserProxyRequest,
   updateBrowserProxySessionUa,
 } from './server/services/browserProxyService.ts';
+import { runAdvancedBrowserSearch } from './server/services/browserSearchService.ts';
 import {
   validateAiRequest,
   validateAttachmentsInput,
   validateCheckoutRequest,
+  validateCreateApiKeyRequest,
   validatePluginsInput,
+  validateRevokeApiKeyRequest,
   validateStripeSessionVerificationRequest,
   validateTtsRequest,
 } from './server/validation.ts';
@@ -118,7 +132,7 @@ async function bootstrap() {
   });
 
   // Text AI standard completion endpoint
-  app.post('/api/ai/generate', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/ai/generate', requireAiAccess, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
     const validation = validateAiRequest(req.body);
     if (!validation.ok) {
       res.status(400).json({ error: validation.error });
@@ -169,7 +183,7 @@ async function bootstrap() {
   });
 
   // Text AI SSE streaming endpoint
-  app.post('/api/ai/stream', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/ai/stream', requireAiAccess, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
     const validation = validateAiRequest(req.body);
     if (!validation.ok) {
       res.status(400).json({ error: validation.error });
@@ -188,7 +202,16 @@ async function bootstrap() {
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders();
+
+    const abortController = new AbortController();
+    const handleResponseClose = () => {
+      if (!res.writableFinished) {
+        abortController.abort();
+      }
+    };
+    res.on('close', handleResponseClose);
 
     try {
       const mediaPromise = fetchTopicVisualMedia({
@@ -208,10 +231,17 @@ async function bootstrap() {
         researchMode,
         plugins,
         attachments,
+        abortSignal: abortController.signal,
         onChunk: (chunk) => {
-          res.write(`data: ${JSON.stringify({ type: 'chunk', text: chunk })}\n\n`);
+          if (!abortController.signal.aborted && !res.writableEnded && !res.destroyed) {
+            res.write(`data: ${JSON.stringify({ type: 'chunk', text: chunk })}\n\n`);
+          }
         },
       });
+
+      if (abortController.signal.aborted || res.writableEnded || res.destroyed) {
+        return;
+      }
 
       const media = await Promise.race([
         mediaPromise,
@@ -220,25 +250,36 @@ async function bootstrap() {
         ),
       ]);
 
-      res.write(
-        `data: ${JSON.stringify({
-          type: 'done',
-          model: result.model,
-          text: result.fullText,
-          sources: result.sources,
-          media,
-        })}\n\n`
-      );
-      res.end();
+      if (!abortController.signal.aborted && !res.writableEnded && !res.destroyed) {
+        res.write(
+          `data: ${JSON.stringify({
+            type: 'done',
+            model: result.model,
+            text: result.fullText,
+            sources: result.sources,
+            media,
+          })}\n\n`
+        );
+        res.end();
+      }
     } catch (error) {
+      if (abortController.signal.aborted || res.writableEnded || res.destroyed) {
+        return;
+      }
+      const statusCode =
+        typeof (error as { statusCode?: unknown })?.statusCode === 'number'
+          ? (error as { statusCode: number }).statusCode
+          : 500;
       const message = error instanceof Error ? error.message : 'Streaming request failed.';
-      res.write(`data: ${JSON.stringify({ type: 'error', error: message })}\n\n`);
+      res.write(`data: ${JSON.stringify({ type: 'error', error: message, statusCode })}\n\n`);
       res.end();
+    } finally {
+      res.off('close', handleResponseClose);
     }
   });
 
   // Text-to-Speech endpoint (for listening to AI messages in any language)
-  app.post('/api/ai/tts', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/ai/tts', requireAiAccess, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
     const validation = validateTtsRequest(req.body);
     if (!validation.ok) {
       res.status(400).json({ error: validation.error });
@@ -283,7 +324,7 @@ async function bootstrap() {
   });
 
   // Separate Image, Sticker & Visual Edit Studio route
-  app.post('/api/ai/image', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/ai/image', requireAiAccess, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
     const body = req.body as {
       prompt?: unknown;
       mode?: unknown;
@@ -292,6 +333,7 @@ async function bootstrap() {
       refinePromptOnly?: unknown;
       writeCopyOnly?: unknown;
       thinkHarder?: unknown;
+      preservePhoto?: unknown;
       sourceSvg?: unknown;
       attachments?: unknown;
       plugins?: unknown;
@@ -324,6 +366,7 @@ async function bootstrap() {
         refinePromptOnly: Boolean(body.refinePromptOnly),
         writeCopyOnly: Boolean(body.writeCopyOnly),
         thinkHarder: Boolean(body.thinkHarder),
+        preservePhoto: body.preservePhoto !== false,
         sourceSvg: typeof body.sourceSvg === 'string' ? body.sourceSvg : undefined,
         attachments: attachResult.attachments,
         plugins,
@@ -361,8 +404,12 @@ async function bootstrap() {
       });
       res.json(status);
     } catch (error) {
+      const statusCode =
+        typeof (error as { statusCode?: unknown })?.statusCode === 'number'
+          ? (error as { statusCode: number }).statusCode
+          : 500;
       const message = error instanceof Error ? error.message : 'Video workflow error.';
-      res.status(500).json({ error: message });
+      res.status(statusCode).json({ error: message });
     }
   });
 
@@ -463,6 +510,24 @@ async function bootstrap() {
     res.json({ ok: removed });
   });
 
+  // Multi-Engine Live Web Search (Google, Bing, Baidu, Yahoo, Yandex, Naver + AI Mode)
+  app.get('/api/browser/search', aiRateLimiter, async (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const engine = typeof req.query.engine === 'string' ? req.query.engine.trim() : 'google';
+    const aiMode = req.query.ai === '1' || req.query.ai === 'true';
+    if (!q || q.length > 200) {
+      res.status(400).json({ error: 'Please provide a search query (1 to 200 characters).' });
+      return;
+    }
+    try {
+      const results = await runAdvancedBrowserSearch({ query: q, engine, aiMode });
+      res.json(results);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to perform web search.';
+      res.status(500).json({ error: message });
+    }
+  });
+
   // Issue authenticated pairing code for connecting Python Desktop + ADB Phone Agent or mobile devices
   app.post('/api/ultron/pairing-code', requireAuth, aiRateLimiter, (req: AuthenticatedRequest, res) => {
     const issued = issueUltronPairingCode(req.user!.uid, req.user!.email);
@@ -498,6 +563,8 @@ async function bootstrap() {
           paymentMethod,
           paymentReceivedConfirmed,
           paymentReference,
+          autopayEnabled,
+          autopayMandateRef,
         } = validation.data;
         const result = await createCheckoutSession({
           uid: req.user!.uid,
@@ -508,6 +575,8 @@ async function bootstrap() {
           paymentMethod,
           paymentReceivedConfirmed,
           paymentReference,
+          autopayEnabled,
+          autopayMandateRef,
           appUrl,
         });
         res.json(result);
@@ -539,6 +608,127 @@ async function bootstrap() {
       }
     }
   );
+
+  // Create signed M2M API Key connected to the caller's verified plan & billing status
+  app.post('/api/keys', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
+    const validation = validateCreateApiKeyRequest(req.body);
+    if (!validation.ok) {
+      res.status(400).json({ error: validation.error });
+      return;
+    }
+
+    try {
+      const userPlan = await fetchUserPlanFromFirestoreWithIdToken(
+        req.rawIdToken || '',
+        req.user!.uid
+      );
+      const minted = mintUserApiKey({
+        uid: req.user!.uid,
+        plan: userPlan.plan,
+        dailyLimit: userPlan.dailyLimit,
+      });
+
+      res.json({
+        keyId: minted.keyId,
+        name: validation.name,
+        apiKey: minted.apiKey,
+        keyPrefix: minted.keyPrefix,
+        keyHash: minted.keyHash,
+        plan: minted.plan,
+        dailyLimit: minted.dailyLimit,
+        autopayConnected:
+          validation.autopayConnected ||
+          (userPlan.plan !== 'free' && Boolean(userPlan.activeSubscriptionId)),
+        issuedAt: minted.issuedAt,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to generate API key.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  // Revoke an active M2M API Key on server
+  app.post('/api/keys/revoke', requireAuth, aiRateLimiter, (req: AuthenticatedRequest, res) => {
+    const validation = validateRevokeApiKeyRequest(req.body);
+    if (!validation.ok) {
+      res.status(400).json({ error: validation.error });
+      return;
+    }
+    revokeUserApiKey(validation.keyId);
+    res.json({ ok: true, keyId: validation.keyId });
+  });
+
+  // Check API Key plan & quota status without consuming a generation credit
+  app.get('/api/v1/status', requireAiAccessReadOnly, (req: AuthenticatedRequest, res) => {
+    if (req.user?.authType === 'api_key' && req.user.apiKey) {
+      const quota = getApiKeyUsageStatus(req.user.apiKey);
+      res.json({
+        ok: true,
+        authType: 'api_key',
+        keyId: req.user.apiKey.keyId,
+        uid: req.user.uid,
+        plan: req.user.apiKey.plan,
+        quota,
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      authType: 'firebase',
+      uid: req.user?.uid || '',
+      email: req.user?.email || '',
+    });
+  });
+
+  // Developer API REST completion endpoint (supports Authorization: Bearer m2m_live_... or x-api-key)
+  app.post('/api/v1/generate', requireAiAccess, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
+    const rawBody =
+      req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? { toolId: 'coding', ...(req.body as Record<string, unknown>) }
+        : req.body;
+
+    const validation = validateAiRequest(rawBody);
+    if (!validation.ok) {
+      res.status(400).json({ error: validation.error });
+      return;
+    }
+
+    const { toolId, prompt, history, options, researchMode, plugins, attachments } =
+      validation.data;
+    if (toolId === 'image') {
+      res.status(400).json({ error: 'Use /api/ai/image for image generation requests.' });
+      return;
+    }
+
+    try {
+      const result = await generateTextResponse({
+        toolId,
+        prompt,
+        history,
+        options,
+        researchMode,
+        plugins,
+        attachments,
+      });
+      res.json({
+        ok: true,
+        toolId,
+        model: result.model,
+        text: result.text,
+        sources: result.sources,
+        plan: req.user?.apiKey?.plan || 'authenticated',
+        quota: req.user?.apiKey ? getApiKeyUsageStatus(req.user.apiKey) : undefined,
+      });
+    } catch (error) {
+      const statusCode =
+        typeof (error as { statusCode?: unknown })?.statusCode === 'number'
+          ? (error as { statusCode: number }).statusCode
+          : 500;
+      const message = error instanceof Error ? error.message : 'Unable to generate response.';
+      res.status(statusCode).json({ error: message });
+    }
+  });
 
   // Serve Vite dev middleware in dev, or built static dist/ in production
   if (!isProd) {

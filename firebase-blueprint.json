@@ -310,6 +310,23 @@
             "admin_granted"
           ]
         },
+        "autopayEnabled": {
+          "type": "boolean"
+        },
+        "autopayStatus": {
+          "type": "string",
+          "enum": ["active", "paused", "canceled", "manual"]
+        },
+        "autopayMandateRef": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "nextBillingDate": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -576,6 +593,76 @@
         "watchedAt",
         "createdAt"
       ]
+    },
+    "ApiKeyRecord": {
+      "title": "ApiKeyRecord",
+      "description": "User developer API key metadata (hash and prefix only; raw secrets are never stored).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "keyPrefix": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 48
+        },
+        "keyHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-fA-F0-9]{64}$"
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["free", "pro", "enterprise"]
+        },
+        "dailyLimit": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "revoked"]
+        },
+        "autopayConnected": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "name",
+        "keyPrefix",
+        "keyHash",
+        "plan",
+        "dailyLimit",
+        "status",
+        "autopayConnected",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -606,6 +693,10 @@
     "/subscriptions/{subscriptionId}": {
       "schema": { "$ref": "#/entities/Subscription" },
       "description": "User subscription records."
+    },
+    "/apiKeys/{keyId}": {
+      "schema": { "$ref": "#/entities/ApiKeyRecord" },
+      "description": "User-owned developer API key metadata records connected to plan quotas and Autopay."
     },
     "/contactMessages/{messageId}": {
       "schema": { "$ref": "#/entities/ContactMessage" },

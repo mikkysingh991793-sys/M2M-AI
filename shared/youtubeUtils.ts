@@ -162,14 +162,23 @@ export function buildYouTubeEmbedUrl(
   const host = options?.privacyMode
     ? 'https://www.youtube-nocookie.com'
     : 'https://www.youtube.com';
+  const browserOrigin =
+    typeof window !== 'undefined' &&
+    window.location?.origin &&
+    /^https?:\/\//i.test(window.location.origin)
+      ? window.location.origin
+      : '';
 
   if (videoId && VIDEO_ID_REGEX.test(videoId)) {
     const params = new URLSearchParams({
       rel: '0',
-      modestbranding: '1',
       playsinline: '1',
+      enablejsapi: '1',
       autoplay,
     });
+    if (browserOrigin) {
+      params.set('origin', browserOrigin);
+    }
     if (start > 0) {
       params.set('start', String(start));
     }
@@ -185,8 +194,12 @@ export function buildYouTubeEmbedUrl(
       list: options.playlistId,
       rel: '0',
       playsinline: '1',
+      enablejsapi: '1',
       autoplay,
     });
+    if (browserOrigin) {
+      params.set('origin', browserOrigin);
+    }
     return `${host}/embed/videoseries?${params.toString()}`;
   }
 

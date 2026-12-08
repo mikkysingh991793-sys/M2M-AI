@@ -46,7 +46,10 @@ function buildLabelForLang(lang: string, index: number): string {
   }
 }
 
-export function extractWebBuildFromMarkdown(markdown: string): ExtractedWebBuild {
+export function extractWebBuildFromMarkdown(
+  markdown: string,
+  allowIncompleteFallback = false
+): ExtractedWebBuild {
   if (!markdown.trim()) {
     return { previewHtml: null, blocks: [], hasIncompleteBlock: false };
   }
@@ -85,17 +88,18 @@ export function extractWebBuildFromMarkdown(markdown: string): ExtractedWebBuild
         lang,
         label: buildLabelForLang(lang, blocks.length),
         code,
-        isComplete: false,
+        isComplete: allowIncompleteFallback,
       });
     }
   }
 
-  // Build runnable HTML preview document from complete blocks
-  const completeBlocks = blocks.filter((b) => b.isComplete);
-  const htmlBlocks = completeBlocks.filter((b) => b.lang === 'html');
-  const cssBlocks = completeBlocks.filter((b) => b.lang === 'css');
-  const jsBlocks = completeBlocks.filter((b) => b.lang === 'javascript');
-  const svgBlocks = completeBlocks.filter((b) => b.lang === 'svg');
+  const eligibleBlocks = allowIncompleteFallback
+    ? blocks
+    : blocks.filter((b) => b.isComplete);
+  const htmlBlocks = eligibleBlocks.filter((b) => b.lang === 'html');
+  const cssBlocks = eligibleBlocks.filter((b) => b.lang === 'css');
+  const jsBlocks = eligibleBlocks.filter((b) => b.lang === 'javascript');
+  const svgBlocks = eligibleBlocks.filter((b) => b.lang === 'svg');
 
   let previewHtml: string | null = null;
 
@@ -104,7 +108,14 @@ export function extractWebBuildFromMarkdown(markdown: string): ExtractedWebBuild
   );
 
   if (fullDocHtml) {
-    previewHtml = fullDocHtml.code;
+    let code = fullDocHtml.code.trim();
+    if (allowIncompleteFallback && !/<\/html>/i.test(code)) {
+      if (/<body[\s>]/i.test(code) && !/<\/body>/i.test(code)) {
+        code += '\n</body>';
+      }
+      code += '\n</html>';
+    }
+    previewHtml = code;
   } else if (htmlBlocks.length > 0) {
     const bodyHtml = htmlBlocks.map((b) => b.code).join('\n');
     const styleTag =
@@ -143,6 +154,12 @@ ${scriptTag}
 ${svgBlocks[0].code}
 </body>
 </html>`;
+  } else {
+    // Raw HTML outside markdown fences fallback
+    const rawHtmlMatch = markdown.match(/<!DOCTYPE\s+html[\s\S]*?<\/html>/i);
+    if (rawHtmlMatch?.[0]) {
+      previewHtml = rawHtmlMatch[0];
+    }
   }
 
   return { previewHtml, blocks, hasIncompleteBlock };

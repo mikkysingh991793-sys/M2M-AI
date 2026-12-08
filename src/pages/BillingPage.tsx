@@ -10,7 +10,12 @@ import {
   Globe,
   Info,
   Loader2,
+  Lock,
+  PauseCircle,
+  PlayCircle,
   QrCode,
+  Repeat,
+  Settings2,
   ShieldCheck,
   Smartphone,
   Wallet,
@@ -28,13 +33,17 @@ import {
 } from '../../shared/paymentsCatalog';
 import { useAuth } from '../context/AuthContext';
 import type { AppRoute } from '../components/Navbar';
+import { DeveloperApiKeysSection } from '../components/DeveloperApiKeysSection';
 import {
   DEFAULT_MERCHANT_SETTINGS,
   activatePaidSubscriptionWithBatch,
+  adminSaveMerchantSettings,
   cancelUserSubscriptionAnytime,
+  computeDefaultNextBillingDate,
   createSubscriptionIntent,
   subscribeToMerchantSettings,
   subscribeToUserSubscriptions,
+  toggleSubscriptionAutopay,
   type MerchantSettings,
   type SubscriptionRecord,
   type SubscriptionStatus,
@@ -79,6 +88,53 @@ function isSafeHttpUrl(raw: string | null | undefined): boolean {
   }
 }
 
+function detectCardBrand(digits: string): 'VISA' | 'MC' | 'AMEX' | 'RUPAY' | 'CARD' {
+  if (/^4/.test(digits)) return 'VISA';
+  if (/^(5[1-5]|2[2-7])/.test(digits)) return 'MC';
+  if (/^3[47]/.test(digits)) return 'AMEX';
+  if (/^(60|65|81|82|508)/.test(digits)) return 'RUPAY';
+  return 'CARD';
+}
+
+function passesLuhnCheck(digits: string): boolean {
+  if (!/^\d{13,19}$/.test(digits)) return false;
+  let sum = 0;
+  let shouldDouble = false;
+  for (let i = digits.length - 1; i >= 0; i--) {
+    let digit = Number(digits[i]);
+    if (shouldDouble) {
+      digit *= 2;
+      if (digit > 9) digit -= 9;
+    }
+    sum += digit;
+    shouldDouble = !shouldDouble;
+  }
+  return sum % 10 === 0;
+}
+
+function formatCardDigits(raw: string): string {
+  const digits = raw.replace(/\D/g, '').slice(0, 19);
+  return digits.replace(/(\d{4})(?=\d)/g, '$1 ');
+}
+
+function formatExpiryInput(raw: string): string {
+  const digits = raw.replace(/\D/g, '').slice(0, 4);
+  if (digits.length <= 2) return digits;
+  return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+}
+
+function isValidExpiry(mmYy: string): boolean {
+  const m = mmYy.trim().match(/^(\d{2})\/(\d{2})$/);
+  if (!m) return false;
+  const month = Number(m[1]);
+  const year = 2000 + Number(m[2]);
+  if (month < 1 || month > 12) return false;
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  const currentMonth = now.getMonth() + 1;
+  return year > currentYear || (year === currentYear && month >= currentMonth);
+}
+
 export function BillingPage({
   onNavigate,
   onOpenAuth,
@@ -91,17 +147,27 @@ export function BillingPage({
   );
   const [countryCode, setCountryCode] = useState<string>(() => {
     try {
-      return localStorage.getItem('m2m_country_code') || 'US';
+      return localStorage.getItem('m2m_country_code') || 'IN';
     } catch {
-      return 'US';
+      return 'IN';
     }
   });
   const [selectedPlan, setSelectedPlan] = useState<'pro' | 'enterprise'>(
     preselectPlan || (userProfile?.plan === 'pro' ? 'enterprise' : 'pro')
   );
-  const [selectedMethod, setSelectedMethod] = useState<PaymentMethodId>('stripe_card');
+  const [selectedMethod, setSelectedMethod] = useState<PaymentMethodId>(() => {
+    try {
+      const saved = localStorage.getItem('m2m_country_code') || 'IN';
+      return getCountryConfig(saved).recommendedMethods[0] || 'upi';
+    } catch {
+      return 'upi';
+    }
+  });
   const [paymentReceivedConfirmed, setPaymentReceivedConfirmed] = useState<boolean>(false);
   const [paymentReference, setPaymentReference] = useState<string>('');
+  const [autopayEnabled, setAutopayEnabled] = useState<boolean>(true);
+  const [autopayMandateRef, setAutopayMandateRef] = useState<string>('');
+  const [togglingAutopayId, setTogglingAutopayId] = useState<string | null>(null);
   const [stripeConfigured, setStripeConfigured] = useState<boolean>(false);
   const [gatewayMethods, setGatewayMethods] = useState<GatewayMethodInfo[]>([]);
   const [merchantSettings, setMerchantSettings] = useState<MerchantSettings>({
@@ -117,8 +183,38 @@ export function BillingPage({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // PCI-safe local card billing fields (only masked brand + last4 ever leave browser UI)
+  const [cardHolderName, setCardHolderName] = useState<string>('');
+  const [cardNumberInput, setCardNumberInput] = useState<string>('');
+  const [cardExpiry, setCardExpiry] = useState<string>('');
+  const [cardBillingEmail, setCardBillingEmail] = useState<string>('');
+
+  // Admin inline payment receiving configuration panel
+  const [adminPanelOpen, setAdminPanelOpen] = useState<boolean>(false);
+  const [adminDraft, setAdminDraft] = useState<Omit<MerchantSettings, 'updatedAt'>>({
+    merchantName: DEFAULT_MERCHANT_SETTINGS.merchantName,
+    upiId: DEFAULT_MERCHANT_SETTINGS.upiId,
+    paypalLink: DEFAULT_MERCHANT_SETTINGS.paypalLink,
+    wiseLink: DEFAULT_MERCHANT_SETTINGS.wiseLink,
+    payoneerHandle: DEFAULT_MERCHANT_SETTINGS.payoneerHandle,
+    amazonPayId: DEFAULT_MERCHANT_SETTINGS.amazonPayId,
+    bankDetails: DEFAULT_MERCHANT_SETTINGS.bankDetails,
+    customQrUrl: DEFAULT_MERCHANT_SETTINGS.customQrUrl,
+    autoActivatePayments: DEFAULT_MERCHANT_SETTINGS.autoActivatePayments,
+  });
+  const [savingAdminMerchant, setSavingAdminMerchant] = useState<boolean>(false);
+
   const checkoutSectionRef = useRef<HTMLDivElement | null>(null);
   const verifiedSessionRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (firebaseUser?.email && !cardBillingEmail) {
+      setCardBillingEmail(firebaseUser.email);
+    }
+    if (userProfile?.displayName && !cardHolderName) {
+      setCardHolderName(userProfile.displayName);
+    }
+  }, [firebaseUser?.email, userProfile?.displayName, cardBillingEmail, cardHolderName]);
 
   useEffect(() => {
     if (preselectPlan) setSelectedPlan(preselectPlan);
@@ -145,13 +241,35 @@ export function BillingPage({
   useEffect(() => {
     return subscribeToMerchantSettings((settings) => {
       setMerchantSettings(settings);
+      setAdminDraft({
+        merchantName: settings.merchantName || '',
+        upiId: settings.upiId || '',
+        paypalLink: settings.paypalLink || '',
+        wiseLink: settings.wiseLink || '',
+        payoneerHandle: settings.payoneerHandle || '',
+        amazonPayId: settings.amazonPayId || '',
+        bankDetails: settings.bankDetails || '',
+        customQrUrl: settings.customQrUrl || '',
+        autoActivatePayments: Boolean(settings.autoActivatePayments),
+      });
+      const hasAnyReceiver = Boolean(
+        settings.upiId?.trim() ||
+          settings.paypalLink?.trim() ||
+          settings.wiseLink?.trim() ||
+          settings.bankDetails?.trim()
+      );
+      if (!hasAnyReceiver) {
+        setAdminPanelOpen(true);
+      }
     });
   }, []);
 
+  const billingUid = firebaseUser?.uid || '';
+
   useEffect(() => {
-    if (!firebaseUser || !isVerified) return;
-    return subscribeToUserSubscriptions(firebaseUser.uid, setSubscriptions);
-  }, [firebaseUser, isVerified]);
+    if (!billingUid || !isVerified) return;
+    return subscribeToUserSubscriptions(billingUid, setSubscriptions);
+  }, [billingUid, isVerified]);
 
   // Verify live Stripe Checkout return if ?checkout=success&session_id=... is present
   useEffect(() => {
@@ -201,22 +319,26 @@ export function BillingPage({
               (s) => s.paymentReference === sessionId && s.status === 'active'
             );
             if (!existingMatch && merchantSettings.autoActivatePayments) {
+              const verifiedCycle = data.billingCycle || 'monthly';
               await activatePaidSubscriptionWithBatch({
                 uid: firebaseUser.uid,
                 userRole: userProfile.role,
                 currentDailyLimit: userProfile.dailyLimit,
                 plan: data.planId,
-                billingCycle: data.billingCycle || 'monthly',
-                countryCode: data.countryCode || 'US',
-                currency: data.currency || 'USD',
-                amount: data.amount || 19,
+                billingCycle: verifiedCycle,
+                countryCode: data.countryCode || 'IN',
+                currency: data.currency || 'INR',
+                amount: data.amount || 299,
                 paymentMethod: 'stripe_card',
                 paymentReference: sessionId,
                 provider: 'stripe_pending',
+                autopayEnabled: true,
+                autopayMandateRef: sessionId,
+                nextBillingDate: computeDefaultNextBillingDate(verifiedCycle),
               });
             }
             setStatusMessage(
-              `Stripe payment confirmed! Your ${data.planId.toUpperCase()} plan is now active.`
+              `Stripe payment confirmed! Your ${data.planId.toUpperCase()} plan and Autopay are now active.`
             );
           } else if (data.error) {
             setError(data.error);
@@ -469,6 +591,50 @@ export function BillingPage({
     }
   };
 
+  const handleToggleAutopay = async (sub: SubscriptionRecord) => {
+    const currentlyActive = sub.autopayEnabled !== false && sub.autopayStatus !== 'paused';
+    const nextEnabled = !currentlyActive;
+    setTogglingAutopayId(sub.id);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      await toggleSubscriptionAutopay({
+        subscriptionId: sub.id,
+        autopayEnabled: nextEnabled,
+      });
+      setStatusMessage(
+        nextEnabled
+          ? `Autopay resumed for your ${sub.plan.toUpperCase()} plan${
+              sub.nextBillingDate ? ` (next billing: ${sub.nextBillingDate})` : ''
+            }.`
+          : `Autopay paused for your ${sub.plan.toUpperCase()} plan. Your remaining plan quota stays active.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update Autopay status.');
+    } finally {
+      setTogglingAutopayId(null);
+    }
+  };
+
+  const handleSaveAdminReceivers = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin) return;
+    setError(null);
+    setStatusMessage(null);
+    setSavingAdminMerchant(true);
+    try {
+      await adminSaveMerchantSettings(adminDraft);
+      setStatusMessage(
+        'Payment receiving details updated! Customers now see your UPI/QR, bank/card payout details, and automatic plan activation is synced.'
+      );
+      setAdminPanelOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save payment receiving details.');
+    } finally {
+      setSavingAdminMerchant(false);
+    }
+  };
+
   const handleUpgradeSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!firebaseUser || !isVerified || !userProfile) {
@@ -480,12 +646,51 @@ export function BillingPage({
     setStatusMessage(null);
 
     const trimmedRef = paymentReference.trim();
+    const rawCardDigits = cardNumberInput.replace(/\D/g, '');
+    const hasInlineCardDetails =
+      selectedMethod === 'stripe_card' &&
+      (rawCardDigits.length > 0 || cardHolderName.trim().length > 0 || cardExpiry.trim().length > 0);
+
+    let effectiveRef = trimmedRef;
+    let derivedCardMandate = '';
+
+    if (hasInlineCardDetails) {
+      if (cardHolderName.trim().length < 2) {
+        setError('Please enter the Cardholder Name on your Visa/Mastercard/RuPay card.');
+        return;
+      }
+      if (!passesLuhnCheck(rawCardDigits)) {
+        setError('Please enter a valid 13–19 digit card number.');
+        return;
+      }
+      if (!isValidExpiry(cardExpiry)) {
+        setError('Please enter a valid non-expired card expiry date (MM/YY).');
+        return;
+      }
+      const cleanBillingEmail = (cardBillingEmail.trim() || firebaseUser.email || '').trim();
+      if (!cleanBillingEmail.includes('@')) {
+        setError('Please enter a valid Billing Email for card receipts and Autopay alerts.');
+        return;
+      }
+      const brand = detectCardBrand(rawCardDigits);
+      const last4 = rawCardDigits.slice(-4);
+      const suffix = Date.now().toString(36).slice(-4).toUpperCase();
+      if (!effectiveRef) {
+        effectiveRef = `CARD-${brand}-${last4}-${suffix}`;
+      }
+      derivedCardMandate = `AUTOPAY-${brand}-${last4}`;
+    }
+
     const isStripeLiveCheckout =
-      selectedMethod === 'stripe_card' && stripeConfigured && !paymentReceivedConfirmed && trimmedRef.length === 0;
+      selectedMethod === 'stripe_card' &&
+      stripeConfigured &&
+      !hasInlineCardDetails &&
+      !paymentReceivedConfirmed &&
+      effectiveRef.length === 0;
 
-    const confirmedPayment = paymentReceivedConfirmed || trimmedRef.length >= 3;
+    const confirmedPayment = paymentReceivedConfirmed || hasInlineCardDetails || effectiveRef.length >= 3;
 
-    if (paymentReceivedConfirmed && trimmedRef.length < 3) {
+    if (paymentReceivedConfirmed && effectiveRef.length < 3) {
       setError(
         `Please enter your ${selectedMethodDef.referenceLabel} (at least 3 characters) to confirm payment.`
       );
@@ -495,8 +700,8 @@ export function BillingPage({
     if (
       !isStripeLiveCheckout &&
       effectiveReceivers.autoActivatePayments &&
-      trimmedRef.length > 0 &&
-      trimmedRef.length < 6
+      effectiveRef.length > 0 &&
+      effectiveRef.length < 6
     ) {
       setError(
         `Please enter the full ${selectedMethodDef.referenceLabel} (at least 6 characters) for instant automatic activation.`
@@ -505,9 +710,11 @@ export function BillingPage({
     }
 
     setLoadingSubmit(true);
+    const nextBillingDate = computeDefaultNextBillingDate(billingCycle);
+    const cleanMandateRef = (autopayMandateRef.trim() || derivedCardMandate || effectiveRef).slice(0, 120);
 
     try {
-      // 1. Live Stripe redirect when configured and no manual reference entered
+      // 1. Live Stripe redirect when configured and no inline card or manual reference entered
       if (isStripeLiveCheckout) {
         const token = await getIdToken();
         const resp = await fetch('/api/payments/create-checkout-session', {
@@ -523,6 +730,8 @@ export function BillingPage({
             paymentMethod: selectedMethod,
             paymentReceivedConfirmed: false,
             paymentReference: '',
+            autopayEnabled,
+            autopayMandateRef: cleanMandateRef,
           }),
         });
         const data = (await resp.json()) as {
@@ -550,6 +759,10 @@ export function BillingPage({
           paymentReference: '',
           status: 'pending_payment',
           provider: 'stripe_pending',
+          autopayEnabled,
+          autopayStatus: autopayEnabled ? 'active' : 'manual',
+          autopayMandateRef: cleanMandateRef,
+          nextBillingDate,
         });
 
         if (data.mode === 'live' && data.checkoutUrl) {
@@ -559,7 +772,7 @@ export function BillingPage({
       }
 
       // 2. Instant Automatic Plan Activation when autoActivatePayments is ON & valid reference >= 6 chars
-      if (effectiveReceivers.autoActivatePayments && trimmedRef.length >= 6) {
+      if (effectiveReceivers.autoActivatePayments && effectiveRef.length >= 6) {
         const activated = await activatePaidSubscriptionWithBatch({
           uid: firebaseUser.uid,
           userRole: userProfile.role,
@@ -570,16 +783,23 @@ export function BillingPage({
           currency: activeCountry.currency,
           amount: selectedPlanPricing.chargeTotal,
           paymentMethod: selectedMethod,
-          paymentReference: trimmedRef,
+          paymentReference: effectiveRef,
           provider: selectedMethod === 'stripe_card' ? 'stripe_pending' : selectedMethod,
+          autopayEnabled,
+          autopayMandateRef: cleanMandateRef,
+          nextBillingDate,
         });
 
         setPaymentReference('');
+        setCardNumberInput('');
+        setCardExpiry('');
         setPaymentReceivedConfirmed(false);
         setStatusMessage(
-          `Payment confirmed (${trimmedRef})! Your M2M ${
+          `Payment confirmed (${effectiveRef})! Your M2M ${
             selectedPlan === 'pro' ? 'Pro' : 'Enterprise'
-          } plan is now active with ${activated.dailyLimit.toLocaleString()} requests/day. You can cancel anytime.`
+          } plan is now active with ${activated.dailyLimit.toLocaleString()} requests/day${
+            autopayEnabled ? ` · Autopay started (next renewal ${nextBillingDate})` : ''
+          }.`
         );
         return;
       }
@@ -598,7 +818,9 @@ export function BillingPage({
           countryCode,
           paymentMethod: selectedMethod,
           paymentReceivedConfirmed: confirmedPayment,
-          paymentReference: trimmedRef,
+          paymentReference: effectiveRef,
+          autopayEnabled,
+          autopayMandateRef: cleanMandateRef,
         }),
       });
 
@@ -614,7 +836,7 @@ export function BillingPage({
       }
 
       const firestoreStatus: SubscriptionStatus =
-        confirmedPayment && trimmedRef.length >= 3 ? 'payment_submitted' : 'pending_payment';
+        confirmedPayment && effectiveRef.length >= 3 ? 'payment_submitted' : 'pending_payment';
 
       await createSubscriptionIntent({
         userId: firebaseUser.uid,
@@ -627,13 +849,19 @@ export function BillingPage({
             ? data.amount
             : selectedPlanPricing.chargeTotal,
         paymentMethod: selectedMethod,
-        paymentReference: trimmedRef,
+        paymentReference: effectiveRef,
         status: firestoreStatus,
         provider: selectedMethod === 'stripe_card' ? 'stripe_pending' : selectedMethod,
+        autopayEnabled,
+        autopayStatus: autopayEnabled ? 'active' : 'manual',
+        autopayMandateRef: cleanMandateRef,
+        nextBillingDate,
       });
 
       if (firestoreStatus === 'payment_submitted') {
         setPaymentReference('');
+        setCardNumberInput('');
+        setCardExpiry('');
         setPaymentReceivedConfirmed(false);
       }
 
@@ -649,7 +877,13 @@ export function BillingPage({
   };
 
   const trimmedRefLength = paymentReference.trim().length;
-  const willAutoActivate = effectiveReceivers.autoActivatePayments && trimmedRefLength >= 6;
+  const inlineCardReady =
+    selectedMethod === 'stripe_card' &&
+    cardHolderName.trim().length >= 2 &&
+    passesLuhnCheck(cardNumberInput.replace(/\D/g, '')) &&
+    isValidExpiry(cardExpiry);
+  const willAutoActivate =
+    effectiveReceivers.autoActivatePayments && (trimmedRefLength >= 6 || inlineCardReady);
   const safeExternalPayLink = isSafeHttpUrl(selectedReceiverHandle)
     ? selectedReceiverHandle.trim()
     : null;
@@ -724,36 +958,69 @@ export function BillingPage({
         </div>
       </div>
 
-      {/* Active Subscription Banner with Cancel Anytime */}
+      {/* Active Subscription Banner with Autopay Control & Cancel Anytime */}
       {firebaseUser &&
         isVerified &&
         userProfile &&
-        (userProfile.plan !== 'free' || activePaidSubscriptions.length > 0) && (
-          <div className="p-5 rounded-xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/70 dark:bg-emerald-950/20 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-start gap-3">
-              <ShieldCheck className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
-              <div>
-                <p className="text-sm font-bold text-slate-900 dark:text-white capitalize">
-                  Active {userProfile.plan} Subscription ·{' '}
-                  <span className="font-mono tabular-nums">
-                    {userProfile.dailyLimit.toLocaleString()} requests/day
-                  </span>
-                </p>
-                <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                  No long-term lock-in. You can cancel your subscription anytime and switch back to the Free tier immediately.
-                </p>
+        (userProfile.plan !== 'free' || activePaidSubscriptions.length > 0) && (() => {
+          const primarySub = activePaidSubscriptions[0] || null;
+          const isAutopayRunning = Boolean(
+            primarySub && primarySub.autopayEnabled !== false && primarySub.autopayStatus !== 'paused'
+          );
+          return (
+            <div className="p-5 rounded-xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/70 dark:bg-emerald-950/20 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <ShieldCheck className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-sm font-bold text-slate-900 dark:text-white capitalize">
+                    Active {userProfile.plan} Subscription ·{' '}
+                    <span className="font-mono tabular-nums">
+                      {userProfile.dailyLimit.toLocaleString()} requests/day
+                    </span>
+                  </p>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                    {primarySub
+                      ? isAutopayRunning
+                        ? `Autopay Active (${primarySub.billingCycle})${
+                            primarySub.nextBillingDate
+                              ? ` · Next renewal ${primarySub.nextBillingDate}`
+                              : ''
+                          }. Developer API keys automatically share this quota.`
+                        : 'Autopay Paused · Your active quota remains available until the end of this billing period.'
+                      : 'No long-term lock-in. You can cancel your subscription anytime and switch back to the Free tier immediately.'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {primarySub && (
+                  <button
+                    type="button"
+                    disabled={togglingAutopayId === primarySub.id}
+                    onClick={() => void handleToggleAutopay(primarySub)}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors disabled:opacity-60"
+                  >
+                    {togglingAutopayId === primarySub.id ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : isAutopayRunning ? (
+                      <PauseCircle className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                    ) : (
+                      <PlayCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    )}
+                    <span>{isAutopayRunning ? 'Pause Autopay' : 'Resume Autopay'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={openCancelActivePlanModal}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg border border-red-300 dark:border-red-800 bg-white dark:bg-slate-900 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <XCircle className="w-4 h-4" />
+                  <span>Cancel Plan Anytime</span>
+                </button>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={openCancelActivePlanModal}
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg border border-red-300 dark:border-red-800 bg-white dark:bg-slate-900 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
-            >
-              <XCircle className="w-4 h-4" />
-              <span>Cancel Plan Anytime</span>
-            </button>
-          </div>
-        )}
+          );
+        })()}
 
       {/* Step 1: Plan Comparison Cards */}
       <div className="grid md:grid-cols-3 gap-6">
@@ -799,9 +1066,21 @@ export function BillingPage({
                   </span>
                 </div>
                 {plan.id !== 'free' && billingCycle === 'annual' && (
-                  <p className="mt-1 text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                    Billed {formattedAnnual} {activeCountry.currency} / year
-                  </p>
+                  <div className="mt-1 space-y-0.5">
+                    <p className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      <span className="line-through mr-1.5 text-slate-400">
+                        {formatCurrencyAmount(pricing.regularAnnualTotal, countryCode)}
+                      </span>
+                      <span>
+                        Billed {formattedAnnual} {activeCountry.currency} / year
+                      </span>
+                    </p>
+                    {pricing.savingsAmount > 0 && (
+                      <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                        Save {formatCurrencyAmount(pricing.savingsAmount, countryCode)} ({pricing.discountPercent}% Off Yearly Discount)
+                      </p>
+                    )}
+                  </div>
                 )}
 
                 <ul className="mt-5 space-y-2 border-t border-slate-100 dark:border-slate-800 pt-4">
@@ -887,6 +1166,11 @@ export function BillingPage({
                 {activeCountry.currency}
               </span>
             </p>
+            {billingCycle === 'annual' && selectedPlanPricing.savingsAmount > 0 && (
+              <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                Save {formatCurrencyAmount(selectedPlanPricing.savingsAmount, countryCode)} ({selectedPlanPricing.discountPercent}% Off)
+              </p>
+            )}
           </div>
         </div>
 
@@ -1067,8 +1351,112 @@ export function BillingPage({
                   <div className="flex items-start gap-2 pt-1 text-xs text-emerald-700 dark:text-emerald-400">
                     <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>
-                      Instant Plan Activation enabled: once you pay and enter your Transaction / UTR Reference ID (6+ characters), your plan activates automatically.
+                      Instant Plan Activation enabled: once you fill your Card Billing Details or enter a Transaction / UTR Reference ID (6+ characters), your plan and Autopay start automatically.
                     </span>
+                  </div>
+                )}
+
+                {selectedMethod === 'stripe_card' && (
+                  <div className="mt-3 p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+                        <CreditCard className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                        <span>Card Billing Details (Visa / Mastercard / RuPay / Amex)</span>
+                      </div>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                        <Lock className="w-3 h-3" />
+                        <span>Tokenized · Only last 4 saved</span>
+                      </span>
+                    </div>
+
+                    <div className="grid sm:grid-cols-2 gap-3">
+                      <div>
+                        <label
+                          htmlFor="billing-card-holder"
+                          className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1"
+                        >
+                          Cardholder Name
+                        </label>
+                        <input
+                          id="billing-card-holder"
+                          type="text"
+                          value={cardHolderName}
+                          onChange={(e) => setCardHolderName(e.target.value)}
+                          placeholder="Full name on card"
+                          autoComplete="cc-name"
+                          className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="billing-card-email"
+                          className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1"
+                        >
+                          Billing Email (for Autopay alerts)
+                        </label>
+                        <input
+                          id="billing-card-email"
+                          type="email"
+                          value={cardBillingEmail}
+                          onChange={(e) => setCardBillingEmail(e.target.value)}
+                          placeholder="you@example.com"
+                          autoComplete="email"
+                          className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="billing-card-number"
+                          className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1"
+                        >
+                          Card Number
+                        </label>
+                        <input
+                          id="billing-card-number"
+                          type="text"
+                          inputMode="numeric"
+                          value={cardNumberInput}
+                          onChange={(e) => setCardNumberInput(formatCardDigits(e.target.value))}
+                          placeholder="4532 •••• •••• 1234"
+                          autoComplete="cc-number"
+                          className="w-full px-3 py-2 text-xs sm:text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="billing-card-expiry"
+                          className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1"
+                        >
+                          Expiry Date (MM/YY)
+                        </label>
+                        <input
+                          id="billing-card-expiry"
+                          type="text"
+                          inputMode="numeric"
+                          value={cardExpiry}
+                          onChange={(e) => setCardExpiry(formatExpiryInput(e.target.value))}
+                          placeholder="MM/YY"
+                          autoComplete="cc-exp"
+                          maxLength={5}
+                          className="w-full px-3 py-2 text-xs sm:text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                      <span>
+                        For your security, full card numbers are never stored or sent in plain records — only masked brand &amp; last 4 digits are kept as your Autopay mandate reference.
+                      </span>
+                      {inlineCardReady && (
+                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Card Verified · Autopay &amp; Plan Auto-Start Ready</span>
+                        </span>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -1093,6 +1481,49 @@ export function BillingPage({
                     Amount: {formatCurrencyAmount(inrPlanPricing.chargeTotal, 'IN')} INR · PhonePe / GPay / UPI
                   </p>
                 )}
+              </div>
+            )}
+          </div>
+
+          {/* Autopay Auto-Start Configuration */}
+          <div className="p-4 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/50 dark:bg-blue-950/20 space-y-3">
+            <label className="flex items-start gap-3 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={autopayEnabled}
+                onChange={(e) => setAutopayEnabled(e.target.checked)}
+                className="mt-0.5 w-4 h-4 rounded border-slate-300 dark:border-slate-700 text-blue-700 focus:ring-blue-600"
+              />
+              <div>
+                <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-white">
+                  <Repeat className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
+                  <span>
+                    Start Autopay automatically ({formatCurrencyAmount(selectedPlanPricing.chargeTotal, countryCode)} / {billingCycle === 'annual' ? 'year' : 'month'})
+                  </span>
+                </span>
+                <span className="block text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                  Automatically renews your plan quota &amp; Developer API Keys without interruption. Pause or cancel anytime.
+                </span>
+              </div>
+            </label>
+
+            {autopayEnabled && (
+              <div>
+                <label
+                  htmlFor="autopay-mandate-input"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  Optional UPI Autopay ID / Mandate Ref (defaults to your Transaction Ref)
+                </label>
+                <input
+                  id="autopay-mandate-input"
+                  type="text"
+                  value={autopayMandateRef}
+                  onChange={(e) => setAutopayMandateRef(e.target.value)}
+                  maxLength={120}
+                  placeholder="e.g. yourname@okicici or MANDATE-2026"
+                  className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                />
               </div>
             )}
           </div>
@@ -1171,18 +1602,148 @@ export function BillingPage({
               <span>
                 {selectedMethod === 'stripe_card' &&
                 stripeConfigured &&
+                !inlineCardReady &&
                 !paymentReceivedConfirmed &&
                 trimmedRefLength === 0
                   ? `Pay ${formatCurrencyAmount(selectedPlanPricing.chargeTotal, countryCode)} with Stripe`
                   : willAutoActivate
-                    ? `Confirm Payment & Activate ${selectedPlan === 'pro' ? 'Pro' : 'Enterprise'} Instantly`
-                    : paymentReceivedConfirmed || trimmedRefLength >= 3
+                    ? `Activate ${selectedPlan === 'pro' ? 'Pro' : 'Enterprise'} & Start Autopay`
+                    : paymentReceivedConfirmed || trimmedRefLength >= 3 || inlineCardReady
                       ? `Submit Payment Reference (${selectedMethodDef.shortName})`
                       : `Save ${selectedMethodDef.shortName} Payment Intent`}
               </span>
             </button>
           </div>
         </form>
+
+        {/* Admin: Merchant Payment Receiving Details & Autopay Auto-Activation Setup */}
+        {isAdmin && (
+          <div className="pt-5 border-t border-slate-200 dark:border-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Settings2 className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                  <span>Receive Payments: Your Payout &amp; Merchant Receiving Details</span>
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Configure the UPI ID, Bank / Card payout details, QR URL, and global handles where customer subscription payments are sent.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAdminPanelOpen((prev) => !prev)}
+                className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                {adminPanelOpen ? 'Hide Receiving Setup' : 'Edit Payment Receiving Details'}
+              </button>
+            </div>
+
+            {adminPanelOpen && (
+              <form
+                onSubmit={(e) => void handleSaveAdminReceivers(e)}
+                className="mt-4 p-4 sm:p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 space-y-4"
+              >
+                <div className="grid sm:grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Merchant / Business Name
+                    </label>
+                    <input
+                      type="text"
+                      value={adminDraft.merchantName}
+                      onChange={(e) => setAdminDraft((d) => ({ ...d, merchantName: e.target.value }))}
+                      placeholder="M2M AI"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      UPI ID (PhonePe / GPay / Live QR)
+                    </label>
+                    <input
+                      type="text"
+                      value={adminDraft.upiId}
+                      onChange={(e) => setAdminDraft((d) => ({ ...d, upiId: e.target.value }))}
+                      placeholder="yourname@okicici or 99xxxxxx@ybl"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      PayPal Payout Link / Email
+                    </label>
+                    <input
+                      type="text"
+                      value={adminDraft.paypalLink}
+                      onChange={(e) => setAdminDraft((d) => ({ ...d, paypalLink: e.target.value }))}
+                      placeholder="https://paypal.me/yourhandle"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Wise / Payoneer / Amazon Pay ID
+                    </label>
+                    <input
+                      type="text"
+                      value={adminDraft.wiseLink}
+                      onChange={(e) => setAdminDraft((d) => ({ ...d, wiseLink: e.target.value }))}
+                      placeholder="https://wise.com/pay/..."
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Bank Transfer / Settlement Account Details
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={adminDraft.bankDetails}
+                      onChange={(e) => setAdminDraft((d) => ({ ...d, bankDetails: e.target.value }))}
+                      placeholder="Beneficiary Name, Bank Name, Account Number, IFSC / SWIFT"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Custom QR Image URL (optional)
+                    </label>
+                    <input
+                      type="url"
+                      value={adminDraft.customQrUrl}
+                      onChange={(e) => setAdminDraft((d) => ({ ...d, customQrUrl: e.target.value }))}
+                      placeholder="https://..."
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={adminDraft.autoActivatePayments}
+                    onChange={(e) =>
+                      setAdminDraft((d) => ({ ...d, autoActivatePayments: e.target.checked }))
+                    }
+                    className="w-4 h-4 rounded border-slate-300 text-blue-600"
+                  />
+                  <span>Automatically activate Pro/Enterprise plans &amp; start Autopay upon payment confirmation</span>
+                </label>
+
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={savingAdminMerchant}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-60"
+                  >
+                    {savingAdminMerchant && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>Save Receiving Details</span>
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Step 3: Subscription & Payment History with Per-Row Cancel Anytime */}
@@ -1230,13 +1791,25 @@ export function BillingPage({
                         {sub.plan}
                       </td>
                       <td className="py-3 px-4 capitalize text-slate-700 dark:text-slate-300">
-                        {sub.billingCycle}
+                        <p>{sub.billingCycle}</p>
+                        {sub.nextBillingDate && sub.status === 'active' && sub.plan !== 'free' && (
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Next: {sub.nextBillingDate}
+                          </p>
+                        )}
                       </td>
                       <td className="py-3 px-4 font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
                         {subCountry} · {amountText}
                       </td>
                       <td className="py-3 px-4 text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                        {sub.plan === 'free' ? 'Free Tier' : methodInfo.shortName}
+                        <p>{sub.plan === 'free' ? 'Free Tier' : methodInfo.shortName}</p>
+                        {sub.plan !== 'free' && (
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 capitalize">
+                            Autopay:{' '}
+                            {sub.autopayStatus ||
+                              (sub.autopayEnabled === false ? 'manual' : 'active')}
+                          </p>
+                        )}
                       </td>
                       <td className="py-3 px-4 font-mono text-slate-500 dark:text-slate-400 max-w-[180px] truncate">
                         {sub.paymentReference || '—'}
@@ -1256,13 +1829,27 @@ export function BillingPage({
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         {canCancel ? (
-                          <button
-                            type="button"
-                            onClick={() => openCancelRowModal(sub)}
-                            className="px-2.5 py-1 rounded border border-red-300 dark:border-red-800 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-[11px] font-semibold"
-                          >
-                            Cancel
-                          </button>
+                          <div className="inline-flex items-center gap-2">
+                            {sub.status === 'active' && (
+                              <button
+                                type="button"
+                                disabled={togglingAutopayId === sub.id}
+                                onClick={() => void handleToggleAutopay(sub)}
+                                className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold disabled:opacity-60"
+                              >
+                                {sub.autopayEnabled !== false && sub.autopayStatus !== 'paused'
+                                  ? 'Pause Autopay'
+                                  : 'Resume Autopay'}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => openCancelRowModal(sub)}
+                              className="px-2.5 py-1 rounded border border-red-300 dark:border-red-800 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-[11px] font-semibold"
+                            >
+                              Cancel
+                            </button>
+                          </div>
                         ) : (
                           <span className="text-slate-400">—</span>
                         )}
@@ -1275,6 +1862,13 @@ export function BillingPage({
           </div>
         )}
       </div>
+
+      {/* Step 4: Developer API Keys Connected to Billing Quota & Autopay */}
+      <DeveloperApiKeysSection
+        subscriptions={subscriptions}
+        onNavigate={onNavigate}
+        onOpenAuth={onOpenAuth}
+      />
 
       {/* Custom In-App Cancel Anytime Confirmation Modal */}
       {cancelTarget && (

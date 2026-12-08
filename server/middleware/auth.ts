@@ -2,16 +2,24 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { NextFunction, Request, Response } from 'express';
+import {
+  consumeApiKeyQuota,
+  verifyUserApiKey,
+  type VerifiedApiKey,
+} from '../services/apiKeyService.ts';
 
 export interface AuthenticatedUser {
   uid: string;
   email: string;
   emailVerified: boolean;
   name?: string;
+  authType?: 'firebase' | 'api_key';
+  apiKey?: VerifiedApiKey;
 }
 
 export interface AuthenticatedRequest extends Request {
   user?: AuthenticatedUser;
+  rawIdToken?: string;
 }
 
 interface CertCache {
@@ -127,6 +135,7 @@ export async function verifyFirebaseToken(token: string): Promise<AuthenticatedU
     email: payload.email || '',
     emailVerified: Boolean(payload.email_verified),
     name: payload.name,
+    authType: 'firebase',
   };
 }
 
@@ -154,9 +163,71 @@ export async function requireAuth(
       return;
     }
     req.user = user;
+    req.rawIdToken = token;
     next();
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Authentication failed.';
     res.status(401).json({ error: message });
   }
 }
+
+function extractApiKeyFromRequest(req: Request): string | null {
+  const xApiKey = req.headers['x-api-key'];
+  if (typeof xApiKey === 'string' && xApiKey.trim().startsWith('m2m_live_')) {
+    return xApiKey.trim();
+  }
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+    const candidate = authHeader.slice(7).trim();
+    if (candidate.startsWith('m2m_live_')) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+export function createAiAccessMiddleware(options?: { consumeQuota?: boolean }) {
+  const shouldConsumeQuota = options?.consumeQuota !== false;
+
+  return async (
+    req: AuthenticatedRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> => {
+    const apiKeyHeader = extractApiKeyFromRequest(req);
+    if (apiKeyHeader) {
+      try {
+        const verified = verifyUserApiKey(apiKeyHeader);
+        if (shouldConsumeQuota) {
+          const quota = consumeApiKeyQuota(verified);
+          if (!quota.allowed) {
+            res.status(429).json({
+              error: `Daily API key limit reached (${quota.dailyLimit} requests/day on the ${verified.plan.toUpperCase()} plan). Upgrade or renew in Plans & Billing.`,
+              plan: verified.plan,
+              quota,
+            });
+            return;
+          }
+        }
+        req.user = {
+          uid: verified.uid,
+          email: '',
+          emailVerified: true,
+          authType: 'api_key',
+          apiKey: verified,
+        };
+        next();
+        return;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Invalid API key.';
+        res.status(401).json({ error: message });
+        return;
+      }
+    }
+
+    await requireAuth(req, res, next);
+  };
+}
+
+export const requireAiAccess = createAiAccessMiddleware({ consumeQuota: true });
+export const requireAiAccessReadOnly = createAiAccessMiddleware({ consumeQuota: false });

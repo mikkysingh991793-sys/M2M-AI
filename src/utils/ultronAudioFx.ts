@@ -1,4 +1,8 @@
-export type UltronVoiceTimbre = 'ultron_metallic' | 'deep_commander' | 'clean_butler';
+export type UltronVoiceTimbre =
+  | 'ultron_metallic'
+  | 'hindi_native_deep'
+  | 'deep_commander'
+  | 'clean_butler';
 
 export interface ActiveUltronPlayback {
   stop: () => void;
@@ -49,70 +53,90 @@ export async function playUltronProcessedAudio(params: {
 
   const source = ctx.createBufferSource();
   source.buffer = decoded;
+  // Tuned playback rates so Hindi & tonal multilingual consonants remain crisp while retaining deep chest authority
   source.playbackRate.value =
     params.timbre === 'deep_commander'
-      ? 0.85
+      ? 0.91
       : params.timbre === 'ultron_metallic'
-        ? 0.89
-        : 1.0;
+        ? 0.94
+        : params.timbre === 'hindi_native_deep'
+          ? 0.95
+          : 1.0;
 
   const compressor = ctx.createDynamicsCompressor();
   compressor.threshold.value = -16;
   compressor.knee.value = 18;
-  compressor.ratio.value = 4;
+  compressor.ratio.value = 3.5;
   compressor.attack.value = 0.004;
   compressor.release.value = 0.14;
 
   const masterGain = ctx.createGain();
-  masterGain.gain.value = 1.05;
+  masterGain.gain.value = 1.06;
 
   if (params.timbre === 'clean_butler') {
     source.connect(compressor);
     compressor.connect(masterGain);
     masterGain.connect(ctx.destination);
   } else {
-    // Deep authoritative chest EQ + metallic consonant sheen
+    // Deep cinematic chest resonance + intelligible vocal presence for Hindi & all world languages
     const lowShelf = ctx.createBiquadFilter();
     lowShelf.type = 'lowshelf';
-    lowShelf.frequency.value = 135;
-    lowShelf.gain.value = params.timbre === 'deep_commander' ? 9.5 : 7.5;
+    lowShelf.frequency.value = 122;
+    lowShelf.gain.value =
+      params.timbre === 'deep_commander'
+        ? 5.8
+        : params.timbre === 'hindi_native_deep'
+          ? 5.2
+          : 4.8;
 
     const midScoop = ctx.createBiquadFilter();
     midScoop.type = 'peaking';
-    midScoop.frequency.value = 460;
+    midScoop.frequency.value = 390;
     midScoop.Q.value = 1.1;
-    midScoop.gain.value = -2.5;
+    midScoop.gain.value = -2.4;
+
+    const vocalClarity = ctx.createBiquadFilter();
+    vocalClarity.type = 'peaking';
+    vocalClarity.frequency.value = 2500;
+    vocalClarity.Q.value = 1.0;
+    vocalClarity.gain.value = params.timbre === 'hindi_native_deep' ? 3.2 : 2.6;
 
     const metallicPresence = ctx.createBiquadFilter();
     metallicPresence.type = 'highshelf';
-    metallicPresence.frequency.value = 3400;
-    metallicPresence.gain.value = params.timbre === 'ultron_metallic' ? 3.8 : 2.0;
+    metallicPresence.frequency.value = 3600;
+    metallicPresence.gain.value = params.timbre === 'ultron_metallic' ? 2.6 : 1.6;
 
-    // Mild harmonic saturation for synthetic metallic edge
+    // Gentle warm harmonic edge so consonants never sound harsh
     const shaper = ctx.createWaveShaper();
-    shaper.curve = makeSoftHarmonicCurve(params.timbre === 'ultron_metallic' ? 8 : 5);
+    shaper.curve = makeSoftHarmonicCurve(params.timbre === 'ultron_metallic' ? 4.8 : 3.2);
     shaper.oversample = '2x';
 
-    // Dual short metallic comb resonator delays (9.5ms and 14.5ms)
+    // Tight subtle metallic comb resonator (8ms and 12ms) preserving full speech intelligibility
     const dryGain = ctx.createGain();
-    dryGain.gain.value = 0.88;
+    dryGain.gain.value = 0.92;
 
     const delayA = ctx.createDelay(0.1);
-    delayA.delayTime.value = 0.0095;
+    delayA.delayTime.value = 0.008;
     const delayB = ctx.createDelay(0.1);
-    delayB.delayTime.value = 0.0145;
+    delayB.delayTime.value = 0.0125;
 
     const resonatorBand = ctx.createBiquadFilter();
     resonatorBand.type = 'bandpass';
-    resonatorBand.frequency.value = 980;
-    resonatorBand.Q.value = 0.85;
+    resonatorBand.frequency.value = 1150;
+    resonatorBand.Q.value = 0.9;
 
     const wetGain = ctx.createGain();
-    wetGain.gain.value = params.timbre === 'ultron_metallic' ? 0.2 : 0.1;
+    wetGain.gain.value =
+      params.timbre === 'ultron_metallic'
+        ? 0.12
+        : params.timbre === 'hindi_native_deep'
+          ? 0.07
+          : 0.06;
 
     source.connect(lowShelf);
     lowShelf.connect(midScoop);
-    midScoop.connect(metallicPresence);
+    midScoop.connect(vocalClarity);
+    vocalClarity.connect(metallicPresence);
 
     metallicPresence.connect(dryGain);
     dryGain.connect(compressor);
@@ -155,6 +179,18 @@ export async function playUltronProcessedAudio(params: {
   };
 }
 
+function detectLanguageCodeForText(text: string, preferredLangCode?: string): string {
+  if (/[\u0900-\u097F]/.test(text)) return 'hi-IN';
+  if (/[\u0A00-\u0A7F]/.test(text)) return 'pa-IN';
+  if (/[\u0980-\u09FF]/.test(text)) return 'bn-IN';
+  if (/[\u0B80-\u0BFF]/.test(text)) return 'ta-IN';
+  if (/[\u0C00-\u0C7F]/.test(text)) return 'te-IN';
+  if (/[\u0600-\u06FF]/.test(text)) return 'ar-SA';
+  if (/[\u3040-\u30FF\u4E00-\u9FAF]/.test(text)) return 'ja-JP';
+  if (preferredLangCode && preferredLangCode !== 'auto') return preferredLangCode;
+  return 'en-IN';
+}
+
 export function speakWithBrowserFallback(params: {
   text: string;
   timbre: UltronVoiceTimbre;
@@ -167,48 +203,123 @@ export function speakWithBrowserFallback(params: {
     return null;
   }
 
+  let finished = false;
+  let canceled = false;
+  let waitTimer: number | null = null;
+  let onVoicesHandler: (() => void) | null = null;
+
+  const finishOnce = () => {
+    if (finished) return;
+    finished = true;
+    if (waitTimer !== null) {
+      window.clearTimeout(waitTimer);
+      waitTimer = null;
+    }
+    if (onVoicesHandler) {
+      try {
+        window.speechSynthesis.removeEventListener('voiceschanged', onVoicesHandler);
+      } catch {
+        // ignore
+      }
+      onVoicesHandler = null;
+    }
+    params.onEnd?.();
+  };
+
   try {
     window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(params.text);
-    utter.rate = params.timbre === 'clean_butler' ? 1.0 : 0.9;
-    utter.pitch = params.timbre === 'clean_butler' ? 0.92 : 0.55;
+    const detectedLang = detectLanguageCodeForText(params.text, params.preferredLangCode);
 
-    if (params.preferredLangCode && params.preferredLangCode !== 'auto') {
-      utter.lang = params.preferredLangCode;
-    }
-
-    const voices = window.speechSynthesis.getVoices();
-    if (voices.length > 0) {
-      const targetPrefix = (params.preferredLangCode || '').split('-')[0].toLowerCase();
-      const matchingLang = targetPrefix && targetPrefix !== 'auto'
-        ? voices.filter((v) => v.lang.toLowerCase().startsWith(targetPrefix))
-        : voices;
+    const pickVoice = (voices: SpeechSynthesisVoice[]) => {
+      if (!voices || voices.length === 0) return null;
+      const targetPrefix = detectedLang.split('-')[0].toLowerCase();
+      const exactLocale = voices.filter((v) => v.lang.toLowerCase() === detectedLang.toLowerCase());
+      const matchingLang =
+        exactLocale.length > 0
+          ? exactLocale
+          : voices.filter((v) => v.lang.toLowerCase().startsWith(targetPrefix));
       const pool = matchingLang.length > 0 ? matchingLang : voices;
-      const preferredMale =
-        pool.find((v) => /david|mark|daniel|george|ravi|hemant|male|fenrir|google uk english male/i.test(v.name)) ||
-        pool[0];
-      if (preferredMale) {
-        utter.voice = preferredMale;
-      }
-    }
+      return (
+        pool.find((v) =>
+          /madhur|hemant|prabhat|rishi|ravi|david|mark|daniel|george|male|fenrir|google हिन्दी|google uk english male/i.test(
+            v.name
+          )
+        ) || pool[0]
+      );
+    };
 
-    utter.onstart = () => params.onStart?.();
-    utter.onend = () => params.onEnd?.();
-    utter.onerror = () => params.onEnd?.();
-    window.speechSynthesis.speak(utter);
+    const startSpeech = () => {
+      if (canceled || finished) return;
+      const utter = new SpeechSynthesisUtterance(params.text);
+      utter.rate =
+        params.timbre === 'clean_butler'
+          ? 1.0
+          : params.timbre === 'deep_commander'
+            ? 0.9
+            : 0.94;
+      utter.pitch =
+        params.timbre === 'clean_butler'
+          ? 0.92
+          : params.timbre === 'deep_commander'
+            ? 0.68
+            : 0.72;
+      utter.lang = detectedLang;
+
+      const selectedVoice = pickVoice(window.speechSynthesis.getVoices());
+      if (selectedVoice) {
+        utter.voice = selectedVoice;
+      }
+
+      utter.onstart = () => params.onStart?.();
+      utter.onend = finishOnce;
+      utter.onerror = finishOnce;
+      window.speechSynthesis.speak(utter);
+    };
+
+    const initialVoices = window.speechSynthesis.getVoices();
+    if (initialVoices.length > 0) {
+      startSpeech();
+    } else {
+      let dispatched = false;
+      const dispatchOnce = () => {
+        if (dispatched || canceled) return;
+        dispatched = true;
+        if (waitTimer !== null) {
+          window.clearTimeout(waitTimer);
+          waitTimer = null;
+        }
+        if (onVoicesHandler) {
+          try {
+            window.speechSynthesis.removeEventListener('voiceschanged', onVoicesHandler);
+          } catch {
+            // ignore
+          }
+          onVoicesHandler = null;
+        }
+        startSpeech();
+      };
+      onVoicesHandler = dispatchOnce;
+      try {
+        window.speechSynthesis.addEventListener('voiceschanged', onVoicesHandler);
+      } catch {
+        // ignore browsers without SpeechSynthesis EventTarget
+      }
+      waitTimer = window.setTimeout(dispatchOnce, 250);
+    }
 
     return {
       stop: () => {
+        canceled = true;
         try {
           window.speechSynthesis.cancel();
         } catch {
           // ignore
         }
-        params.onEnd?.();
+        finishOnce();
       },
     };
   } catch {
-    params.onEnd?.();
+    finishOnce();
     return null;
   }
 }

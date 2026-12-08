@@ -3,6 +3,7 @@ import { Menu, Moon, Sun, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { BrandMark } from './BrandMark';
+import { PWAInstallButton } from './PWAInstallBanner';
 
 export type AppRoute =
   | { view: 'home' }
@@ -95,6 +96,8 @@ export function Navbar({ onNavigate, onOpenAuth }: NavbarProps) {
 
         {/* Zone 3: Primary Action + Mobile Trigger */}
         <div className="flex items-center gap-2.5 shrink-0">
+          <PWAInstallButton compact />
+
           <button
             type="button"
             onClick={toggleTheme}

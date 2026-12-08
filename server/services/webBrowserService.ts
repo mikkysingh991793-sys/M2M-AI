@@ -166,8 +166,12 @@ export function resolveEmbedSuggestion(urlStr: string): VideoEmbedSuggestion | n
     };
   }
 
-  // YouTube
-  if (host === 'youtu.be' || host.endsWith('youtube.com')) {
+  // YouTube (including music.youtube.com & youtube-nocookie.com)
+  if (
+    host === 'youtu.be' ||
+    host.endsWith('youtube.com') ||
+    host.endsWith('youtube-nocookie.com')
+  ) {
     let videoId = '';
     if (host === 'youtu.be') {
       videoId = path.split('/').filter(Boolean)[0] || '';
@@ -180,7 +184,7 @@ export function resolveEmbedSuggestion(urlStr: string): VideoEmbedSuggestion | n
     if (/^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
       return {
         platform: 'youtube',
-        embedUrl: `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&rel=0`,
+        embedUrl: `https://www.youtube.com/embed/${videoId}?autoplay=1&rel=0&playsinline=1&enablejsapi=1`,
         playableInHtmlVideo: false,
         label: 'YouTube Video Player',
       };
@@ -220,6 +224,9 @@ export function resolveEmbedSuggestion(urlStr: string): VideoEmbedSuggestion | n
       path.includes('/videos/') ||
       path.includes('/reel/') ||
       path.includes('/watch') ||
+      path.includes('/share/v/') ||
+      path.includes('/share/r/') ||
+      (path === '/video.php' && parsed.searchParams.has('v')) ||
       host === 'fb.watch'
     ) {
       return {

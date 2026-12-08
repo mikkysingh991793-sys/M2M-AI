@@ -39,6 +39,12 @@ export function AuthModal({
       const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
       if (msg.includes('popup-closed-by-user')) {
         setError('Sign-in window was closed before completing.');
+      } else if (msg.includes('auth/popup-blocked')) {
+        setError('Sign-in popup was blocked by the browser. Please allow popups or use email login below.');
+      } else if (msg.includes('auth/network-request-failed')) {
+        setError(
+          'Network connection to sign-in servers failed. Check your internet connection or temporarily disable strict trackers/VPN and retry.'
+        );
       } else {
         setError(msg);
       }
@@ -83,6 +89,10 @@ export function AuthModal({
         setError('Incorrect email or password.');
       } else if (msg.includes('auth/email-already-in-use')) {
         setError('An account already exists with this email. Try logging in instead.');
+      } else if (msg.includes('auth/network-request-failed')) {
+        setError(
+          'Network connection to authentication servers failed. Please check your connection or retry in a few seconds.'
+        );
       } else {
         setError(msg);
       }

@@ -36,9 +36,9 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('monthly');
   const [countryCode, setCountryCode] = useState<string>(() => {
     try {
-      return localStorage.getItem('m2m_country_code') || 'US';
+      return localStorage.getItem('m2m_country_code') || 'IN';
     } catch {
-      return 'US';
+      return 'IN';
     }
   });
 
@@ -540,9 +540,21 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
                       </span>
                     </div>
                     {plan.id !== 'free' && billingCycle === 'annual' && (
-                      <p className="mt-1 text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                        Billed {formattedAnnualTotal} {pricing.country.currency} / year
-                      </p>
+                      <div className="mt-1 space-y-0.5">
+                        <p className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          <span className="line-through mr-1.5 text-slate-400">
+                            {formatCurrencyAmount(pricing.regularAnnualTotal, countryCode)}
+                          </span>
+                          <span>
+                            Billed {formattedAnnualTotal} {pricing.country.currency} / year
+                          </span>
+                        </p>
+                        {pricing.savingsAmount > 0 && (
+                          <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                            Save {formatCurrencyAmount(pricing.savingsAmount, countryCode)} ({pricing.discountPercent}% Off Yearly Discount) · Autopay Enabled
+                          </p>
+                        )}
+                      </div>
                     )}
 
                     <p className="mt-3 text-sm text-slate-600 dark:text-slate-400">

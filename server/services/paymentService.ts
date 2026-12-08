@@ -49,11 +49,22 @@ export function getPaymentGatewayStatus() {
   return {
     stripeConfigured,
     webhookConfigured,
-    currency: 'USD',
+    currency: 'INR',
+    defaultCountryCode: 'IN',
     countries: COUNTRY_CURRENCIES,
     methods: methodStatuses,
-    plans: Object.values(PLAN_USD_CATALOG),
+    plans: Object.values(PLAN_USD_CATALOG).map((plan) => ({
+      ...plan,
+      inrMonthly: getPlanChargeAmount(plan.planId, 'monthly', 'IN').chargeTotal,
+      inrAnnualTotal: getPlanChargeAmount(plan.planId, 'annual', 'IN').chargeTotal,
+    })),
   };
+}
+
+export function computeNextBillingDate(billingCycle: BillingCycleId): string {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() + (billingCycle === 'annual' ? 365 : 30));
+  return d.toISOString().slice(0, 10);
 }
 
 export async function createCheckoutSession(params: {
@@ -65,16 +76,26 @@ export async function createCheckoutSession(params: {
   paymentMethod: PaymentMethodId;
   paymentReceivedConfirmed: boolean;
   paymentReference: string;
+  autopayEnabled?: boolean;
+  autopayMandateRef?: string;
   appUrl: string;
 }) {
   const plan = PLAN_USD_CATALOG[params.planId];
-  const { country, chargeTotal, usdBase } = getPlanChargeAmount(
+  const { country, chargeTotal, usdBase, savingsAmount, discountPercent } = getPlanChargeAmount(
     params.planId,
     params.billingCycle,
     params.countryCode
   );
   const formattedAmount = formatCurrencyAmount(chargeTotal, country.countryCode);
   const methodDef = getPaymentMethodDefinition(params.paymentMethod);
+  const autopayEnabled = params.autopayEnabled !== false;
+  const autopayStatus = autopayEnabled ? ('active' as const) : ('manual' as const);
+  const nextBillingDate = computeNextBillingDate(params.billingCycle);
+  const autopayMandateRef =
+    params.autopayMandateRef?.trim() ||
+    (autopayEnabled
+      ? `${params.paymentMethod.toUpperCase()}-AUTOPAY-${params.planId.toUpperCase()}-${Date.now().toString(36).toUpperCase()}`
+      : '');
 
   if (params.paymentMethod === 'stripe_card') {
     const stripeKey = process.env.STRIPE_SECRET_KEY;
@@ -92,10 +113,18 @@ export async function createCheckoutSession(params: {
           currency: country.currency,
           amount: chargeTotal,
           formattedAmount,
+          savingsAmount,
+          discountPercent,
           amountUsd: usdBase,
           paymentMethod: params.paymentMethod,
           paymentReference: params.paymentReference,
-          message: `Card payment reference (${params.paymentReference}) recorded for ${formattedAmount} ${country.currency}. An Admin will verify and activate your ${plan.name} plan.`,
+          autopayEnabled,
+          autopayStatus,
+          autopayMandateRef,
+          nextBillingDate,
+          message: `Card payment reference (${params.paymentReference}) recorded for ${formattedAmount} ${country.currency}.${
+            autopayEnabled ? ' Autopay auto-renewal starts once confirmed.' : ''
+          }`,
         };
       }
 
@@ -110,9 +139,15 @@ export async function createCheckoutSession(params: {
         currency: country.currency,
         amount: chargeTotal,
         formattedAmount,
+        savingsAmount,
+        discountPercent,
         amountUsd: usdBase,
         paymentMethod: params.paymentMethod,
         paymentReference: params.paymentReference,
+        autopayEnabled,
+        autopayStatus,
+        autopayMandateRef,
+        nextBillingDate,
         message: `Card checkout is not enabled in server configuration yet. Select UPI, PhonePe, Google Pay, PayPal, Wise, Payoneer, or Amazon Pay to pay directly and activate your ${plan.name} plan.`,
       };
     }
@@ -141,6 +176,7 @@ export async function createCheckoutSession(params: {
     form.set('metadata[countryCode]', country.countryCode);
     form.set('metadata[currency]', country.currency);
     form.set('metadata[paymentMethod]', params.paymentMethod);
+    form.set('metadata[autopayEnabled]', autopayEnabled ? 'true' : 'false');
 
     const response = await fetch('https://api.stripe.com/v1/checkout/sessions', {
       method: 'POST',
@@ -167,10 +203,16 @@ export async function createCheckoutSession(params: {
       currency: country.currency,
       amount: chargeTotal,
       formattedAmount,
+      savingsAmount,
+      discountPercent,
       amountUsd: usdBase,
       paymentMethod: params.paymentMethod,
       paymentReference: params.paymentReference,
-      message: 'Checkout session created.',
+      autopayEnabled: true,
+      autopayStatus: 'active' as const,
+      autopayMandateRef,
+      nextBillingDate,
+      message: 'Recurring Autopay Stripe Checkout session created.',
     };
   }
 
@@ -182,7 +224,7 @@ export async function createCheckoutSession(params: {
     upiUri = `upi://pay?pa=${encodeURIComponent(receiverHandle)}&pn=${encodeURIComponent(
       'M2M AI'
     )}&am=${inrPricing.chargeTotal}&cu=INR&tn=${encodeURIComponent(
-      `M2M ${plan.name} ${params.billingCycle}`
+      `M2M ${plan.name} ${params.billingCycle}${autopayEnabled ? ' Autopay' : ''}`
     )}`;
   }
 
@@ -198,10 +240,18 @@ export async function createCheckoutSession(params: {
       currency: country.currency,
       amount: chargeTotal,
       formattedAmount,
+      savingsAmount,
+      discountPercent,
       amountUsd: usdBase,
       paymentMethod: params.paymentMethod,
       paymentReference: params.paymentReference,
-      message: `${methodDef.name} payment confirmation (${params.paymentReference}) submitted for ${formattedAmount} ${country.currency}. An Admin can verify payment received and upgrade your account immediately.`,
+      autopayEnabled,
+      autopayStatus,
+      autopayMandateRef,
+      nextBillingDate,
+      message: `${methodDef.name} payment confirmation (${params.paymentReference}) submitted for ${formattedAmount} ${country.currency}.${
+        autopayEnabled ? ` Autopay mandate starts automatically (next billing ${nextBillingDate}).` : ''
+      }`,
     };
   }
 
@@ -216,9 +266,15 @@ export async function createCheckoutSession(params: {
     currency: country.currency,
     amount: chargeTotal,
     formattedAmount,
+    savingsAmount,
+    discountPercent,
     amountUsd: usdBase,
     paymentMethod: params.paymentMethod,
     paymentReference: params.paymentReference,
+    autopayEnabled,
+    autopayStatus,
+    autopayMandateRef,
+    nextBillingDate,
     message: receiverHandle
       ? `Send ${formattedAmount} ${country.currency} via ${methodDef.name} to ${receiverHandle}, then enter your transaction reference ID to activate your ${plan.name} plan.`
       : `Send ${formattedAmount} ${country.currency} via ${methodDef.name} using the merchant details shown on screen, then enter your transaction reference ID.`,

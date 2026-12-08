@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -118,6 +118,7 @@ export function ImageStudioPanel({
   const [searchResults, setSearchResults] = useState<VisualSearchResult | null>(null);
 
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
+  const [preservePhoto, setPreservePhoto] = useState(true);
   const [plugins, setPlugins] = useState<PluginId[]>(['sticker_studio']);
   const [thinkHarder, setThinkHarder] = useState(false);
 
@@ -129,6 +130,7 @@ export function ImageStudioPanel({
   const [writtenOutput, setWrittenOutput] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [exportingPng, setExportingPng] = useState(false);
+  const inFlightRef = useRef(false);
 
   const aspectRatio =
     studioMode === 'sticker' && !selectedOptions.aspectRatio
@@ -218,6 +220,10 @@ export function ImageStudioPanel({
         ? explicitCopyOnly
         : effectiveMode === 'write_edit' && writeCopyOnly;
 
+    if (inFlightRef.current) {
+      return;
+    }
+    inFlightRef.current = true;
     setError(null);
     setIsGenerating(true);
     onReportGenerating?.(true);
@@ -238,6 +244,7 @@ export function ImageStudioPanel({
           refinePromptOnly: refineOnly,
           writeCopyOnly: isCopyOnly,
           thinkHarder,
+          preservePhoto,
           sourceSvg:
             effectiveMode === 'write_edit' && !isCopyOnly && activeArtwork
               ? activeArtwork.svgMarkup
@@ -315,6 +322,7 @@ export function ImageStudioPanel({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to process image studio request.');
     } finally {
+      inFlightRef.current = false;
       setIsGenerating(false);
       onReportGenerating?.(false);
     }
@@ -390,9 +398,21 @@ export function ImageStudioPanel({
     setTimeout(() => setCopiedKey(null), 1600);
   };
 
-  const svgDataUri = activeArtwork
-    ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(activeArtwork.svgMarkup)}`
-    : null;
+  const [activeBlobUrl, setActiveBlobUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!activeArtwork?.svgMarkup) {
+      setActiveBlobUrl(null);
+      return;
+    }
+    const blob = new Blob([activeArtwork.svgMarkup], {
+      type: 'image/svg+xml;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    setActiveBlobUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [activeArtwork]);
+
+  const svgDataUri = activeBlobUrl;
 
   return (
     <div className="flex-1 overflow-y-auto p-4 sm:p-6">
@@ -640,6 +660,38 @@ export function ImageStudioPanel({
             }
           />
 
+          {attachments.some((a) => a.mimeType.startsWith('image/')) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 text-xs">
+              <span className="text-slate-700 dark:text-slate-200 font-medium">
+                Photo attached — choose how M2M AI generates your output:
+              </span>
+              <div className="flex items-center gap-1 p-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                <button
+                  type="button"
+                  onClick={() => setPreservePhoto(true)}
+                  className={`px-2.5 py-1 rounded text-[11px] font-semibold ${
+                    preservePhoto
+                      ? 'bg-blue-700 text-white'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  Edit &amp; Keep My Photo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreservePhoto(false)}
+                  className={`px-2.5 py-1 rounded text-[11px] font-semibold ${
+                    !preservePhoto
+                      ? 'bg-blue-700 text-white'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  Re-Illustrate Vector Art
+                </button>
+              </div>
+            </div>
+          )}
+
           <textarea
             rows={3}
             value={prompt}
@@ -686,9 +738,20 @@ export function ImageStudioPanel({
           </div>
 
           {error && (
-            <div className="flex items-start gap-2 p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{error}</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+              <div className="flex items-start gap-2 min-w-0 flex-1">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{error}</span>
+              </div>
+              <button
+                type="button"
+                disabled={isGenerating}
+                onClick={() => void runGeneration(false)}
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-md bg-red-700 hover:bg-red-800 text-white text-[11px] font-semibold shrink-0 disabled:opacity-50"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>Retry</span>
+              </button>
             </div>
           )}
 

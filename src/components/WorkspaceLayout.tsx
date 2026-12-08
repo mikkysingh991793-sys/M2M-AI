@@ -20,6 +20,7 @@ import { useUltron } from '../context/UltronContext';
 import { useTheme } from '../context/ThemeContext';
 import { BrandMark, ToolIcon } from './BrandMark';
 import type { AppRoute } from './Navbar';
+import { PWAInstallButton } from './PWAInstallBanner';
 
 interface WorkspaceLayoutProps {
   currentRoute: AppRoute;
@@ -337,6 +338,7 @@ export function WorkspaceLayout({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton compact />
             {firebaseUser && isVerified ? (
               <button
                 type="button"

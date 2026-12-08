@@ -81,6 +81,8 @@ export type SubscriptionProvider =
   | 'bank_transfer'
   | 'admin_granted';
 
+export type AutopayStatus = 'active' | 'paused' | 'canceled' | 'manual';
+
 export interface SubscriptionRecord {
   id: string;
   userId: string;
@@ -93,6 +95,24 @@ export interface SubscriptionRecord {
   paymentReference?: string;
   status: SubscriptionStatus;
   provider: SubscriptionProvider;
+  autopayEnabled?: boolean;
+  autopayStatus?: AutopayStatus;
+  autopayMandateRef?: string;
+  nextBillingDate?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface ApiKeyRecord {
+  id: string;
+  userId: string;
+  name: string;
+  keyPrefix: string;
+  keyHash: string;
+  plan: PlanTier;
+  dailyLimit: number;
+  status: 'active' | 'revoked';
+  autopayConnected: boolean;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -159,6 +179,12 @@ export const BOOTSTRAP_ADMIN_EMAIL = 'mikkysingh991793@gmail.com';
 
 export function getTodayUtcDate(): string {
   return new Date().toISOString().slice(0, 10);
+}
+
+export function computeDefaultNextBillingDate(billingCycle: 'monthly' | 'annual'): string {
+  const days = billingCycle === 'annual' ? 365 : 30;
+  const dt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+  return dt.toISOString().slice(0, 10);
 }
 
 export function generateSafeId(prefix: string): string {
@@ -527,25 +553,29 @@ export async function createSubscriptionIntent(params: {
   paymentReference?: string;
   status?: SubscriptionStatus;
   provider?: SubscriptionProvider;
+  autopayEnabled?: boolean;
+  autopayStatus?: AutopayStatus;
+  autopayMandateRef?: string;
+  nextBillingDate?: string;
 }): Promise<string> {
   const id = generateSafeId('sub');
   const path = `subscriptions/${id}`;
   const isFree = params.plan === 'free';
-  const cleanCountry = (params.countryCode || 'US')
+  const cleanCountry = (params.countryCode || 'IN')
     .toUpperCase()
     .replace(/[^A-Z]/g, '')
-    .slice(0, 10) || 'US';
-  const cleanCurrency = (params.currency || 'USD')
+    .slice(0, 10) || 'IN';
+  const cleanCurrency = (params.currency || 'INR')
     .toUpperCase()
     .replace(/[^A-Z]/g, '')
-    .slice(0, 5) || 'USD';
+    .slice(0, 5) || 'INR';
   const safeAmount = isFree
     ? 0
     : Math.max(0.01, Math.min(10000000, Number(params.amount) || 0));
   const cleanRef = isFree
     ? ''
     : (params.paymentReference || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120);
-  const resolvedMethod = isFree ? 'free_tier' : params.paymentMethod || 'stripe_card';
+  const resolvedMethod = isFree ? 'free_tier' : params.paymentMethod || 'upi';
   const resolvedProvider: SubscriptionProvider = isFree
     ? 'free_tier'
     : params.provider ||
@@ -553,19 +583,34 @@ export async function createSubscriptionIntent(params: {
   const resolvedStatus: SubscriptionStatus = isFree
     ? 'active'
     : params.status || (cleanRef.length >= 3 ? 'payment_submitted' : 'pending_payment');
+  const resolvedAutopayEnabled = !isFree && params.autopayEnabled !== false;
+  const resolvedAutopayStatus: AutopayStatus = isFree
+    ? 'manual'
+    : params.autopayStatus || (resolvedAutopayEnabled ? 'active' : 'manual');
+  const cleanMandateRef = isFree
+    ? ''
+    : (params.autopayMandateRef || cleanRef).replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120);
+  const resolvedNextBillingDate =
+    params.nextBillingDate && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(params.nextBillingDate)
+      ? params.nextBillingDate
+      : computeDefaultNextBillingDate(params.billingCycle);
 
   try {
     await setDoc(doc(db, 'subscriptions', id), {
       userId: params.userId,
       plan: params.plan,
       billingCycle: params.billingCycle,
-      countryCode: cleanCountry.length >= 2 ? cleanCountry : 'US',
-      currency: cleanCurrency.length >= 3 ? cleanCurrency : 'USD',
+      countryCode: cleanCountry.length >= 2 ? cleanCountry : 'IN',
+      currency: cleanCurrency.length >= 3 ? cleanCurrency : 'INR',
       amount: safeAmount,
       paymentMethod: resolvedMethod,
       paymentReference: cleanRef,
       status: resolvedStatus,
       provider: resolvedProvider,
+      autopayEnabled: resolvedAutopayEnabled,
+      autopayStatus: resolvedAutopayStatus,
+      autopayMandateRef: cleanMandateRef,
+      nextBillingDate: resolvedNextBillingDate,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -686,12 +731,15 @@ export async function activatePaidSubscriptionWithBatch(params: {
     | 'bank_transfer';
   paymentReference: string;
   provider?: SubscriptionProvider;
+  autopayEnabled?: boolean;
+  autopayMandateRef?: string;
+  nextBillingDate?: string;
 }): Promise<{ subscriptionId: string; dailyLimit: number }> {
   const subId = generateSafeId('sub');
   const cleanCountry =
-    params.countryCode.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 10) || 'US';
+    params.countryCode.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 10) || 'IN';
   const cleanCurrency =
-    params.currency.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5) || 'USD';
+    params.currency.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5) || 'INR';
   const safeAmount = Math.max(0.01, Math.min(10000000, Number(params.amount) || 0));
   const cleanRef = params.paymentReference.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120);
 
@@ -703,6 +751,17 @@ export async function activatePaidSubscriptionWithBatch(params: {
     params.provider ||
     (params.paymentMethod === 'stripe_card' ? 'stripe_pending' : params.paymentMethod);
 
+  const resolvedAutopayEnabled = params.autopayEnabled !== false;
+  const resolvedAutopayStatus: AutopayStatus = resolvedAutopayEnabled ? 'active' : 'manual';
+  const cleanMandateRef = (params.autopayMandateRef || cleanRef)
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim()
+    .slice(0, 120);
+  const resolvedNextBillingDate =
+    params.nextBillingDate && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(params.nextBillingDate)
+      ? params.nextBillingDate
+      : computeDefaultNextBillingDate(params.billingCycle);
+
   const planLimit = PLAN_DAILY_LIMIT_MAP[params.plan];
   const nextDailyLimit =
     params.userRole === 'admin' ? Math.max(params.currentDailyLimit, planLimit) : planLimit;
@@ -712,13 +771,17 @@ export async function activatePaidSubscriptionWithBatch(params: {
     userId: params.uid,
     plan: params.plan,
     billingCycle: params.billingCycle,
-    countryCode: cleanCountry.length >= 2 ? cleanCountry : 'US',
-    currency: cleanCurrency.length >= 3 ? cleanCurrency : 'USD',
+    countryCode: cleanCountry.length >= 2 ? cleanCountry : 'IN',
+    currency: cleanCurrency.length >= 3 ? cleanCurrency : 'INR',
     amount: safeAmount,
     paymentMethod: params.paymentMethod,
     paymentReference: cleanRef,
     status: 'active' as SubscriptionStatus,
     provider: resolvedProvider,
+    autopayEnabled: resolvedAutopayEnabled,
+    autopayStatus: resolvedAutopayStatus,
+    autopayMandateRef: cleanMandateRef,
+    nextBillingDate: resolvedNextBillingDate,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -738,6 +801,25 @@ export async function activatePaidSubscriptionWithBatch(params: {
   }
 }
 
+export async function toggleSubscriptionAutopay(params: {
+  subscriptionId: string;
+  autopayEnabled: boolean;
+}): Promise<void> {
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(params.subscriptionId)) {
+    throw new Error('Invalid subscription ID.');
+  }
+  const path = `subscriptions/${params.subscriptionId}`;
+  try {
+    await updateDoc(doc(db, 'subscriptions', params.subscriptionId), {
+      autopayEnabled: params.autopayEnabled,
+      autopayStatus: (params.autopayEnabled ? 'active' : 'paused') as AutopayStatus,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function cancelUserSubscriptionAnytime(params: {
   uid: string;
   userRole: UserRole;
@@ -751,6 +833,8 @@ export async function cancelUserSubscriptionAnytime(params: {
     if (subId && /^[a-zA-Z0-9_-]{1,128}$/.test(subId)) {
       batch.update(doc(db, 'subscriptions', subId), {
         status: 'canceled' as SubscriptionStatus,
+        autopayEnabled: false,
+        autopayStatus: 'canceled' as AutopayStatus,
         updatedAt: serverTimestamp(),
       });
     }
@@ -873,13 +957,15 @@ export async function adminUpdateSubscriptionStatus(params: {
 
   try {
     await updateDoc(doc(db, 'subscriptions', sub.id), {
-      countryCode: (sub.countryCode || 'US').toUpperCase(),
-      currency: (sub.currency || 'USD').toUpperCase(),
+      countryCode: (sub.countryCode || 'IN').toUpperCase(),
+      currency: (sub.currency || 'INR').toUpperCase(),
       amount: typeof sub.amount === 'number' ? sub.amount : 0,
-      paymentMethod: sub.paymentMethod || 'stripe_card',
+      paymentMethod: sub.paymentMethod || 'upi',
       paymentReference: (sub.paymentReference || '').slice(0, 120),
       status: params.status,
       provider: resolvedProvider,
+      autopayEnabled: params.status === 'canceled' ? false : sub.autopayEnabled ?? true,
+      autopayStatus: params.status === 'canceled' ? 'canceled' : sub.autopayStatus || 'active',
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -1175,3 +1261,81 @@ export async function clearYoutubeWatchHistory(userId: string): Promise<void> {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+// --- Developer API Key Metadata ---
+
+export async function saveApiKeyMetadata(params: {
+  id: string;
+  userId: string;
+  name: string;
+  keyPrefix: string;
+  keyHash: string;
+  plan: PlanTier;
+  dailyLimit: number;
+  autopayConnected: boolean;
+}): Promise<void> {
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(params.id) || !params.userId) {
+    throw new Error('Invalid API key metadata identifier.');
+  }
+  const path = `apiKeys/${params.id}`;
+  const cleanName = params.name.replace(/\s+/g, ' ').trim().slice(0, 80) || 'Default API Key';
+  const cleanPrefix = params.keyPrefix.trim().slice(0, 48);
+  const cleanHash = params.keyHash.trim().slice(0, 128);
+  const safeLimit = Math.max(1, Math.min(100000, Math.trunc(params.dailyLimit || 25)));
+
+  try {
+    await setDoc(doc(db, 'apiKeys', params.id), {
+      id: params.id,
+      userId: params.userId,
+      name: cleanName,
+      keyPrefix: cleanPrefix,
+      keyHash: cleanHash,
+      plan: params.plan,
+      dailyLimit: safeLimit,
+      status: 'active',
+      autopayConnected: Boolean(params.autopayConnected),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export function subscribeToUserApiKeys(
+  userId: string,
+  onData: (keys: ApiKeyRecord[]) => void
+): Unsubscribe {
+  const path = 'apiKeys';
+  const q = query(
+    collection(db, 'apiKeys'),
+    where('userId', '==', userId),
+    orderBy('createdAt', 'desc'),
+    limit(25)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      onData(snapshot.docs.map((d) => d.data() as ApiKeyRecord));
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function revokeApiKeyMetadata(keyId: string): Promise<void> {
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(keyId)) {
+    throw new Error('Invalid API key ID.');
+  }
+  const path = `apiKeys/${keyId}`;
+  try {
+    await updateDoc(doc(db, 'apiKeys', keyId), {
+      status: 'revoked',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+

@@ -44,6 +44,42 @@ export type UltronSpeechLocale =
   | 'ta-IN'
   | 'te-IN';
 
+export interface AuthorizedDocItem {
+  id: string;
+  title: string;
+  category: string;
+  pathHint: string;
+  summary: string;
+  updatedAt: string;
+}
+
+export interface UltronReminderItem {
+  id: string;
+  title: string;
+  whenText: string;
+  done: boolean;
+  createdAt: string;
+}
+
+export interface UltronAuditEntry {
+  id: string;
+  action: string;
+  risk: 'low' | 'medium' | 'high' | 'blocked';
+  status: string;
+  detail: string;
+  timestamp: string;
+}
+
+export interface PendingSensitiveAction {
+  id: string;
+  kind: 'shutdown' | 'delete_file' | 'send_message' | 'payment' | 'restart';
+  title: string;
+  promptQuestion: string;
+  requiresPin: boolean;
+  payload: Record<string, unknown>;
+  createdAt: string;
+}
+
 export interface VoiceprintProfile {
   bossName: string;
   wakeWord: string;
@@ -65,6 +101,7 @@ export interface CommandLogEntry {
   text: string;
   actionBadge?: string;
   documentDraft?: string;
+  matchedDocs?: AuthorizedDocItem[];
   timestamp: string;
 }
 
@@ -80,6 +117,65 @@ const VOICE_PROFILE_KEY = 'm2m_ultron_voice_profile_v2';
 const HA_CONFIG_KEY = 'm2m_ultron_ha_config_v1';
 const DESKTOP_WS_KEY = 'm2m_ultron_desktop_ws_v1';
 const BRIDGE_ROLE_KEY = 'm2m_ultron_bridge_role_v1';
+const AUTH_DOCS_KEY = 'm2m_ultron_authorized_docs_v1';
+const AUTH_FOLDERS_KEY = 'm2m_ultron_authorized_folders_v1';
+const REMINDERS_KEY = 'm2m_ultron_reminders_v1';
+const AUDIT_LOG_KEY = 'm2m_ultron_audit_log_v1';
+
+const DEFAULT_AUTHORIZED_DOCS: AuthorizedDocItem[] = [
+  {
+    id: 'doc_roadmap',
+    title: 'Important Project Plan 2026.pdf',
+    category: 'Work',
+    pathHint: 'Authorized Workspace / Documents',
+    summary: 'Q1–Q4 milestones, revenue plan, and technical architecture notes.',
+    updatedAt: 'Today',
+  },
+  {
+    id: 'doc_resume',
+    title: 'Important Personal ID & Resume Notes.docx',
+    category: 'Personal',
+    pathHint: 'Authorized Workspace / Vault',
+    summary: 'Verified profile summary, skills, and emergency contacts (no passwords stored).',
+    updatedAt: 'Yesterday',
+  },
+  {
+    id: 'doc_budget',
+    title: 'Monthly Expenses & Invoice Summary.xlsx',
+    category: 'Finance',
+    pathHint: 'Authorized Workspace / Finance',
+    summary: 'Monthly subscription tracking and invoice checklist.',
+    updatedAt: 'This Week',
+  },
+];
+
+const DEFAULT_AUTHORIZED_FOLDERS: string[] = [
+  'Documents/M2M_Authorized',
+  'Desktop/ULTRON_Notes',
+];
+
+function redactSensitiveSecrets(input: string): { sanitized: string; redactedCount: number } {
+  let count = 0;
+  let out = input;
+  // Redact explicit password / pin / cvv / otp key-value patterns
+  out = out.replace(
+    /\b(password|passcode|passwd|pin|cvv|cvc|otp|secret\s*key|bank\s*password|upi\s*pin)\s*[:=is]+\s*([^\s,;]+)/gi,
+    (_m, label) => {
+      count += 1;
+      return `${label}: [REDACTED_BY_ULTRON_SHIELD]`;
+    }
+  );
+  // Redact 13-19 digit payment card PAN patterns
+  out = out.replace(/\b(?:\d[ -]*?){13,19}\b/g, (match) => {
+    const digits = match.replace(/\D/g, '');
+    if (digits.length >= 13 && digits.length <= 19) {
+      count += 1;
+      return `[REDACTED_CARD_${digits.slice(-4)}]`;
+    }
+    return match;
+  });
+  return { sanitized: out, redactedCount: count };
+}
 
 function detectDefaultBridgeRole(): 'laptop-browser' | 'phone-browser' {
   if (typeof window === 'undefined') return 'laptop-browser';
@@ -138,6 +234,22 @@ interface UltronContextValue {
   setError: (err: string | null) => void;
   logs: CommandLogEntry[];
   clearLogs: () => void;
+  // Security, Confirmations, Docs, Reminders & Audit Log
+  pendingAction: PendingSensitiveAction | null;
+  confirmPendingAction: (pinAttempt?: string) => Promise<void>;
+  cancelPendingAction: () => void;
+  authorizedDocs: AuthorizedDocItem[];
+  addAuthorizedDoc: (doc: Omit<AuthorizedDocItem, 'id' | 'updatedAt'>) => void;
+  removeAuthorizedDoc: (id: string) => void;
+  authorizedFolders: string[];
+  addAuthorizedFolder: (folderPath: string) => void;
+  removeAuthorizedFolder: (folderPath: string) => void;
+  reminders: UltronReminderItem[];
+  addReminder: (title: string, whenText?: string) => void;
+  toggleReminderDone: (id: string) => void;
+  removeReminder: (id: string) => void;
+  auditTrail: UltronAuditEntry[];
+  clearAuditTrail: () => void;
   // Voice & Command API
   executeUltronCommand: (rawCommand: string) => Promise<void>;
   toggleVoiceListening: () => void;
@@ -218,11 +330,71 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
     {
       id: 'welcome',
       role: 'ultron',
-      text: 'Hello, Boss. ULTRON online in deep metallic voice mode. I stay active in the background across every M2M AI tool and speak every language fluently.',
-      actionBadge: 'System Ready',
+      text: 'Hello, Boss. ULTRON online in deep Hindi & multilingual baritone mode. Say "Hey ULTRON" anytime — safeguards and PIN protection are armed.',
+      actionBadge: 'Online · Safeguards Active',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     },
   ]);
+
+  const [pendingAction, setPendingAction] = useState<PendingSensitiveAction | null>(null);
+  const [pendingMessageRecipient, setPendingMessageRecipient] = useState<string | null>(null);
+
+  const [authorizedDocs, setAuthorizedDocs] = useState<AuthorizedDocItem[]>(() => {
+    try {
+      const raw = localStorage.getItem(AUTH_DOCS_KEY);
+      if (raw) return JSON.parse(raw) as AuthorizedDocItem[];
+    } catch {
+      // ignore
+    }
+    return DEFAULT_AUTHORIZED_DOCS;
+  });
+
+  const [authorizedFolders, setAuthorizedFolders] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(AUTH_FOLDERS_KEY);
+      if (raw) return JSON.parse(raw) as string[];
+    } catch {
+      // ignore
+    }
+    return DEFAULT_AUTHORIZED_FOLDERS;
+  });
+
+  const [reminders, setReminders] = useState<UltronReminderItem[]>(() => {
+    try {
+      const raw = localStorage.getItem(REMINDERS_KEY);
+      if (raw) return JSON.parse(raw) as UltronReminderItem[];
+    } catch {
+      // ignore
+    }
+    return [
+      {
+        id: 'rem_demo_1',
+        title: 'Review M2M AI & ULTRON daily schedule',
+        whenText: 'Today · 09:00 PM',
+        done: false,
+        createdAt: new Date().toLocaleDateString(),
+      },
+    ];
+  });
+
+  const [auditTrail, setAuditTrail] = useState<UltronAuditEntry[]>(() => {
+    try {
+      const raw = localStorage.getItem(AUDIT_LOG_KEY);
+      if (raw) return JSON.parse(raw) as UltronAuditEntry[];
+    } catch {
+      // ignore
+    }
+    return [
+      {
+        id: 'aud_init',
+        action: 'ULTRON Safeguards Initialized',
+        risk: 'low',
+        status: 'Protected',
+        detail: 'Confirmation gate & secret redaction armed before sensitive OS or messaging actions.',
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      },
+    ];
+  });
 
   const [haUrl, setHaUrlState] = useState(() => {
     try {
@@ -353,6 +525,165 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
     ]);
   }, []);
 
+  const recordAudit = useCallback(
+    (entry: Omit<UltronAuditEntry, 'id' | 'timestamp'>) => {
+      setAuditTrail((prev) => {
+        const next = [
+          {
+            ...entry,
+            id: `aud_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          },
+          ...prev,
+        ].slice(0, 80);
+        try {
+          localStorage.setItem(AUDIT_LOG_KEY, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  const clearAuditTrail = useCallback(() => {
+    setAuditTrail([]);
+    try {
+      localStorage.removeItem(AUDIT_LOG_KEY);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const addAuthorizedDoc = useCallback(
+    (item: Omit<AuthorizedDocItem, 'id' | 'updatedAt'>) => {
+      const created: AuthorizedDocItem = {
+        ...item,
+        id: `doc_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        updatedAt: 'Just now',
+      };
+      setAuthorizedDocs((prev) => {
+        const next = [created, ...prev].slice(0, 60);
+        try {
+          localStorage.setItem(AUTH_DOCS_KEY, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+      recordAudit({
+        action: 'Authorized Document Added',
+        risk: 'low',
+        status: 'Permitted',
+        detail: created.title,
+      });
+    },
+    [recordAudit]
+  );
+
+  const removeAuthorizedDoc = useCallback((id: string) => {
+    setAuthorizedDocs((prev) => {
+      const next = prev.filter((d) => d.id !== id);
+      try {
+        localStorage.setItem(AUTH_DOCS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const addAuthorizedFolder = useCallback(
+    (folderPath: string) => {
+      const clean = folderPath.trim();
+      if (!clean) return;
+      setAuthorizedFolders((prev) => {
+        if (prev.includes(clean)) return prev;
+        const next = [...prev, clean].slice(0, 30);
+        try {
+          localStorage.setItem(AUTH_FOLDERS_KEY, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+      recordAudit({
+        action: 'Folder Permission Granted',
+        risk: 'medium',
+        status: 'Authorized',
+        detail: clean,
+      });
+    },
+    [recordAudit]
+  );
+
+  const removeAuthorizedFolder = useCallback((folderPath: string) => {
+    setAuthorizedFolders((prev) => {
+      const next = prev.filter((f) => f !== folderPath);
+      try {
+        localStorage.setItem(AUTH_FOLDERS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const addReminder = useCallback(
+    (title: string, whenText = 'Upcoming') => {
+      const clean = title.trim();
+      if (!clean) return;
+      const item: UltronReminderItem = {
+        id: `rem_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        title: clean,
+        whenText: whenText.trim() || 'Upcoming',
+        done: false,
+        createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      };
+      setReminders((prev) => {
+        const next = [item, ...prev].slice(0, 50);
+        try {
+          localStorage.setItem(REMINDERS_KEY, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+      recordAudit({
+        action: 'Reminder Scheduled',
+        risk: 'low',
+        status: 'Saved',
+        detail: `${item.title} (${item.whenText})`,
+      });
+    },
+    [recordAudit]
+  );
+
+  const toggleReminderDone = useCallback((id: string) => {
+    setReminders((prev) => {
+      const next = prev.map((r) => (r.id === id ? { ...r, done: !r.done } : r));
+      try {
+        localStorage.setItem(REMINDERS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const removeReminder = useCallback((id: string) => {
+    setReminders((prev) => {
+      const next = prev.filter((r) => r.id !== id);
+      try {
+        localStorage.setItem(REMINDERS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
   const clearLogs = useCallback(() => {
     setLogs([
       {
@@ -390,14 +721,24 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
       stopSpeaking();
 
       const timbre = voiceProfile.timbre || 'ultron_metallic';
-      // Fenrir is the deepest commanding prebuilt voice, shaped further with Web Audio metallic resonators
+      const hasDevanagari = /[\u0900-\u097F]/.test(clean);
+      const isHindiProfile =
+        hasDevanagari ||
+        voiceProfile.language.includes('Hindi') ||
+        voiceProfile.speechLocale === 'hi-IN' ||
+        voiceProfile.speechLocale === 'en-IN';
+
       const prebuiltVoice = timbre === 'clean_butler' ? 'Charon' : 'Fenrir';
       const voiceDirection =
         timbre === 'clean_butler'
-          ? 'Confident, crisp, polite AI butler voice'
-          : 'Deep, calm, commanding, authoritative synthetic AI intelligence with dramatic precision';
+          ? isHindiProfile
+            ? 'Warm, crisp, composed Indian Hindi and English AI assistant voice with clear diction'
+            : 'Confident, crisp, polite AI butler voice'
+          : isHindiProfile
+            ? 'Deep, calm, resonant, cinematic Hindi and Indian-accent baritone AI voice with warm dramatic authority and natural native pronunciation'
+            : 'Deep, calm, commanding, authoritative cinematic AI intelligence with resonant baritone clarity';
 
-      if (firebaseUser && isVerified) {
+      if (firebaseUser && isVerified && (typeof navigator === 'undefined' || navigator.onLine)) {
         try {
           setIsSpeaking(true);
           const token = await getIdToken();
@@ -413,29 +754,35 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
               style: voiceDirection,
             }),
           });
-          const data = (await resp.json()) as { audioBase64?: string };
-          if (resp.ok && data.audioBase64) {
-            const playback = await playUltronProcessedAudio({
-              audioBase64: data.audioBase64,
-              timbre,
-              onStart: () => setIsSpeaking(true),
-              onEnd: () => {
-                activePlaybackRef.current = null;
-                setIsSpeaking(false);
-              },
-            });
-            activePlaybackRef.current = playback;
-            return;
+          if (resp.ok) {
+            const data = (await resp.json()) as { audioBase64?: string };
+            if (data.audioBase64) {
+              const playback = await playUltronProcessedAudio({
+                audioBase64: data.audioBase64,
+                timbre,
+                onStart: () => setIsSpeaking(true),
+                onEnd: () => {
+                  activePlaybackRef.current = null;
+                  setIsSpeaking(false);
+                },
+              });
+              activePlaybackRef.current = playback;
+              return;
+            }
           }
         } catch {
           // Fall seamlessly back to browser speech synthesis
+        } finally {
+          if (!activePlaybackRef.current) {
+            setIsSpeaking(false);
+          }
         }
       }
 
       const fallback = speakWithBrowserFallback({
         text: clean,
         timbre,
-        preferredLangCode: voiceProfile.speechLocale,
+        preferredLangCode: hasDevanagari ? 'hi-IN' : voiceProfile.speechLocale,
         onStart: () => setIsSpeaking(true),
         onEnd: () => {
           activePlaybackRef.current = null;
@@ -448,6 +795,7 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
       voiceOutputEnabled,
       stopSpeaking,
       voiceProfile.timbre,
+      voiceProfile.language,
       voiceProfile.speechLocale,
       firebaseUser,
       isVerified,
@@ -457,11 +805,13 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
 
   const testUltronVoice = useCallback(async () => {
     const sample =
-      voiceProfile.language === 'Hindi (हिन्दी)' || voiceProfile.speechLocale === 'hi-IN'
-        ? `मैं अल्ट्रॉन हूँ, ${voiceProfile.bossName}। आपके सभी सिस्टम और डिवाइस मेरे नियंत्रण में तैयार हैं।`
-        : `I am ULTRON, ${voiceProfile.bossName}. All systems, voice recognition, and cross-device bridges are online and awaiting your command.`;
+      voiceProfile.language.includes('Hindi') ||
+      voiceProfile.speechLocale === 'hi-IN' ||
+      voiceProfile.timbre === 'hindi_native_deep'
+        ? `मैं अल्ट्रॉन हूँ, ${voiceProfile.bossName}। मुझे भी नया बनना था। आपके सभी सिस्टम, दस्तावेज़ और सुरक्षा कवच मेरे नियंत्रण में तैयार हैं।`
+        : `I am ULTRON, ${voiceProfile.bossName}. All systems, Hindi and global voice recognition, and cross-device safeguards are online.`;
     await speakUltronReply(sample);
-  }, [voiceProfile.bossName, voiceProfile.language, voiceProfile.speechLocale, speakUltronReply]);
+  }, [voiceProfile.bossName, voiceProfile.language, voiceProfile.speechLocale, voiceProfile.timbre, speakUltronReply]);
 
   const sendDesktopPayload = useCallback((payload: Record<string, unknown>): boolean => {
     const sock = desktopSocketRef.current;
@@ -728,6 +1078,76 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
     }
   }, [desktopStatus, desktopWsUrl, appendLog]);
 
+  const cancelPendingAction = useCallback(() => {
+    if (!pendingAction) return;
+    recordAudit({
+      action: pendingAction.title,
+      risk: 'high',
+      status: 'Canceled',
+      detail: 'Action canceled by user at confirmation gate.',
+    });
+    const reply = `Understood, ${voiceProfile.bossName}. Action canceled safely.`;
+    setPendingAction(null);
+    appendLog({ role: 'ultron', text: reply, actionBadge: 'Safeguard Canceled' });
+    void speakUltronReply(reply);
+  }, [pendingAction, voiceProfile.bossName, recordAudit, appendLog, speakUltronReply]);
+
+  const confirmPendingAction = useCallback(
+    async (pinAttempt?: string) => {
+      if (!pendingAction) return;
+      const expectedPin = (voiceProfile.securityPin || '').trim();
+      if (pendingAction.requiresPin && expectedPin) {
+        if (!pinAttempt || pinAttempt.trim() !== expectedPin) {
+          const denyMsg = 'PIN verification failed. Enter your valid Boss PIN to authorize this sensitive operation.';
+          recordAudit({
+            action: pendingAction.title,
+            risk: 'blocked',
+            status: 'PIN Rejected',
+            detail: 'Invalid or missing PIN at sensitive action confirmation.',
+          });
+          appendLog({ role: 'ultron', text: denyMsg, actionBadge: 'PIN Required' });
+          void speakUltronReply(denyMsg);
+          return;
+        }
+      }
+
+      const current = pendingAction;
+      setPendingAction(null);
+
+      let dispatched = false;
+      if (current.kind === 'shutdown' || current.kind === 'restart' || current.kind === 'delete_file') {
+        const sentLocal = sendDesktopPayload(current.payload);
+        const sentBridge = sendBridgeCommand('desktop', current.payload);
+        dispatched = sentLocal || sentBridge;
+      } else if (current.kind === 'send_message') {
+        const sentLocal = sendDesktopPayload(current.payload);
+        const sentBridge = sendBridgeCommand('phone', current.payload);
+        dispatched = sentLocal || sentBridge;
+      }
+
+      const reply =
+        current.kind === 'payment'
+          ? `Payment authorization verified, ${voiceProfile.bossName}. Opening Plans & Billing for your final checkout review (ULTRON never submits money silently).`
+          : dispatched
+            ? `Confirmed and verified. Executing "${current.title}" on your connected agent now.`
+            : `Confirmed and logged ("${current.title}"). Connect your Windows/Android Companion Agent to execute OS-level actions locally.`;
+
+      if (current.kind === 'payment') {
+        navigateHandlerRef.current({ view: 'billing' });
+      }
+
+      recordAudit({
+        action: current.title,
+        risk: 'high',
+        status: dispatched ? 'Executed' : 'Confirmed',
+        detail: current.requiresPin ? 'Authorized with Boss PIN & explicit confirmation.' : 'Confirmed by user.',
+      });
+      appendLog({ role: 'ultron', text: reply, actionBadge: 'Confirmed & Authorized' });
+      void speakUltronReply(reply);
+    },
+    [pendingAction, voiceProfile.securityPin, voiceProfile.bossName, sendDesktopPayload, sendBridgeCommand, recordAudit, appendLog, speakUltronReply]
+  );
+
   const executeUltronCommand = useCallback(
     async (rawCommand: string) => {
       const trimmed = rawCommand.trim();
@@ -736,28 +1156,265 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
       if (voiceProfile.strictMode && !voiceUnlocked) {
         const rejection =
           'Unauthorized access rejected. Verify your Boss Voice PIN in Voice Identity first.';
+        recordAudit({
+          action: 'Locked Command Attempt',
+          risk: 'blocked',
+          status: 'Access Denied',
+          detail: 'Strict voice lock is enabled without PIN unlock.',
+        });
         appendLog({ role: 'ultron', text: rejection, actionBadge: 'Access Denied' });
         void speakUltronReply(rejection);
         return;
       }
 
-      if (!firebaseUser || !userProfile || !isVerified) {
-        openAuthHandlerRef.current('login');
+      setError(null);
+      setStreamingReply('');
+
+      // 0A. Privacy Guardrail: Never log or transmit raw passwords, CVVs, OTPs, or PAN cards to AI models
+      const { sanitized, redactedCount } = redactSensitiveSecrets(trimmed);
+      if (redactedCount > 0) {
+        recordAudit({
+          action: 'Privacy Shield Redaction',
+          risk: 'medium',
+          status: 'Protected',
+          detail: `Redacted ${redactedCount} credential/card field(s) before AI model processing.`,
+        });
+      }
+
+      appendLog({ role: 'boss', text: sanitized });
+      const lower = sanitized.toLowerCase();
+
+      // 0B. Handle pending two-step message draft reply ("What message should I send?")
+      if (pendingMessageRecipient) {
+        const recipient = pendingMessageRecipient;
+        setPendingMessageRecipient(null);
+        const msgText = sanitized.replace(/^(hey\s+)?ultron[,\s]*/i, '').trim();
+        const pending: PendingSensitiveAction = {
+          id: `act_${Date.now()}`,
+          kind: 'send_message',
+          title: `Send message to ${recipient}`,
+          promptQuestion: `Ready to send to ${recipient}: "${msgText}". Please confirm.`,
+          requiresPin: Boolean(voiceProfile.securityPin),
+          payload: { action: 'phone_send_message', recipient, message: msgText },
+          createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        };
+        setPendingAction(pending);
+        recordAudit({
+          action: pending.title,
+          risk: 'high',
+          status: 'Awaiting Confirmation',
+          detail: 'Message drafted — held for explicit confirmation before sending.',
+        });
+        appendLog({ role: 'ultron', text: pending.promptQuestion, actionBadge: 'Confirm Message' });
+        void speakUltronReply(pending.promptQuestion);
         return;
       }
 
-      setError(null);
-      setStreamingReply('');
-      appendLog({ role: 'boss', text: trimmed });
+      // 0C. Voice confirmation/cancel for active pending sensitive action
+      if (pendingAction) {
+        if (/^(cancel|no|stop|mat karo|nahi|abort)/i.test(lower)) {
+          cancelPendingAction();
+          return;
+        }
+        if (/^(confirm|yes|haan|proceed|ok confirm|verify)/i.test(lower)) {
+          const inlinePin = sanitized.match(/\b(\d{4,12})\b/)?.[1];
+          await confirmPendingAction(inlinePin || (pendingAction.requiresPin ? undefined : voiceProfile.securityPin));
+          return;
+        }
+      }
+
       setIsProcessing(true);
       setStatusLabel('Processing...');
 
-      const lower = trimmed.toLowerCase();
-
       try {
-        const token = await getIdToken();
+        // 1. Sensitive Action Safeguards (Shutdown / Delete / Payment / Send Message)
+        if (/(shut\s*down|shutdown|turn off my (pc|computer|laptop)|computer band|pc band|restart my (pc|computer))/i.test(lower)) {
+          const isRestart = /restart/i.test(lower);
+          const pending: PendingSensitiveAction = {
+            id: `act_${Date.now()}`,
+            kind: isRestart ? 'restart' : 'shutdown',
+            title: isRestart ? 'Restart Windows PC' : 'Shut down Computer',
+            promptQuestion: isRestart ? 'Please confirm computer restart.' : 'Please confirm shutdown.',
+            requiresPin: true,
+            payload: { action: isRestart ? 'system_restart' : 'system_shutdown' },
+            createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          };
+          setPendingAction(pending);
+          recordAudit({
+            action: pending.title,
+            risk: 'high',
+            status: 'Confirmation Gate',
+            detail: 'Power action blocked until Boss PIN & confirmation.',
+          });
+          appendLog({ role: 'ultron', text: pending.promptQuestion, actionBadge: 'PIN & Confirm Required' });
+          setStatusLabel('Awaiting Confirmation');
+          void speakUltronReply(pending.promptQuestion);
+          return;
+        }
 
-        // 1. Phone Touch / Open Phone App / Read Phone Screen / Call via ADB & Bridge
+        if (/(delete|remove|erase)\s+(my\s+)?(file|files|folder|document)/i.test(lower)) {
+          const pending: PendingSensitiveAction = {
+            id: `act_${Date.now()}`,
+            kind: 'delete_file',
+            title: 'Delete Authorized File',
+            promptQuestion: `Please confirm file deletion and verify your Boss PIN.`,
+            requiresPin: true,
+            payload: { action: 'delete_authorized_file', query: sanitized },
+            createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          };
+          setPendingAction(pending);
+          recordAudit({
+            action: pending.title,
+            risk: 'high',
+            status: 'Confirmation Gate',
+            detail: sanitized,
+          });
+          appendLog({ role: 'ultron', text: pending.promptQuestion, actionBadge: 'PIN & Confirm Required' });
+          setStatusLabel('Awaiting Confirmation');
+          void speakUltronReply(pending.promptQuestion);
+          return;
+        }
+
+        if (/(make a payment|pay money|send money|upi payment|transfer \d+|paise bhejo)/i.test(lower)) {
+          const pending: PendingSensitiveAction = {
+            id: `act_${Date.now()}`,
+            kind: 'payment',
+            title: 'Financial Payment Request',
+            promptQuestion: 'Please confirm before opening payment checkout with your Boss PIN.',
+            requiresPin: true,
+            payload: { action: 'open_billing_review' },
+            createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          };
+          setPendingAction(pending);
+          recordAudit({
+            action: pending.title,
+            risk: 'high',
+            status: 'Confirmation Gate',
+            detail: 'ULTRON requires explicit PIN confirmation for payment actions.',
+          });
+          appendLog({ role: 'ultron', text: pending.promptQuestion, actionBadge: 'Payment Safeguard' });
+          setStatusLabel('Awaiting Confirmation');
+          void speakUltronReply(pending.promptQuestion);
+          return;
+        }
+
+        if (/(send\s+(a\s+)?(message|whatsapp|sms|email)|message\s+(to|bhejo))/i.test(lower)) {
+          const recMatch = sanitized.match(/\bto\s+([a-zA-Z0-9\s._-]{2,32}?)(?:\s+saying|\s+that|:|$)/i);
+          const recipient = (recMatch?.[1] || 'my friend').trim();
+          const bodyMatch = sanitized.match(/(?:saying|that|:)\s+(.+)$/i);
+          if (!bodyMatch?.[1]) {
+            setPendingMessageRecipient(recipient);
+            const askReply = 'What message should I send?';
+            appendLog({ role: 'ultron', text: askReply, actionBadge: `Drafting -> ${recipient}` });
+            setStatusLabel('Waiting for message...');
+            void speakUltronReply(askReply);
+            return;
+          }
+          const msgText = bodyMatch[1].trim();
+          const pending: PendingSensitiveAction = {
+            id: `act_${Date.now()}`,
+            kind: 'send_message',
+            title: `Send message to ${recipient}`,
+            promptQuestion: `Ready to send "${msgText}" to ${recipient}. Please confirm.`,
+            requiresPin: Boolean(voiceProfile.securityPin),
+            payload: { action: 'phone_send_message', recipient, message: msgText },
+            createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          };
+          setPendingAction(pending);
+          appendLog({ role: 'ultron', text: pending.promptQuestion, actionBadge: 'Confirm Message' });
+          setStatusLabel('Awaiting Confirmation');
+          void speakUltronReply(pending.promptQuestion);
+          return;
+        }
+
+        // 2. Authorized Personal Documents Search (Searches ONLY authorized docs & folders)
+        if (/(find|search|show|open|dhundo|nikalo).*(important\s+)?(document|documents|files|folder|notes)/i.test(lower)) {
+          const keyword = sanitized
+            .replace(/^(hey\s+)?ultron[,\s]*/i, '')
+            .replace(/\b(find|search|show|open|my|important|documents|document|files|file|folders|folder|dhundo|nikalo)\b/gi, '')
+            .trim()
+            .toLowerCase();
+
+          const matches = authorizedDocs.filter((d) => {
+            if (!keyword) return true;
+            return (
+              d.title.toLowerCase().includes(keyword) ||
+              d.category.toLowerCase().includes(keyword) ||
+              d.summary.toLowerCase().includes(keyword)
+            );
+          });
+
+          sendDesktopPayload({ action: 'search_authorized_docs', query: keyword });
+          recordAudit({
+            action: 'Authorized Document Search',
+            risk: 'low',
+            status: 'Permitted',
+            detail: `Searched ${authorizedDocs.length} authorized files (${matches.length} matched).`,
+          });
+
+          const reply =
+            matches.length > 0
+              ? `I found ${matches.length} authorized document${matches.length === 1 ? '' : 's'}. Would you like me to open one?`
+              : `No authorized documents matched "${keyword}". I only search files and folders you have permitted in Safeguards & Vault.`;
+
+          appendLog({
+            role: 'ultron',
+            text: reply,
+            actionBadge: 'Authorized Files',
+            matchedDocs: matches,
+          });
+          setStatusLabel('Listening mode');
+          void speakUltronReply(reply);
+          return;
+        }
+
+        // 3. Scheduling & Reminders (Offline-capable SQLite/local store)
+        if (/(remind me|add reminder|set reminder|schedule|calendar|my reminders|yaad dilana)/i.test(lower)) {
+          if (/(show|what are|list|check)\s+(my\s+)?(reminders|schedule)/i.test(lower)) {
+            const activeCount = reminders.filter((r) => !r.done).length;
+            const summary =
+              activeCount > 0
+                ? `You have ${activeCount} pending reminder${activeCount === 1 ? '' : 's'}: ${reminders
+                    .filter((r) => !r.done)
+                    .slice(0, 4)
+                    .map((r) => `${r.title} (${r.whenText})`)
+                    .join('; ')}.`
+                : 'Your reminder list is clear right now.';
+            appendLog({ role: 'ultron', text: summary, actionBadge: 'Schedule' });
+            setStatusLabel('Listening mode');
+            void speakUltronReply(summary);
+            return;
+          }
+
+          const remTitle = sanitized
+            .replace(/^(hey\s+)?ultron[,\s]*/i, '')
+            .replace(/^(please\s+)?(remind me to|add reminder to|set reminder to|schedule)\s*/i, '')
+            .trim() || sanitized;
+          const timeMatch = sanitized.match(/\b(at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?|tomorrow|today|tonight)\b/i);
+          const whenStr = timeMatch?.[1] || 'Upcoming';
+          addReminder(remTitle, whenStr);
+          sendDesktopPayload({ action: 'add_reminder', title: remTitle, when: whenStr });
+          const reply = `Scheduled reminder: "${remTitle}" (${whenStr}).`;
+          appendLog({ role: 'ultron', text: reply, actionBadge: 'Reminder Saved' });
+          setStatusLabel('Listening mode');
+          void speakUltronReply(reply);
+          return;
+        }
+
+        // 4. Open M2M AI Application ("ULTRON, open my M2M AI application.")
+        if (/(open|launch|start)\s+(my\s+)?m2m(\s+ai)?(\s+application|\s+app)?\b/i.test(lower)) {
+          const reply = 'Opening M2M AI. How can I help you?';
+          recordAudit({ action: 'Open M2M AI', risk: 'low', status: 'Executed', detail: 'Opened M2M AI workspace.' });
+          appendLog({ role: 'ultron', text: reply, actionBadge: 'M2M AI Active' });
+          void speakUltronReply(reply);
+          setTimeout(() => navigateHandlerRef.current({ view: 'dashboard' }), 350);
+          return;
+        }
+
+        // Require account & online connectivity only for cloud AI & YouTube streaming endpoints
+        const isOfflineNow = typeof navigator !== 'undefined' && !navigator.onLine;
+
+        // 5. Phone Touch / Open Phone App / Read Phone Screen / Call via ADB & Bridge
         const mentionsPhone =
           /\b(phone|mobile|android|whatsapp|instagram|snapchat|telegram|phone pe|tap on phone|touch phone|swipe phone|read phone|phone screen|call )\b/i.test(
             lower
@@ -775,14 +1432,14 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
             phoneActionPayload = { action: 'phone_swipe', direction };
             intentDescription = `Swiping ${direction} on your phone screen`;
           } else if (/(tap|touch|click|press)\s+["']?([^"']+)["']?/i.test(lower)) {
-            const m = trimmed.match(/(?:tap|touch|click|press)\s+(?:on\s+)?["']?(.+?)["']?(?:\s+on\s+(?:my\s+)?phone)?$/i);
+            const m = sanitized.match(/(?:tap|touch|click|press)\s+(?:on\s+)?["']?(.+?)["']?(?:\s+on\s+(?:my\s+)?phone)?$/i);
             const targetText = (m?.[1] || '').trim();
             if (targetText && !/^(phone|screen)$/i.test(targetText)) {
               phoneActionPayload = { action: 'phone_smart_tap', targetText };
               intentDescription = `Locating & tapping "${targetText}" on your Android screen`;
             }
           } else if (/^call\s+|make a call/i.test(lower)) {
-            const numMatch = trimmed.match(/(\+?\d[\d\s-]{5,16})/);
+            const numMatch = sanitized.match(/(\+?\d[\d\s-]{5,16})/);
             if (numMatch) {
               phoneActionPayload = {
                 action: 'phone_call',
@@ -794,7 +1451,7 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
             const appMatch = lower.match(
               /\b(whatsapp|youtube|instagram|chrome|camera|settings|maps|spotify|telegram|gmail|phone|dialer|messages|calculator|gallery|photos|play store|facebook)\b/i
             );
-            const appName = appMatch?.[1] || trimmed.replace(/^(hey\s+)?ultron[,\s]*/i, '').trim();
+            const appName = appMatch?.[1] || sanitized.replace(/^(hey\s+)?ultron[,\s]*/i, '').trim();
             phoneActionPayload = { action: 'phone_open_app', appName };
             intentDescription = `Opening ${appName} on your Android phone`;
           }
@@ -809,16 +1466,23 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
                 (d) => d.role === 'desktop-agent' || d.role === 'phone-agent'
               );
 
+            recordAudit({
+              action: `Phone Control: ${intentDescription}`,
+              risk: 'medium',
+              status: hasPhoneAgent ? 'Executed' : 'Queued',
+              detail: 'Dispatched via supported ADB / Android Bridge.',
+            });
+
             const reply = hasPhoneAgent
               ? `Understood, ${voiceProfile.bossName}. ${intentDescription} now.`
               : sentBridge
-                ? `Command dispatched to your paired Phone browser, ${voiceProfile.bossName}. Note: to touch or launch external Android apps outside M2M AI, keep the free Laptop Python + Wireless ADB Agent running.`
-                : `Phone bridge queued (${intentDescription}), ${voiceProfile.bossName}. Connect your Laptop Python + Wireless ADB Agent under Devices & Phone Bridge so ULTRON can touch and open every app on your phone.`;
+                ? `Command dispatched to your paired Phone browser, ${voiceProfile.bossName}. Keep the Python + ADB Agent or Android Companion Service running for external native apps.`
+                : `Phone command queued (${intentDescription}), ${voiceProfile.bossName}. Connect your Always-On Companion Agent under Background & Devices.`;
 
             appendLog({
               role: 'ultron',
               text: reply,
-              actionBadge: hasPhoneAgent ? 'Phone Bridge Executed' : 'ADB Setup Ready',
+              actionBadge: hasPhoneAgent ? 'Phone Bridge Executed' : 'Companion Ready',
             });
             setStatusLabel('Listening mode');
             void speakUltronReply(reply);
@@ -826,10 +1490,76 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
-        // 2. YouTube & Music Playback Command (plays right in persistent player + optional remote phone relay)
+        // 6. Open Specific M2M AI Workspace Tools
+        if (
+          /(open|launch|go to|switch to)\s+(browser|web browser|coding|website builder|study|education|translate|image|video|excel|business|chat|billing|plans|google workspace|drive|gmail|tasks|sheets|slides)/i.test(
+            lower
+          )
+        ) {
+          let targetRoute: AppRoute = { view: 'tool', toolId: 'chat' };
+          let targetLabel = 'AI Chat Assistant';
+
+          if (/browser/.test(lower)) {
+            targetRoute = { view: 'tool', toolId: 'browser' };
+            targetLabel = 'Web Browser';
+          } else if (/coding|website builder/.test(lower)) {
+            targetRoute = { view: 'tool', toolId: 'coding' };
+            targetLabel = 'AI Coding Assistant';
+          } else if (/study|education/.test(lower)) {
+            targetRoute = { view: 'tool', toolId: 'study' };
+            targetLabel = 'AI Educating Assistant';
+          } else if (/image/.test(lower)) {
+            targetRoute = { view: 'tool', toolId: 'image' };
+            targetLabel = 'AI Image Assistant';
+          } else if (/video|youtube/.test(lower)) {
+            targetRoute = { view: 'tool', toolId: 'video' };
+            targetLabel = 'AI Video & YouTube Player';
+          } else if (/translate/.test(lower)) {
+            targetRoute = { view: 'tool', toolId: 'translation' };
+            targetLabel = 'AI Translation Assistant';
+          } else if (/excel/.test(lower)) {
+            targetRoute = { view: 'tool', toolId: 'excel' };
+            targetLabel = 'AI Excel Assistant';
+          } else if (/business/.test(lower)) {
+            targetRoute = { view: 'tool', toolId: 'business' };
+            targetLabel = 'AI Business Assistant';
+          } else if (/billing|plans/.test(lower)) {
+            targetRoute = { view: 'billing' };
+            targetLabel = 'Plans & Billing';
+          } else if (/google workspace|drive|gmail|tasks|sheets|slides/.test(lower)) {
+            targetRoute = { view: 'workspace' };
+            targetLabel = 'Google Workspace';
+          }
+
+          recordAudit({ action: `Navigate -> ${targetLabel}`, risk: 'low', status: 'Executed', detail: sanitized });
+          const reply = `Certainly, ${voiceProfile.bossName}. Opening ${targetLabel}. I remain active in the background.`;
+          appendLog({ role: 'ultron', text: reply, actionBadge: `Open ${targetLabel}` });
+          void speakUltronReply(reply);
+          setTimeout(() => navigateHandlerRef.current(targetRoute), 350);
+          return;
+        }
+
+        // 7. Local Offline Mode Check before Cloud API calls
+        if (isOfflineNow) {
+          const offlineReply =
+            `You are currently offline, ${voiceProfile.bossName}. Online Gemini search is paused, while local reminders, authorized document search, M2M navigation, and the standalone Windows FastAPI/SQLite agent continue working normally.`;
+          appendLog({ role: 'ultron', text: offlineReply, actionBadge: 'Offline Mode' });
+          setStatusLabel('Offline Ready');
+          void speakUltronReply(offlineReply);
+          return;
+        }
+
+        if (!firebaseUser || !userProfile || !isVerified) {
+          openAuthHandlerRef.current('login');
+          return;
+        }
+
+        const token = await getIdToken();
+
+        // 8. YouTube & Music Playback Command
         if (/(youtube|play music|play song|play video|gaana|song baja|music baja)/i.test(lower)) {
           const cleanedQuery =
-            trimmed
+            sanitized
               .replace(/^(hey\s+)?ultron[,\s]*/i, '')
               .replace(/(open youtube( and)?|play( my)?|search youtube( for)?|on my phone|phone me)/gi, '')
               .trim() || 'top focus instrumental mix';
@@ -857,7 +1587,8 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
             }
             const reply = playOnPhone
               ? `Certainly, ${voiceProfile.bossName}. Sending "${first.title}" to your paired phone now.`
-              : `Certainly, ${voiceProfile.bossName}. Playing "${first.title}" by ${first.channelName} in your persistent background player.`;
+              : `Certainly, ${voiceProfile.bossName}. Playing "${first.title}" by ${first.channelName} in your background player.`;
+            recordAudit({ action: 'Play YouTube', risk: 'low', status: 'Executed', detail: first.title });
             appendLog({ role: 'ultron', text: reply, actionBadge: 'YouTube Playing' });
             setSmartSuggestion(
               `Tip: Switch to Coding, Chat, or Study anytime — "${first.title}" keeps playing and ULTRON stays active.`
@@ -868,7 +1599,7 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
-        // 3. Desktop App Launch or Document Typing Command
+        // 9. Desktop App Launch or Document Typing Command
         if (
           /(desktop|laptop|type this document|write document|draft document|prepare .*document|write an email|open notepad|open chrome|open vs code|open calculator)/i.test(
             lower
@@ -879,10 +1610,11 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
             const appName = appMatch[1];
             const sentDesktop = sendDesktopPayload({ action: 'open_app', appName });
             sendBridgeCommand('desktop', { action: 'open_app', appName });
+            recordAudit({ action: `Launch PC App: ${appName}`, risk: 'medium', status: sentDesktop ? 'Executed' : 'Queued', detail: sanitized });
             const reply = sentDesktop
-              ? `Certainly, ${voiceProfile.bossName}. Launching ${appName} on your desktop now.`
-              : `Understood, ${voiceProfile.bossName}. Connect your local Python Desktop Agent on ws://127.0.0.1:8765 to launch ${appName} directly on your PC.`;
-            appendLog({ role: 'ultron', text: reply, actionBadge: sentDesktop ? 'Desktop App' : 'Agent Offline' });
+              ? `Certainly, ${voiceProfile.bossName}. Launching ${appName} on your Windows PC now.`
+              : `Understood, ${voiceProfile.bossName}. Run the Always-On Windows Companion Agent so ULTRON can launch ${appName} anytime, even with M2M AI closed.`;
+            appendLog({ role: 'ultron', text: reply, actionBadge: sentDesktop ? 'Desktop App' : 'Companion Needed' });
             setStatusLabel('Listening mode');
             void speakUltronReply(reply);
             return;
@@ -896,7 +1628,7 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
             },
             body: JSON.stringify({
               toolId: 'writing',
-              prompt: `Prepare a complete, ready-to-use document or email for this voice command: ${trimmed}`,
+              prompt: `Prepare a complete, ready-to-use document or email for this voice command: ${sanitized}`,
               history: [],
               options: { tone: 'Professional', format: 'Document' },
               researchMode: 'standard',
@@ -911,9 +1643,10 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
             sendDesktopPayload({ action: 'type_text', text: data.text }) ||
             sendBridgeCommand('desktop', { action: 'type_text', text: data.text });
 
+          recordAudit({ action: 'Draft & Type Document', risk: 'low', status: 'Completed', detail: sanitized.slice(0, 80) });
           const reply = typedOnDesktop
-            ? `Understood, ${voiceProfile.bossName}. Document prepared and dispatched to your connected Desktop Agent for typing.`
-            : `Understood, ${voiceProfile.bossName}. Your complete document is ready below to copy or send to your desktop.`;
+            ? `Understood, ${voiceProfile.bossName}. Document prepared and dispatched to your connected Windows Agent.`
+            : `Understood, ${voiceProfile.bossName}. Your complete document is ready below to copy or save to your vault.`;
 
           appendLog({
             role: 'ultron',
@@ -926,49 +1659,7 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
-        // 4. Open Specific M2M AI Workspace Tools
-        if (
-          /(open|launch|go to|switch to)\s+(coding|website builder|study|education|translate|image|video|excel|business|chat|google workspace|drive|gmail|tasks|sheets|slides)/i.test(
-            lower
-          )
-        ) {
-          let targetRoute: AppRoute = { view: 'tool', toolId: 'chat' };
-          let targetLabel = 'AI Chat Assistant';
-
-          if (/coding|website builder/.test(lower)) {
-            targetRoute = { view: 'tool', toolId: 'coding' };
-            targetLabel = 'AI Coding Assistant';
-          } else if (/study|education/.test(lower)) {
-            targetRoute = { view: 'tool', toolId: 'study' };
-            targetLabel = 'AI Educating Assistant';
-          } else if (/image/.test(lower)) {
-            targetRoute = { view: 'tool', toolId: 'image' };
-            targetLabel = 'AI Image Assistant';
-          } else if (/video|youtube/.test(lower)) {
-            targetRoute = { view: 'tool', toolId: 'video' };
-            targetLabel = 'AI Video & YouTube Player';
-          } else if (/translate/.test(lower)) {
-            targetRoute = { view: 'tool', toolId: 'translation' };
-            targetLabel = 'AI Translation Assistant';
-          } else if (/excel/.test(lower)) {
-            targetRoute = { view: 'tool', toolId: 'excel' };
-            targetLabel = 'AI Excel Assistant';
-          } else if (/business/.test(lower)) {
-            targetRoute = { view: 'tool', toolId: 'business' };
-            targetLabel = 'AI Business Assistant';
-          } else if (/google workspace|drive|gmail|tasks|sheets|slides/.test(lower)) {
-            targetRoute = { view: 'workspace' };
-            targetLabel = 'Google Workspace';
-          }
-
-          const reply = `Certainly, ${voiceProfile.bossName}. Opening ${targetLabel}. I will remain active in the background.`;
-          appendLog({ role: 'ultron', text: reply, actionBadge: `Open ${targetLabel}` });
-          void speakUltronReply(reply);
-          setTimeout(() => navigateHandlerRef.current(targetRoute), 350);
-          return;
-        }
-
-        // 5. Smart Home Command
+        // 10. Smart Home Command
         if (/(light|lamp|ac|air conditioner|tv|television|switch|fan|thermostat)/i.test(lower)) {
           const turnOff = /\b(off|stop|close|disable|shut|band)\b/i.test(lower);
           const service = turnOff ? 'turn_off' : 'turn_on';
@@ -994,14 +1685,14 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
-        // 6. Ultrafast Streaming AI Brain (ThinkingLevel.MINIMAL unless deep research asked)
+        // 11. Ultrafast Streaming AI Brain (redacted safe prompt + history)
         const wantsDeep = /(deep research|detailed report|full research|comprehensive)/i.test(lower);
         const recentHistory = logs
           .slice(-6)
           .filter((l) => l.id !== 'welcome')
           .map((l) => ({
             role: (l.role === 'boss' ? 'user' : 'assistant') as 'user' | 'assistant',
-            content: l.text.slice(0, 1200),
+            content: redactSensitiveSecrets(l.text.slice(0, 1200)).sanitized,
           }));
 
         const resp = await fetch('/api/ai/stream', {
@@ -1012,7 +1703,7 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
           },
           body: JSON.stringify({
             toolId: 'ultron',
-            prompt: trimmed,
+            prompt: sanitized,
             history: recentHistory,
             options: {
               bossName: voiceProfile.bossName,
@@ -1070,7 +1761,8 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
           throw new Error('No response returned.');
         }
 
-        appendLog({ role: 'ultron', text: fullText, actionBadge: 'Fast AI Brain' });
+        recordAudit({ action: 'Voice/AI Response', risk: 'low', status: 'Completed', detail: sanitized.slice(0, 70) });
+        appendLog({ role: 'ultron', text: fullText, actionBadge: 'M2M + Gemini AI' });
         setStatusLabel('Listening mode');
         void speakUltronReply(fullText);
       } catch (err) {
@@ -1086,15 +1778,24 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
       voiceProfile.strictMode,
       voiceProfile.bossName,
       voiceProfile.language,
+      voiceProfile.securityPin,
       voiceUnlocked,
       firebaseUser,
       userProfile,
       isVerified,
       getIdToken,
       logs,
+      pendingAction,
+      pendingMessageRecipient,
+      authorizedDocs,
+      reminders,
       connectedDevices,
       playVideo,
       appendLog,
+      recordAudit,
+      addReminder,
+      confirmPendingAction,
+      cancelPendingAction,
       speakUltronReply,
       sendDesktopPayload,
       sendBridgeCommand,
@@ -1348,6 +2049,21 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
       setError,
       logs,
       clearLogs,
+      pendingAction,
+      confirmPendingAction,
+      cancelPendingAction,
+      authorizedDocs,
+      addAuthorizedDoc,
+      removeAuthorizedDoc,
+      authorizedFolders,
+      addAuthorizedFolder,
+      removeAuthorizedFolder,
+      reminders,
+      addReminder,
+      toggleReminderDone,
+      removeReminder,
+      auditTrail,
+      clearAuditTrail,
       executeUltronCommand,
       toggleVoiceListening,
       stopSpeaking,
@@ -1394,6 +2110,21 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
       error,
       logs,
       clearLogs,
+      pendingAction,
+      confirmPendingAction,
+      cancelPendingAction,
+      authorizedDocs,
+      addAuthorizedDoc,
+      removeAuthorizedDoc,
+      authorizedFolders,
+      addAuthorizedFolder,
+      removeAuthorizedFolder,
+      reminders,
+      addReminder,
+      toggleReminderDone,
+      removeReminder,
+      auditTrail,
+      clearAuditTrail,
       executeUltronCommand,
       toggleVoiceListening,
       stopSpeaking,
@@ -1464,17 +2195,27 @@ export function PersistentUltronHud({
     desktopStatus,
     hudMinimized,
     setHudMinimized,
+    pendingAction,
+    confirmPendingAction,
+    cancelPendingAction,
+    voiceProfile,
   } = useUltron();
   const { hasPlayableVideo, miniCorner } = useBackgroundPlayer();
+  const [hudPin, setHudPin] = useState('');
 
   // Inside the full ULTRON workspace, we don't need a duplicate floating bar
   if (isOnUltronTool) return null;
 
-  // Show HUD automatically whenever ULTRON is listening, speaking, processing, or paired with devices;
-  // or keep a subtle expandable launcher button at the opposite bottom corner from the YouTube player.
+  // Show HUD automatically whenever ULTRON is listening, speaking, processing, paired, or awaiting PIN confirmation
   const hasActiveBridge = desktopStatus === 'connected' || connectedDevices.length > 1;
   const shouldShowBar =
-    !hudMinimized && (isListening || isSpeaking || isProcessing || hasActiveBridge || Boolean(smartSuggestion));
+    !hudMinimized &&
+    (isListening ||
+      isSpeaking ||
+      isProcessing ||
+      hasActiveBridge ||
+      Boolean(smartSuggestion) ||
+      Boolean(pendingAction));
 
   // Position cleanly opposite to YouTube mini-player if YouTube is active
   const cornerStyle: React.CSSProperties =
@@ -1538,7 +2279,13 @@ export function PersistentUltronHud({
               )}
             </div>
             <p className="text-[11px] text-slate-300 truncate">
-              {isProcessing ? 'Thinking & executing...' : isSpeaking ? 'Speaking...' : statusLabel}
+              {pendingAction
+                ? `Confirm: ${pendingAction.title}`
+                : isProcessing
+                  ? 'Thinking & executing...'
+                  : isSpeaking
+                    ? 'Speaking...'
+                    : statusLabel}
             </p>
           </div>
         </div>
@@ -1575,7 +2322,45 @@ export function PersistentUltronHud({
         </div>
       </div>
 
-      {smartSuggestion && (
+      {pendingAction && (
+        <div className="px-3 py-2.5 border-t border-amber-500/40 bg-amber-950/30 space-y-2">
+          <p className="text-[11px] text-amber-200 leading-snug">{pendingAction.promptQuestion}</p>
+          {pendingAction.requiresPin && voiceProfile.securityPin && (
+            <input
+              type="password"
+              value={hudPin}
+              onChange={(e) => setHudPin(e.target.value)}
+              placeholder="Enter Security PIN"
+              maxLength={12}
+              className="w-full px-2.5 py-1 rounded bg-slate-900 border border-amber-500/40 text-xs text-white"
+            />
+          )}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                confirmPendingAction(hudPin);
+                setHudPin('');
+              }}
+              className="flex-1 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-bold"
+            >
+              Confirm
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                cancelPendingAction();
+                setHudPin('');
+              }}
+              className="flex-1 py-1 rounded border border-slate-700 text-slate-300 hover:bg-slate-800 text-[11px] font-semibold"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {smartSuggestion && !pendingAction && (
         <div className="px-3 py-2 border-t border-slate-800/90 bg-slate-900/90 flex items-start justify-between gap-2">
           <div className="flex items-start gap-1.5 min-w-0">
             <Sparkles className="w-3.5 h-3.5 text-blue-400 shrink-0 mt-0.5" />

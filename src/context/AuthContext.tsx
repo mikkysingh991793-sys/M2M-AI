@@ -38,7 +38,7 @@ interface AuthContextValue {
   signUpWithEmail: (name: string, email: string, password: string) => Promise<void>;
   resendVerificationEmail: () => Promise<void>;
   signOut: () => Promise<void>;
-  getIdToken: () => Promise<string>;
+  getIdToken: (forceRefresh?: boolean) => Promise<string>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -140,11 +140,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await firebaseSignOut(auth);
   };
 
-  const getIdToken = async () => {
+  const getIdToken = async (forceRefresh = false) => {
     if (!auth.currentUser) {
       throw new Error('Please sign in first.');
     }
-    return auth.currentUser.getIdToken(true);
+    try {
+      return await auth.currentUser.getIdToken(forceRefresh);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (forceRefresh && msg.includes('network-request-failed')) {
+        return auth.currentUser.getIdToken(false);
+      }
+      throw err;
+    }
   };
 
   const isVerified = Boolean(firebaseUser?.emailVerified);

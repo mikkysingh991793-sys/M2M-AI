@@ -35,6 +35,13 @@ export interface PaymentMethodDefinition {
   upiCompatible?: boolean;
 }
 
+export interface RegionalPlanPriceOverride {
+  monthly: number;
+  annualMonthly: number;
+  annualTotal: number;
+  regularAnnualTotal?: number;
+}
+
 export interface PlanUsdBase {
   planId: PlanTierId;
   name: string;
@@ -42,6 +49,7 @@ export interface PlanUsdBase {
   annualMonthlyUsd: number;
   annualTotalUsd: number;
   dailyLimit: number;
+  regionalOverrides?: Record<string, RegionalPlanPriceOverride>;
 }
 
 export const PLAN_USD_CATALOG: Record<PlanTierId, PlanUsdBase> = {
@@ -60,6 +68,14 @@ export const PLAN_USD_CATALOG: Record<PlanTierId, PlanUsdBase> = {
     annualMonthlyUsd: 15,
     annualTotalUsd: 180,
     dailyLimit: 500,
+    regionalOverrides: {
+      IN: {
+        monthly: 299,
+        annualMonthly: 250,
+        annualTotal: 2999,
+        regularAnnualTotal: 3588,
+      },
+    },
   },
   enterprise: {
     planId: 'enterprise',
@@ -68,19 +84,18 @@ export const PLAN_USD_CATALOG: Record<PlanTierId, PlanUsdBase> = {
     annualMonthlyUsd: 63,
     annualTotalUsd: 760,
     dailyLimit: 5000,
+    regionalOverrides: {
+      IN: {
+        monthly: 999,
+        annualMonthly: 833,
+        annualTotal: 9999,
+        regularAnnualTotal: 11988,
+      },
+    },
   },
 };
 
 export const COUNTRY_CURRENCIES: CountryCurrencyConfig[] = [
-  {
-    countryCode: 'US',
-    countryName: 'United States',
-    currency: 'USD',
-    symbol: '$',
-    rateFromUsd: 1,
-    decimals: 2,
-    recommendedMethods: ['stripe_card', 'paypal', 'amazon_pay', 'wise', 'payoneer'],
-  },
   {
     countryCode: 'IN',
     countryName: 'India',
@@ -89,6 +104,15 @@ export const COUNTRY_CURRENCIES: CountryCurrencyConfig[] = [
     rateFromUsd: 84,
     decimals: 0,
     recommendedMethods: ['upi', 'phonepe', 'gpay', 'amazon_pay', 'stripe_card', 'paypal', 'wise'],
+  },
+  {
+    countryCode: 'US',
+    countryName: 'United States',
+    currency: 'USD',
+    symbol: '$',
+    rateFromUsd: 1,
+    decimals: 2,
+    recommendedMethods: ['stripe_card', 'paypal', 'amazon_pay', 'wise', 'payoneer'],
   },
   {
     countryCode: 'GB',
@@ -262,11 +286,11 @@ export const PAYMENT_METHODS: PaymentMethodDefinition[] = [
   },
   {
     id: 'upi',
-    name: 'UPI',
+    name: 'UPI Autopay & Instant Pay',
     shortName: 'UPI',
-    regionNote: 'India instant bank transfer (INR)',
-    description: 'Pay with any UPI app (BHIM, Paytm, Cred, bank UPI) and submit your 12-digit UTR.',
-    referenceLabel: 'UPI UTR / Reference Number',
+    regionNote: 'India instant bank transfer & Autopay (INR)',
+    description: 'Pay with any UPI app (BHIM, Paytm, Cred, bank UPI) and submit your 12-digit UTR. Autopay starts automatically.',
+    referenceLabel: 'UPI UTR / Autopay Mandate Ref',
     referencePlaceholder: 'e.g. 419283746501',
     supportsDirectCheckout: false,
     upiCompatible: true,
@@ -275,7 +299,7 @@ export const PAYMENT_METHODS: PaymentMethodDefinition[] = [
     id: 'phonepe',
     name: 'PhonePe',
     shortName: 'PhonePe',
-    regionNote: 'India UPI & PhonePe wallet',
+    regionNote: 'India UPI & PhonePe wallet Autopay',
     description: 'Complete payment in PhonePe and enter your PhonePe Transaction ID or UTR.',
     referenceLabel: 'PhonePe Transaction / UTR ID',
     referencePlaceholder: 'e.g. T26041219482716',
@@ -286,7 +310,7 @@ export const PAYMENT_METHODS: PaymentMethodDefinition[] = [
     id: 'gpay',
     name: 'Google Pay (GPay)',
     shortName: 'GPay',
-    regionNote: 'Google Pay / India UPI & Global',
+    regionNote: 'Google Pay / India UPI & Autopay',
     description: 'Send payment via Google Pay and record your Google Transaction ID / UPI Ref.',
     referenceLabel: 'GPay / UPI Transaction ID',
     referencePlaceholder: 'e.g. CICAgKC... or 12-digit UTR',
@@ -318,7 +342,7 @@ export const PAYMENT_METHODS: PaymentMethodDefinition[] = [
 export const VALID_PAYMENT_METHOD_IDS: PaymentMethodId[] = PAYMENT_METHODS.map((m) => m.id);
 
 export function getCountryConfig(countryCode?: string): CountryCurrencyConfig {
-  const code = (countryCode || 'US').toUpperCase();
+  const code = (countryCode || 'IN').toUpperCase();
   return COUNTRY_CURRENCIES.find((c) => c.countryCode === code) || COUNTRY_CURRENCIES[0];
 }
 
@@ -343,17 +367,55 @@ export function getPlanChargeAmount(
   country: CountryCurrencyConfig;
   monthlyEquivalent: number;
   chargeTotal: number;
+  regularAnnualTotal: number;
+  savingsAmount: number;
+  discountPercent: number;
   usdBase: number;
 } {
   const country = getCountryConfig(countryCode);
   const base = PLAN_USD_CATALOG[planId];
+  const override = base.regionalOverrides?.[country.countryCode];
+
+  if (override) {
+    const chargeTotal = billingCycle === 'annual' ? override.annualTotal : override.monthly;
+    const monthlyEquivalent = billingCycle === 'annual' ? override.annualMonthly : override.monthly;
+    const regularAnnualTotal = override.regularAnnualTotal || override.monthly * 12;
+    const savingsAmount = billingCycle === 'annual' ? Math.max(0, regularAnnualTotal - override.annualTotal) : 0;
+    const discountPercent =
+      billingCycle === 'annual' && regularAnnualTotal > 0
+        ? Math.round((savingsAmount / regularAnnualTotal) * 100)
+        : 0;
+    const usdBase = billingCycle === 'annual' ? base.annualTotalUsd : base.monthlyUsd;
+
+    return {
+      country,
+      monthlyEquivalent,
+      chargeTotal,
+      regularAnnualTotal,
+      savingsAmount,
+      discountPercent,
+      usdBase,
+    };
+  }
+
   const usdBase = billingCycle === 'annual' ? base.annualTotalUsd : base.monthlyUsd;
   const monthlyUsd = billingCycle === 'annual' ? base.annualMonthlyUsd : base.monthlyUsd;
+  const chargeTotal = convertUsdAmount(usdBase, country);
+  const monthlyEquivalent = convertUsdAmount(monthlyUsd, country);
+  const regularAnnualTotal = convertUsdAmount(base.monthlyUsd * 12, country);
+  const savingsAmount = billingCycle === 'annual' ? Math.max(0, regularAnnualTotal - chargeTotal) : 0;
+  const discountPercent =
+    billingCycle === 'annual' && regularAnnualTotal > 0
+      ? Math.round((savingsAmount / regularAnnualTotal) * 100)
+      : 0;
 
   return {
     country,
-    monthlyEquivalent: convertUsdAmount(monthlyUsd, country),
-    chargeTotal: convertUsdAmount(usdBase, country),
+    monthlyEquivalent,
+    chargeTotal,
+    regularAnnualTotal,
+    savingsAmount,
+    discountPercent,
     usdBase,
   };
 }
@@ -366,7 +428,7 @@ export function formatCurrencyAmount(amount: number, countryCodeOrCurrency: stri
 
   const formattedNum =
     match.decimals === 0
-      ? Math.round(amount).toLocaleString('en-US')
+      ? Math.round(amount).toLocaleString('en-IN')
       : amount.toLocaleString('en-US', {
           minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
           maximumFractionDigits: 2,

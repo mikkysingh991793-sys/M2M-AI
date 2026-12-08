@@ -1,5 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
   Film,
   FolderOpen,
@@ -9,13 +11,16 @@ import {
   PictureInPicture2,
   Play,
   Plus,
+  RefreshCw,
   Repeat,
   RotateCcw,
   RotateCw,
+  ShieldCheck,
   Trash2,
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { buildYouTubeEmbedUrl, parseYouTubeInput } from '../../shared/youtubeUtils';
 
 export interface IntegratedMediaItem {
   id: string;
@@ -71,6 +76,32 @@ export function IntegratedVideoPlayer({
   const [playbackRate, setPlaybackRate] = useState(1);
   const [isLooping, setIsLooping] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const [privacyYouTubeEmbed, setPrivacyYouTubeEmbed] = useState(false);
+  const [embedReloadNonce, setEmbedReloadNonce] = useState(0);
+
+  const parsedYouTubeSource = useMemo(() => {
+    if (!activeItem || activeItem.kind !== 'embed') return null;
+    const fromSource = parseYouTubeInput(activeItem.sourceUrl);
+    if (fromSource.videoId || fromSource.playlistId) return fromSource;
+    const fromPlayable = parseYouTubeInput(activeItem.playableUrl);
+    if (fromPlayable.videoId || fromPlayable.playlistId) return fromPlayable;
+    return null;
+  }, [activeItem]);
+
+  const resolvedEmbedSrc = useMemo(() => {
+    if (!activeItem || activeItem.kind !== 'embed') return '';
+    if (parsedYouTubeSource) {
+      return (
+        buildYouTubeEmbedUrl(parsedYouTubeSource.videoId, {
+          autoplay: true,
+          startSeconds: parsedYouTubeSource.startSeconds,
+          playlistId: parsedYouTubeSource.playlistId,
+          privacyMode: privacyYouTubeEmbed,
+        }) || activeItem.playableUrl
+      );
+    }
+    return activeItem.playableUrl;
+  }, [activeItem, parsedYouTubeSource, privacyYouTubeEmbed]);
 
   useEffect(() => {
     setMediaError(null);
@@ -143,11 +174,19 @@ export function IntegratedVideoPlayer({
     }
   };
 
+  const activeQueueIndex = activeItem ? queue.findIndex((item) => item.id === activeItem.id) : -1;
+  const hasPrevInQueue = activeQueueIndex > 0;
+  const hasNextInQueue = activeQueueIndex >= 0 && activeQueueIndex + 1 < queue.length;
+
+  const handlePlayPrevInQueue = () => {
+    if (hasPrevInQueue) {
+      onSelectItem(queue[activeQueueIndex - 1]);
+    }
+  };
+
   const handlePlayNextInQueue = () => {
-    if (!activeItem || queue.length <= 1) return;
-    const idx = queue.findIndex((item) => item.id === activeItem.id);
-    if (idx >= 0 && idx + 1 < queue.length) {
-      onSelectItem(queue[idx + 1]);
+    if (hasNextInQueue) {
+      onSelectItem(queue[activeQueueIndex + 1]);
     }
   };
 
@@ -250,17 +289,18 @@ export function IntegratedVideoPlayer({
                       src={activeItem.playableUrl}
                       controls
                       autoPlay
+                      onEnded={() => handlePlayNextInQueue()}
                       className="w-full max-w-md"
                     />
                   </div>
                 ) : (
                   <iframe
-                    key={activeItem.playableUrl}
-                    src={activeItem.playableUrl}
+                    key={`${resolvedEmbedSrc}-${embedReloadNonce}`}
+                    src={resolvedEmbedSrc}
                     title={activeItem.title}
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
                     allowFullScreen
-                    referrerPolicy="no-referrer"
+                    referrerPolicy="strict-origin-when-cross-origin"
                     className="w-full h-full border-0 bg-black"
                   />
                 )}
@@ -420,7 +460,7 @@ export function IntegratedVideoPlayer({
                 </div>
               )}
 
-              {/* Active Media Summary */}
+              {/* Active Media Summary & Queue / Embed Controls */}
               <div className="flex flex-wrap items-center justify-between gap-2 px-1">
                 <div className="min-w-0">
                   <h4 className="text-sm font-bold text-slate-900 dark:text-white truncate">
@@ -430,17 +470,72 @@ export function IntegratedVideoPlayer({
                     {activeItem.platformLabel} · Integrated Media Engine
                   </p>
                 </div>
-                {activeItem.sourceUrl.startsWith('http') && (
-                  <a
-                    href={activeItem.sourceUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    <span>Open Original</span>
-                  </a>
-                )}
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  {queue.length > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={!hasPrevInQueue}
+                        onClick={handlePlayPrevInQueue}
+                        title="Previous in queue"
+                        aria-label="Previous in queue"
+                        className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!hasNextInQueue}
+                        onClick={handlePlayNextInQueue}
+                        title="Next in queue"
+                        aria-label="Next in queue"
+                        className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+                      >
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  )}
+                  {activeItem.kind === 'embed' && parsedYouTubeSource && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPrivacyYouTubeEmbed((p) => !p);
+                        setEmbedReloadNonce((n) => n + 1);
+                      }}
+                      title="Switch between Standard YouTube Embed and Privacy-Enhanced Embed"
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap ${
+                        privacyYouTubeEmbed
+                          ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>{privacyYouTubeEmbed ? 'Privacy Embed' : 'Standard Embed'}</span>
+                    </button>
+                  )}
+                  {activeItem.kind === 'embed' && (
+                    <button
+                      type="button"
+                      onClick={() => setEmbedReloadNonce((n) => n + 1)}
+                      title="Reload player"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Reload</span>
+                    </button>
+                  )}
+                  {activeItem.sourceUrl.startsWith('http') && (
+                    <a
+                      href={activeItem.sourceUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Open Original</span>
+                    </a>
+                  )}
+                </div>
               </div>
             </>
           ) : (

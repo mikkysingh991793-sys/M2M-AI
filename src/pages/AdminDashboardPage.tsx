@@ -118,7 +118,7 @@ export function AdminDashboardPage() {
     const payeeName = merchantForm.merchantName.trim() || 'M2M AI';
     const upiUri = `upi://pay?pa=${encodeURIComponent(cleanUpi)}&pn=${encodeURIComponent(
       payeeName
-    )}&am=1596&cu=INR&tn=${encodeURIComponent('M2M Pro Monthly')}`;
+    )}&am=299&cu=INR&tn=${encodeURIComponent('M2M Pro Monthly')}`;
     let canceled = false;
     QRCode.toDataURL(upiUri, { width: 220, margin: 2 })
       .then((dataUrl) => {
@@ -522,6 +522,13 @@ export function AdminDashboardPage() {
                           <td className="py-3 px-4">
                             <p className="font-medium text-slate-900 dark:text-white">
                               {sub.plan === 'free' ? 'Free Tier' : methodInfo.shortName}
+                              {sub.plan !== 'free' && (
+                                <span className="ml-1.5 text-[11px] font-normal text-emerald-700 dark:text-emerald-400">
+                                  · Autopay:{' '}
+                                  {sub.autopayStatus ||
+                                    (sub.autopayEnabled === false ? 'manual' : 'active')}
+                                </span>
+                              )}
                             </p>
                             <p className="font-mono text-slate-500 truncate max-w-[180px]">
                               {sub.paymentReference || 'No reference submitted'}

@@ -14,6 +14,7 @@ import { ThemeProvider } from './context/ThemeContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthModal } from './components/AuthModal';
 import { Navbar, type AppRoute } from './components/Navbar';
+import { OfflineIndicator } from './components/PWAInstallBanner';
 import { WorkspaceLayout } from './components/WorkspaceLayout';
 import { HomePage } from './pages/HomePage';
 import { ToolWorkspacePage } from './pages/ToolWorkspacePage';
@@ -139,8 +140,16 @@ function M2MRouter() {
             {mountedTools.map((tid) => {
               const isCurrentTool = route.view === 'tool' && route.toolId === tid;
               const req = convRequests[tid] || null;
+              const inactiveClass =
+                tid === 'browser'
+                  ? 'fixed -left-[9999px] top-0 w-[1280px] h-[720px] opacity-0 pointer-events-none overflow-hidden'
+                  : 'hidden';
               return (
-                <div key={tid} className={isCurrentTool ? 'block h-full' : 'hidden'}>
+                <div
+                  key={tid}
+                  aria-hidden={!isCurrentTool}
+                  className={isCurrentTool ? 'block h-full' : inactiveClass}
+                >
                   <ToolWorkspacePage
                     toolId={tid}
                     isActive={isCurrentTool}
@@ -202,6 +211,8 @@ function M2MRouter() {
         isOnUltronTool={route.view === 'tool' && route.toolId === 'ultron'}
         onOpenUltronTool={() => handleNavigate({ view: 'tool', toolId: 'ultron' })}
       />
+
+      <OfflineIndicator />
 
       <AuthModal
         isOpen={authModal.open}

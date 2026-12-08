@@ -1,34 +1,207 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
   Bookmark,
   BookmarkCheck,
+  BookOpen,
+  Camera,
+  ChevronDown,
   Columns2,
+  Download,
   ExternalLink,
   EyeOff,
+  FileText,
   Film,
+  FolderOpen,
+  Gamepad2,
   Globe,
   History,
   Home,
+  Image as ImageIcon,
   LayoutGrid,
   Loader2,
   Lock,
+  Maximize2,
+  Menu,
+  Mic,
+  Minimize2,
   Monitor,
+  Moon,
+  MoreVertical,
+  Newspaper,
+  Palette,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
   Search,
+  Settings,
   Shield,
+  ShieldCheck,
   Smartphone,
+  Sparkles,
   Star,
+  Sun,
   Trash2,
+  Tv,
+  User,
+  Volume2,
   X,
 } from 'lucide-react';
 import {
   IntegratedVideoPlayer,
   type IntegratedMediaItem,
 } from './IntegratedVideoPlayer';
+import { buildYouTubeEmbedUrl } from '../../shared/youtubeUtils';
+
+export type SearchEngineId = 'google' | 'bing' | 'baidu' | 'yahoo' | 'yandex' | 'naver';
+type BrowserThemeId = 'cosmic' | 'midnight' | 'light';
+
+interface SearchEngineOption {
+  id: SearchEngineId;
+  name: string;
+  shortLabel: string;
+  badgeText: string;
+  badgeClass: string;
+  homeUrl: string;
+  placeholder: string;
+}
+
+const SEARCH_ENGINES: SearchEngineOption[] = [
+  {
+    id: 'google',
+    name: 'Google',
+    shortLabel: 'Google',
+    badgeText: 'G',
+    badgeClass: 'bg-white text-blue-600 border border-slate-200',
+    homeUrl: 'https://www.google.com',
+    placeholder: 'Ask Google or type a URL (instagram.com, facebook.com...)',
+  },
+  {
+    id: 'bing',
+    name: 'Microsoft Bing',
+    shortLabel: 'Bing',
+    badgeText: 'b',
+    badgeClass: 'bg-sky-600 text-white',
+    homeUrl: 'https://www.bing.com',
+    placeholder: 'Search Microsoft Bing or enter a website URL...',
+  },
+  {
+    id: 'baidu',
+    name: 'Baidu',
+    shortLabel: 'Baidu',
+    badgeText: '度',
+    badgeClass: 'bg-blue-700 text-white',
+    homeUrl: 'https://www.baidu.com',
+    placeholder: 'Search Baidu (百度) or enter a website URL...',
+  },
+  {
+    id: 'yahoo',
+    name: 'Yahoo',
+    shortLabel: 'Yahoo!',
+    badgeText: 'Y!',
+    badgeClass: 'bg-violet-700 text-white',
+    homeUrl: 'https://search.yahoo.com',
+    placeholder: 'Search Yahoo! or enter a website URL...',
+  },
+  {
+    id: 'yandex',
+    name: 'Yandex',
+    shortLabel: 'Yandex',
+    badgeText: 'Я',
+    badgeClass: 'bg-red-600 text-white',
+    homeUrl: 'https://yandex.com',
+    placeholder: 'Search Yandex or enter a website URL...',
+  },
+  {
+    id: 'naver',
+    name: 'Naver',
+    shortLabel: 'NAVER',
+    badgeText: 'N',
+    badgeClass: 'bg-emerald-600 text-white',
+    homeUrl: 'https://www.naver.com',
+    placeholder: 'Search Naver or enter a website URL...',
+  },
+];
+
+interface SearchWebResultItem {
+  title: string;
+  url: string;
+  displayHost: string;
+  snippet: string;
+  publishedAt?: string;
+}
+
+interface WikipediaKnowledgePayload {
+  title: string;
+  description: string;
+  extract: string;
+  fullExtract: string;
+  url: string;
+  thumbnailUrl?: string;
+  relatedArticles: Array<{
+    title: string;
+    snippet: string;
+    url: string;
+  }>;
+}
+
+interface SearchResponsePayload {
+  query: string;
+  engine: SearchEngineId;
+  engineName: string;
+  directEngineUrl: string;
+  aiOverview: {
+    summary: string;
+    sources: Array<{ title: string; uri: string }>;
+    modeLabel?: string;
+  } | null;
+  wikipedia?: WikipediaKnowledgePayload | null;
+  webResults: SearchWebResultItem[];
+  newsResults: SearchWebResultItem[];
+  images: Array<{
+    title: string;
+    imageUrl: string;
+    sourceUrl: string;
+    sourceName: string;
+  }>;
+  videos: Array<{
+    videoId: string;
+    title: string;
+    channelName: string;
+    thumbnailUrl: string;
+    canonicalUrl: string;
+  }>;
+  fetchedAt: string;
+}
+
+interface YouTubeFeedVideo {
+  videoId: string;
+  title: string;
+  channelName: string;
+  durationText: string;
+  viewCountText: string;
+  publishedTimeText: string;
+  thumbnailUrl: string;
+  canonicalUrl: string;
+}
+
+interface YouTubeVideoDetailPayload {
+  videoId: string;
+  canonicalUrl: string;
+  embedUrl: string;
+  title: string;
+  authorName: string;
+  viewCount: string | null;
+  likeCount: string | null;
+  publishDate: string | null;
+  description: string;
+  relatedVideos: YouTubeFeedVideo[];
+  playableInEmbed: boolean;
+  playabilityReason: string | null;
+}
 
 interface VideoEmbedSuggestion {
   platform:
@@ -64,8 +237,9 @@ interface InspectedWebPage {
   fetchedAt: string;
 }
 
-type TabKind = 'newtab' | 'web' | 'player' | 'history' | 'bookmarks';
+type TabKind = 'newtab' | 'web' | 'search' | 'youtube' | 'player' | 'history' | 'bookmarks' | 'discover';
 type WebViewMode = 'proxy' | 'live' | 'reader';
+type SearchCategoryTab = 'all' | 'ai' | 'wikipedia' | 'images' | 'videos' | 'news';
 
 interface ProxySessionInfo {
   sessionId: string;
@@ -74,11 +248,29 @@ interface ProxySessionInfo {
   uaMode: 'mobile' | 'desktop';
 }
 
+interface YouTubeTabState {
+  category: string;
+  searchDraft: string;
+  videos: YouTubeFeedVideo[];
+  loading: boolean;
+  activeVideo: YouTubeVideoDetailPayload | null;
+  error: string | null;
+  privacyEmbed: boolean;
+  embedNonce: number;
+  theaterMode?: boolean;
+}
+
 interface BrowserTab {
   id: string;
   title: string;
   kind: TabKind;
   url: string;
+  searchQuery: string;
+  searchEngine: SearchEngineId;
+  searchAiMode: boolean;
+  searchTab: SearchCategoryTab;
+  searchData: SearchResponsePayload | null;
+  discoverTopic: string;
   historyStack: string[];
   historyIndex: number;
   loading: boolean;
@@ -86,6 +278,8 @@ interface BrowserTab {
   inspected: InspectedWebPage | null;
   viewMode: WebViewMode;
   reloadNonce: number;
+  playerMediaId: string | null;
+  ytState: YouTubeTabState;
 }
 
 interface BrowserWindowState {
@@ -94,6 +288,10 @@ interface BrowserWindowState {
   isIncognito: boolean;
   tabs: BrowserTab[];
   activeTabId: string;
+  preferredEngine: SearchEngineId;
+  viewportMode: 'desktop' | 'mobile';
+  zoomPct: 90 | 100 | 115;
+  aiModeDefault: boolean;
 }
 
 interface BrowserHistoryEntry {
@@ -110,90 +308,76 @@ interface BrowserBookmarkItem {
   createdAt: number;
 }
 
-const HISTORY_STORAGE_KEY = 'm2m_browser_history_v1';
-const BOOKMARKS_STORAGE_KEY = 'm2m_browser_bookmarks_v1';
-
-const SPEED_DIAL_SITES: Array<{
+interface CustomShortcutItem {
+  id: string;
   name: string;
   url: string;
-  category: string;
-  note: string;
-}> = [
+  badge: string;
+  badgeBg: string;
+}
+
+interface WebBrowserWorkspaceProps {
+  userLabel?: string;
+  onOpenTool?: (toolId: string) => void;
+}
+
+const HISTORY_STORAGE_KEY = 'm2m_browser_history_v1';
+const BOOKMARKS_STORAGE_KEY = 'm2m_browser_bookmarks_v1';
+const SHORTCUTS_STORAGE_KEY = 'm2m_browser_shortcuts_v1';
+
+const DEFAULT_SHORTCUTS: CustomShortcutItem[] = [
   {
-    name: 'Instagram Login',
-    url: 'https://www.instagram.com/accounts/login/',
-    category: 'Social',
-    note: 'Open & Sign In Inside App',
-  },
-  {
-    name: 'Instagram',
-    url: 'https://www.instagram.com/',
-    category: 'Social',
-    note: 'Explore, Reels & Profiles',
-  },
-  {
-    name: 'Facebook',
-    url: 'https://m.facebook.com/',
-    category: 'Social',
-    note: 'Mobile Web & Login In-App',
-  },
-  {
-    name: 'TikTok',
-    url: 'https://www.tiktok.com/',
-    category: 'Social Video',
-    note: 'Browse & Watch Inside App',
-  },
-  {
-    name: 'Web Search',
-    url: 'https://html.duckduckgo.com/html/',
-    category: 'Search',
-    note: 'Search Websites Live In-App',
-  },
-  {
+    id: 'sc_yt',
     name: 'YouTube',
     url: 'https://www.youtube.com',
-    category: 'Video',
-    note: 'Videos & Integrated Player',
+    badge: '▶',
+    badgeBg: 'bg-red-600 text-white',
   },
   {
+    id: 'sc_ig_login',
+    name: 'Instagram',
+    url: 'https://www.instagram.com/accounts/login/',
+    badge: 'IG',
+    badgeBg: 'bg-gradient-to-tr from-amber-500 via-pink-600 to-violet-600 text-white',
+  },
+  {
+    id: 'sc_fb',
+    name: 'Facebook',
+    url: 'https://m.facebook.com/',
+    badge: 'f',
+    badgeBg: 'bg-blue-600 text-white',
+  },
+  {
+    id: 'sc_tt',
+    name: 'TikTok',
+    url: 'https://www.tiktok.com/',
+    badge: '♪',
+    badgeBg: 'bg-slate-900 text-white border border-slate-700',
+  },
+  {
+    id: 'sc_wiki',
     name: 'Wikipedia',
     url: 'https://en.wikipedia.org/wiki/Main_Page',
-    category: 'Knowledge',
-    note: 'Interactive Encyclopedia',
-  },
-  {
-    name: 'Internet Archive',
-    url: 'https://archive.org',
-    category: 'Media & Web',
-    note: 'Videos, Books & Web',
+    badge: 'W',
+    badgeBg: 'bg-slate-200 text-slate-900',
   },
 ];
 
 const DEFAULT_BOOKMARKS: BrowserBookmarkItem[] = [
-  {
-    id: 'bm_wiki',
-    url: 'https://en.wikipedia.org/wiki/Main_Page',
-    title: 'Wikipedia',
-    createdAt: 1700000000000,
-  },
-  {
-    id: 'bm_ig',
-    url: 'https://www.instagram.com',
-    title: 'Instagram',
-    createdAt: 1700000000001,
-  },
-  {
-    id: 'bm_fb',
-    url: 'https://www.facebook.com',
-    title: 'Facebook',
-    createdAt: 1700000000002,
-  },
-  {
-    id: 'bm_tiktok',
-    url: 'https://www.tiktok.com',
-    title: 'TikTok',
-    createdAt: 1700000000003,
-  },
+  { id: 'bm_yt', url: 'https://www.youtube.com', title: 'YouTube', createdAt: 1700000000000 },
+  { id: 'bm_ig', url: 'https://www.instagram.com/accounts/login/', title: 'Instagram', createdAt: 1700000000001 },
+  { id: 'bm_fb', url: 'https://m.facebook.com/', title: 'Facebook', createdAt: 1700000000002 },
+  { id: 'bm_tt', url: 'https://www.tiktok.com/', title: 'TikTok', createdAt: 1700000000003 },
+  { id: 'bm_wiki', url: 'https://en.wikipedia.org/wiki/Main_Page', title: 'Wikipedia', createdAt: 1700000000004 },
+  { id: 'bm_arch', url: 'https://archive.org', title: 'Archive.org', createdAt: 1700000000005 },
+];
+
+const DISCOVER_TOPICS = [
+  { id: 'For You', query: 'today trending news and technology breakthroughs' },
+  { id: 'Video', query: 'trending viral videos and tutorials 2026' },
+  { id: 'Cricket', query: 'live cricket match scores schedule highlights' },
+  { id: 'Top news', query: 'world top breaking news headlines today' },
+  { id: 'Entertainment', query: 'movies box office music entertainment news' },
 ];
 
 function makeUid(prefix: string): string {
@@ -209,22 +393,19 @@ function isSafeHttpUrl(urlStr: string): boolean {
   }
 }
 
-function normalizeOmniboxInput(raw: string): string {
+function looksLikeDomainOrUrl(raw: string): string | null {
   const trimmed = raw.trim();
-  if (!trimmed) return '';
+  if (!trimmed) return null;
   if (/^https?:\/\//i.test(trimmed)) {
-    return isSafeHttpUrl(trimmed) ? trimmed : '';
+    return isSafeHttpUrl(trimmed) ? trimmed : null;
   }
-  // Reject non-http protocols like javascript:, data:, file:
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
-    return '';
+    return null;
   }
-  // Looks like a domain/hostname (e.g., instagram.com, tiktok.com/@user, localhost blocked server-side)
   if (!/\s/.test(trimmed) && /^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}([/:?#].*)?$/.test(trimmed)) {
     return `https://${trimmed}`;
   }
-  // Treat plain text as a live DuckDuckGo HTML web search URL
-  return `https://html.duckduckgo.com/html/?q=${encodeURIComponent(trimmed)}`;
+  return null;
 }
 
 function clientResolveMedia(rawUrl: string): VideoEmbedSuggestion | null {
@@ -250,7 +431,11 @@ function clientResolveMedia(rawUrl: string): VideoEmbedSuggestion | null {
         label: 'Direct Audio Stream',
       };
     }
-    if (host === 'youtu.be' || host.endsWith('youtube.com')) {
+    if (
+      host === 'youtu.be' ||
+      host.endsWith('youtube.com') ||
+      host.endsWith('youtube-nocookie.com')
+    ) {
       let id = '';
       if (host === 'youtu.be') {
         id = path.split('/').filter(Boolean)[0] || '';
@@ -263,7 +448,9 @@ function clientResolveMedia(rawUrl: string): VideoEmbedSuggestion | null {
       if (/^[a-zA-Z0-9_-]{11}$/.test(id)) {
         return {
           platform: 'youtube',
-          embedUrl: `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0`,
+          embedUrl:
+            buildYouTubeEmbedUrl(id, { autoplay: true, privacyMode: false }) ||
+            `https://www.youtube.com/embed/${id}?autoplay=1&rel=0&playsinline=1&enablejsapi=1`,
           playableInHtmlVideo: false,
           label: 'YouTube Video Player',
         };
@@ -297,6 +484,9 @@ function clientResolveMedia(rawUrl: string): VideoEmbedSuggestion | null {
         path.includes('/videos/') ||
         path.includes('/reel/') ||
         path.includes('/watch') ||
+        path.includes('/share/v/') ||
+        path.includes('/share/r/') ||
+        (path === '/video.php' && parsed.searchParams.has('v')) ||
         host === 'fb.watch'
       ) {
         return {
@@ -326,20 +516,56 @@ function clientResolveMedia(rawUrl: string): VideoEmbedSuggestion | null {
   }
 }
 
-function createTab(kind: TabKind = 'newtab', url = '', title?: string): BrowserTab {
+function createDefaultYouTubeState(): YouTubeTabState {
+  return {
+    category: 'home',
+    searchDraft: '',
+    videos: [],
+    loading: false,
+    activeVideo: null,
+    error: null,
+    privacyEmbed: false,
+    embedNonce: 0,
+    theaterMode: false,
+  };
+}
+
+function tabHasActivePlayback(tab: BrowserTab): boolean {
+  if (tab.kind === 'youtube' && Boolean(tab.ytState.activeVideo)) return true;
+  if (tab.kind === 'player' && Boolean(tab.playerMediaId)) return true;
+  if (tab.kind === 'web' && Boolean(tab.url && clientResolveMedia(tab.url))) return true;
+  return false;
+}
+
+function createTab(
+  kind: TabKind = 'newtab',
+  url = '',
+  title?: string,
+  engine: SearchEngineId = 'google'
+): BrowserTab {
   const defaultTitle =
     kind === 'player'
-      ? 'Video Player'
+      ? 'My Videos & Player'
       : kind === 'history'
         ? 'History'
         : kind === 'bookmarks'
           ? 'Bookmarks'
-          : title || 'New Tab';
+          : kind === 'discover'
+            ? 'News & Discover'
+            : kind === 'search'
+              ? title || 'Web Search'
+              : title || 'New Tab';
   return {
     id: makeUid('tab'),
     title: defaultTitle,
     kind,
     url,
+    searchQuery: '',
+    searchEngine: engine,
+    searchAiMode: false,
+    searchTab: 'all',
+    searchData: null,
+    discoverTopic: 'For You',
     historyStack: url ? [url] : [],
     historyIndex: url ? 0 : -1,
     loading: false,
@@ -347,30 +573,123 @@ function createTab(kind: TabKind = 'newtab', url = '', title?: string): BrowserT
     inspected: null,
     viewMode: 'proxy',
     reloadNonce: 0,
+    playerMediaId: null,
+    ytState: createDefaultYouTubeState(),
   };
 }
 
-function createWindow(isIncognito: boolean, indexNum: number): BrowserWindowState {
-  const firstTab = createTab('newtab', '', isIncognito ? 'Incognito Tab' : 'New Tab');
+function createWindow(
+  isIncognito: boolean,
+  indexNum: number,
+  engine: SearchEngineId = 'google'
+): BrowserWindowState {
+  const firstTab = createTab(
+    'newtab',
+    '',
+    isIncognito ? 'Incognito Tab' : 'New Tab',
+    engine
+  );
   return {
     id: makeUid('win'),
     title: isIncognito ? `Incognito ${indexNum}` : `Window ${indexNum}`,
     isIncognito,
     tabs: [firstTab],
     activeTabId: firstTab.id,
+    preferredEngine: engine,
+    viewportMode: 'desktop',
+    zoomPct: 100,
+    aiModeDefault: false,
   };
 }
 
-export function WebBrowserWorkspace() {
+function renderEngineWordmark(engine: SearchEngineId, isLightBg: boolean) {
+  switch (engine) {
+    case 'google':
+      return (
+        <span className="text-5xl sm:text-7xl font-bold tracking-tight select-none">
+          <span className={isLightBg ? 'text-blue-600' : 'text-white'}>G</span>
+          <span className={isLightBg ? 'text-red-500' : 'text-white'}>o</span>
+          <span className={isLightBg ? 'text-amber-400' : 'text-white'}>o</span>
+          <span className={isLightBg ? 'text-blue-600' : 'text-white'}>g</span>
+          <span className={isLightBg ? 'text-emerald-600' : 'text-white'}>l</span>
+          <span className={isLightBg ? 'text-red-500' : 'text-white'}>e</span>
+        </span>
+      );
+    case 'bing':
+      return (
+        <span
+          className={`text-4xl sm:text-6xl font-bold tracking-tight select-none ${
+            isLightBg ? 'text-sky-700' : 'text-white'
+          }`}
+        >
+          Microsoft <span className="text-sky-400">Bing</span>
+        </span>
+      );
+    case 'baidu':
+      return (
+        <span
+          className={`text-4xl sm:text-6xl font-bold tracking-tight select-none ${
+            isLightBg ? 'text-blue-700' : 'text-white'
+          }`}
+        >
+          Bai<span className="text-red-500">du</span> 百度
+        </span>
+      );
+    case 'yahoo':
+      return (
+        <span
+          className={`text-5xl sm:text-7xl font-extrabold italic tracking-tight select-none ${
+            isLightBg ? 'text-violet-700' : 'text-violet-300'
+          }`}
+        >
+          yahoo!
+        </span>
+      );
+    case 'yandex':
+      return (
+        <span
+          className={`text-5xl sm:text-7xl font-bold tracking-tight select-none ${
+            isLightBg ? 'text-slate-900' : 'text-white'
+          }`}
+        >
+          <span className="text-red-500">Y</span>andex
+        </span>
+      );
+    case 'naver':
+      return (
+        <span className="text-5xl sm:text-7xl font-black tracking-tight text-emerald-500 select-none">
+          NAVER
+        </span>
+      );
+  }
+}
+
+export function WebBrowserWorkspace({
+  userLabel = 'M2M User',
+  onOpenTool,
+}: WebBrowserWorkspaceProps) {
+  const [selectedEngine, setSelectedEngine] = useState<SearchEngineId>('google');
+  const [enginePickerWinId, setEnginePickerWinId] = useState<string | null>(null);
+  const [theme, setTheme] = useState<BrowserThemeId>('cosmic');
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [textModeOnly, setTextModeOnly] = useState(false);
+
   const [windows, setWindows] = useState<BrowserWindowState[]>(() => [
-    createWindow(false, 1),
+    createWindow(false, 1, 'google'),
   ]);
-  const [activeWindowId, setActiveWindowId] = useState<string>(() => '');
+  const [primaryWindowId, setPrimaryWindowId] = useState<string>('');
+  const [focusedWindowId, setFocusedWindowId] = useState<string>('');
   const [splitWindowId, setSplitWindowId] = useState<string | null>(null);
   const [showBookmarksBar, setShowBookmarksBar] = useState(true);
-  const [viewportMode, setViewportMode] = useState<'desktop' | 'mobile'>('desktop');
   const [uaMode, setUaMode] = useState<'mobile' | 'desktop'>('mobile');
-  const [zoomPct, setZoomPct] = useState<90 | 100 | 115>(100);
+
+  // Mobile-inspired overlays (Tab Switcher Grid + 3-Dot Menu Drawer + Add Shortcut Modal)
+  const [tabGridOpen, setTabGridOpen] = useState(false);
+  const [tabGridFilter, setTabGridFilter] = useState<'regular' | 'incognito'>('regular');
+  const [menuDrawerOpen, setMenuDrawerOpen] = useState(false);
+  const [addShortcutOpen, setAddShortcutOpen] = useState(false);
+  const [newShortcutName, setNewShortcutName] = useState('');
+  const [newShortcutUrl, setNewShortcutUrl] = useState('');
 
   // Isolated proxy sessions for Regular vs Incognito browsing
   const [regularProxySession, setRegularProxySession] = useState<ProxySessionInfo | null>(null);
@@ -378,8 +697,9 @@ export function WebBrowserWorkspace() {
   const regularSessionPromiseRef = useRef<Promise<ProxySessionInfo> | null>(null);
   const incognitoSessionPromiseRef = useRef<Promise<ProxySessionInfo> | null>(null);
   const iframeRefs = useRef<Record<string, HTMLIFrameElement | null>>({});
+  const rootContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // Regular browsing history & bookmarks (Incognito windows never write to these)
+  // History, Bookmarks, and Custom Shortcuts
   const [browsingHistory, setBrowsingHistory] = useState<BrowserHistoryEntry[]>(() => {
     try {
       const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
@@ -400,21 +720,41 @@ export function WebBrowserWorkspace() {
       return DEFAULT_BOOKMARKS;
     }
   });
+  const [shortcuts, setShortcuts] = useState<CustomShortcutItem[]>(() => {
+    try {
+      const raw = localStorage.getItem(SHORTCUTS_STORAGE_KEY);
+      if (!raw) return DEFAULT_SHORTCUTS;
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_SHORTCUTS;
+    } catch {
+      return DEFAULT_SHORTCUTS;
+    }
+  });
 
-  // Integrated Video Player shared queue
+  // Integrated Video Player shared queue (per-tab playerMediaId controls what plays in each tab/window)
   const [mediaQueue, setMediaQueue] = useState<IntegratedMediaItem[]>([]);
-  const [activeMediaId, setActiveMediaId] = useState<string | null>(null);
   const blobUrlsRef = useRef<string[]>([]);
 
-  // Address bar drafts keyed by windowId
+  // Address bar, home search, and history filter drafts per window/tab
   const [addressDrafts, setAddressDrafts] = useState<Record<string, string>>({});
-  const [historyFilter, setHistoryFilter] = useState('');
+  const [homeSearchDrafts, setHomeSearchDrafts] = useState<Record<string, string>>({});
+  const [historyFilters, setHistoryFilters] = useState<Record<string, string>>({});
+  const [listeningMic, setListeningMic] = useState(false);
 
-  // Ensure activeWindowId always points to a valid window
-  const resolvedActiveWindowId = useMemo(() => {
-    if (windows.some((w) => w.id === activeWindowId)) return activeWindowId;
+  const resolvedPrimaryWindowId = useMemo(() => {
+    if (windows.some((w) => w.id === primaryWindowId)) return primaryWindowId;
     return windows[0]?.id || '';
-  }, [windows, activeWindowId]);
+  }, [windows, primaryWindowId]);
+
+  const resolvedFocusedWindowId = useMemo(() => {
+    if (windows.some((w) => w.id === focusedWindowId)) return focusedWindowId;
+    return resolvedPrimaryWindowId;
+  }, [windows, focusedWindowId, resolvedPrimaryWindowId]);
+
+  const activeEngineMeta = useMemo(
+    () => SEARCH_ENGINES.find((e) => e.id === selectedEngine) || SEARCH_ENGINES[0],
+    [selectedEngine]
+  );
 
   const ensureProxySession = useCallback(
     async (isIncognito: boolean): Promise<ProxySessionInfo> => {
@@ -473,112 +813,47 @@ export function WebBrowserWorkspace() {
   }, [bookmarks]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(SHORTCUTS_STORAGE_KEY, JSON.stringify(shortcuts.slice(0, 16)));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [shortcuts]);
+
+  useEffect(() => {
     return () => {
       blobUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
     };
   }, []);
 
-  const activeMediaItem = useMemo(
-    () => mediaQueue.find((m) => m.id === activeMediaId) || mediaQueue[0] || null,
-    [mediaQueue, activeMediaId]
-  );
-
-  const enqueueAndPlayMedia = useCallback(
-    (item: Omit<IntegratedMediaItem, 'id' | 'addedAt'>, openPlayerTabInWindowId?: string) => {
-      const newItem: IntegratedMediaItem = {
-        ...item,
-        id: makeUid('media'),
-        addedAt: Date.now(),
-      };
-      setMediaQueue((prev) => {
-        const filtered = prev.filter((m) => m.playableUrl !== newItem.playableUrl);
-        return [newItem, ...filtered].slice(0, 40);
-      });
-      setActiveMediaId(newItem.id);
-
-      if (openPlayerTabInWindowId) {
-        setWindows((prev) =>
-          prev.map((win) => {
-            if (win.id !== openPlayerTabInWindowId) return win;
-            const existingPlayerTab = win.tabs.find((t) => t.kind === 'player');
-            if (existingPlayerTab) {
-              return { ...win, activeTabId: existingPlayerTab.id };
-            }
-            const nextTab = createTab('player', '', 'Video Player');
-            return {
-              ...win,
-              tabs: [...win.tabs, nextTab],
-              activeTabId: nextTab.id,
-            };
-          })
-        );
+  const toggleFullscreen = async () => {
+    const next = !isFullscreen;
+    setIsFullscreen(next);
+    try {
+      if (next && rootContainerRef.current?.requestFullscreen) {
+        await rootContainerRef.current.requestFullscreen();
+      } else if (!next && document.fullscreenElement) {
+        await document.exitFullscreen();
       }
-    },
-    []
-  );
+    } catch {
+      // Fallback fixed-inset fullscreen works reliably inside iFrames even when native Fullscreen API is blocked
+    }
+  };
 
-  const handleAddMediaUrl = useCallback(
-    (rawUrl: string, targetWindowId?: string) => {
-      const normalized = normalizeOmniboxInput(rawUrl);
-      if (!normalized) return;
-      const resolved = clientResolveMedia(normalized);
-      if (resolved) {
-        enqueueAndPlayMedia(
-          {
-            title:
-              resolved.platform === 'direct_video' || resolved.platform === 'direct_audio'
-                ? normalized.split('/').pop()?.split('?')[0] || 'Media Stream'
-                : `${resolved.label}`,
-            sourceUrl: normalized,
-            playableUrl: resolved.embedUrl,
-            kind:
-              resolved.platform === 'direct_video'
-                ? 'html_video'
-                : resolved.platform === 'direct_audio'
-                  ? 'html_audio'
-                  : 'embed',
-            platformLabel: resolved.label,
-          },
-          targetWindowId
-        );
-      } else {
-        // Attempt direct HTML5 video stream
-        enqueueAndPlayMedia(
-          {
-            title: normalized.split('/').pop()?.split('?')[0] || normalized,
-            sourceUrl: normalized,
-            playableUrl: normalized,
-            kind: 'html_video',
-            platformLabel: 'Video URL',
-          },
-          targetWindowId
-        );
+  useEffect(() => {
+    const onFsChange = () => {
+      if (!document.fullscreenElement) {
+        // Keep fixed-inset state synced only if user exited native fullscreen via Escape
+        setIsFullscreen(false);
       }
-    },
-    [enqueueAndPlayMedia]
-  );
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
 
-  const handleAddLocalMediaFiles = useCallback(
-    (files: FileList) => {
-      const list = Array.from(files).slice(0, 10);
-      list.forEach((file, idx) => {
-        const blobUrl = URL.createObjectURL(file);
-        blobUrlsRef.current.push(blobUrl);
-        const isAudio = file.type.startsWith('audio/');
-        const item: IntegratedMediaItem = {
-          id: makeUid('local'),
-          title: file.name,
-          sourceUrl: file.name,
-          playableUrl: blobUrl,
-          kind: isAudio ? 'html_audio' : 'html_video',
-          platformLabel: isAudio ? 'Local Audio File' : 'Local Video File',
-          addedAt: Date.now() + idx,
-        };
-        setMediaQueue((prev) => [item, ...prev].slice(0, 40));
-        if (idx === 0) {
-          setActiveMediaId(item.id);
-        }
-      });
+  const updateWindowState = useCallback(
+    (windowId: string, updater: (win: BrowserWindowState) => BrowserWindowState) => {
+      setWindows((prev) => prev.map((w) => (w.id === windowId ? updater(w) : w)));
     },
     []
   );
@@ -596,6 +871,167 @@ export function WebBrowserWorkspace() {
       );
     },
     []
+  );
+
+  const enqueueAndPlayMedia = useCallback(
+    (
+      item: Omit<IntegratedMediaItem, 'id' | 'addedAt'>,
+      targetWindowId?: string,
+      targetTabId?: string
+    ) => {
+      const newItem: IntegratedMediaItem = {
+        ...item,
+        id: makeUid('media'),
+        addedAt: Date.now(),
+      };
+      setMediaQueue((prev) => {
+        const filtered = prev.filter((m) => m.playableUrl !== newItem.playableUrl);
+        return [newItem, ...filtered].slice(0, 40);
+      });
+
+      if (targetWindowId && targetTabId) {
+        updateTabInWindow(targetWindowId, targetTabId, (t) => ({
+          ...t,
+          playerMediaId: newItem.id,
+        }));
+      } else if (targetWindowId) {
+        setWindows((prev) =>
+          prev.map((win) => {
+            if (win.id !== targetWindowId) return win;
+            const existingPlayerTab = win.tabs.find((t) => t.kind === 'player');
+            if (existingPlayerTab) {
+              return {
+                ...win,
+                activeTabId: existingPlayerTab.id,
+                tabs: win.tabs.map((t) =>
+                  t.id === existingPlayerTab.id ? { ...t, playerMediaId: newItem.id } : t
+                ),
+              };
+            }
+            const nextTab: BrowserTab = {
+              ...createTab('player', '', 'Video Player', win.preferredEngine),
+              playerMediaId: newItem.id,
+            };
+            return {
+              ...win,
+              tabs: [...win.tabs, nextTab],
+              activeTabId: nextTab.id,
+            };
+          })
+        );
+      }
+    },
+    [updateTabInWindow]
+  );
+
+  const handleAddMediaUrl = useCallback(
+    async (
+      rawUrl: string,
+      targetWindowId?: string,
+      titleOverride?: string,
+      targetTabId?: string
+    ) => {
+      const urlCandidate = looksLikeDomainOrUrl(rawUrl) || rawUrl.trim();
+      if (!isSafeHttpUrl(urlCandidate)) return;
+      let resolved = clientResolveMedia(urlCandidate);
+      let resolvedTitle = titleOverride || '';
+
+      if (
+        !resolved &&
+        !/\.(mp4|webm|ogg|mov|m4v|m3u8|mp3|wav|m4a|aac|flac)(\?.*)?$/i.test(urlCandidate)
+      ) {
+        try {
+          const resp = await fetch(`/api/browser/inspect?url=${encodeURIComponent(urlCandidate)}`);
+          if (resp.ok) {
+            const inspected = (await resp.json()) as InspectedWebPage;
+            if (!resolvedTitle && inspected.title) {
+              resolvedTitle = inspected.title;
+            }
+            if (inspected.embedSuggestion) {
+              resolved = inspected.embedSuggestion;
+            } else if (inspected.detectedVideoUrls?.[0]) {
+              const firstVid = inspected.detectedVideoUrls[0];
+              resolved = clientResolveMedia(firstVid) || {
+                platform: 'direct_video',
+                embedUrl: firstVid,
+                playableInHtmlVideo: true,
+                label: 'Detected Page Video',
+              };
+            }
+          }
+        } catch {
+          // Fall back to direct URL below
+        }
+      }
+
+      if (resolved) {
+        enqueueAndPlayMedia(
+          {
+            title:
+              resolvedTitle ||
+              (resolved.platform === 'direct_video' || resolved.platform === 'direct_audio'
+                ? urlCandidate.split('/').pop()?.split('?')[0] || 'Media Stream'
+                : resolved.label),
+            sourceUrl: urlCandidate,
+            playableUrl: resolved.embedUrl,
+            kind:
+              resolved.platform === 'direct_video'
+                ? 'html_video'
+                : resolved.platform === 'direct_audio'
+                  ? 'html_audio'
+                  : 'embed',
+            platformLabel: resolved.label,
+          },
+          targetWindowId,
+          targetTabId
+        );
+      } else {
+        enqueueAndPlayMedia(
+          {
+            title: resolvedTitle || urlCandidate.split('/').pop()?.split('?')[0] || urlCandidate,
+            sourceUrl: urlCandidate,
+            playableUrl: urlCandidate,
+            kind: 'html_video',
+            platformLabel: 'Video URL',
+          },
+          targetWindowId,
+          targetTabId
+        );
+      }
+    },
+    [enqueueAndPlayMedia]
+  );
+
+  const handleAddLocalMediaFiles = useCallback(
+    (files: FileList, targetWindowId?: string, targetTabId?: string) => {
+      const list = Array.from(files).slice(0, 10);
+      let firstItemId: string | null = null;
+      const addedItems: IntegratedMediaItem[] = list.map((file, idx) => {
+        const blobUrl = URL.createObjectURL(file);
+        blobUrlsRef.current.push(blobUrl);
+        const isAudio = file.type.startsWith('audio/');
+        const item: IntegratedMediaItem = {
+          id: makeUid('local'),
+          title: file.name,
+          sourceUrl: file.name,
+          playableUrl: blobUrl,
+          kind: isAudio ? 'html_audio' : 'html_video',
+          platformLabel: isAudio ? 'Local Audio File' : 'Local Video File',
+          addedAt: Date.now() + idx,
+        };
+        if (idx === 0) firstItemId = item.id;
+        return item;
+      });
+      if (addedItems.length === 0) return;
+      setMediaQueue((prev) => [...addedItems.reverse(), ...prev].slice(0, 40));
+      if (firstItemId && targetWindowId && targetTabId) {
+        updateTabInWindow(targetWindowId, targetTabId, (t) => ({
+          ...t,
+          playerMediaId: firstItemId,
+        }));
+      }
+    },
+    [updateTabInWindow]
   );
 
   const inspectTabReaderData = useCallback(
@@ -627,15 +1063,187 @@ export function WebBrowserWorkspace() {
     [updateTabInWindow]
   );
 
+  const loadYouTubeHomeOrSearch = useCallback(
+    async (windowId: string, tabId: string, categoryId = 'home', queryText = '') => {
+      updateTabInWindow(windowId, tabId, (t) => ({
+        ...t,
+        ytState: {
+          ...t.ytState,
+          category: queryText.trim() ? t.ytState.category : categoryId,
+          searchDraft: queryText,
+          loading: true,
+          error: null,
+          activeVideo: null,
+        },
+      }));
+      try {
+        if (queryText.trim()) {
+          const resp = await fetch(`/api/youtube/search?q=${encodeURIComponent(queryText.trim())}`);
+          const data = (await resp.json()) as { videos?: YouTubeFeedVideo[]; error?: string };
+          if (!resp.ok) throw new Error(data.error || 'Unable to search YouTube.');
+          updateTabInWindow(windowId, tabId, (t) => ({
+            ...t,
+            title: `YouTube: ${queryText.trim()}`,
+            ytState: {
+              ...t.ytState,
+              loading: false,
+              videos: data.videos || [],
+            },
+          }));
+        } else {
+          const resp = await fetch(`/api/youtube/home?category=${encodeURIComponent(categoryId)}`);
+          const data = (await resp.json()) as { videos?: YouTubeFeedVideo[]; error?: string };
+          if (!resp.ok) throw new Error(data.error || 'Unable to load YouTube feed.');
+          updateTabInWindow(windowId, tabId, (t) => ({
+            ...t,
+            title: 'YouTube',
+            ytState: {
+              ...t.ytState,
+              loading: false,
+              category: categoryId,
+              videos: data.videos || [],
+            },
+          }));
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to load YouTube.';
+        updateTabInWindow(windowId, tabId, (t) => ({
+          ...t,
+          ytState: {
+            ...t.ytState,
+            loading: false,
+            error: msg,
+          },
+        }));
+      }
+    },
+    [updateTabInWindow]
+  );
+
+  const openYouTubeVideoInBrowser = useCallback(
+    async (windowId: string, tabId: string, videoUrlOrId: string) => {
+      updateTabInWindow(windowId, tabId, (t) => ({
+        ...t,
+        ytState: {
+          ...t.ytState,
+          loading: true,
+          error: null,
+        },
+      }));
+      try {
+        const resp = await fetch(
+          `/api/youtube/metadata?videoId=${encodeURIComponent(videoUrlOrId)}`
+        );
+        const data = (await resp.json()) as YouTubeVideoDetailPayload & { error?: string };
+        if (!resp.ok) throw new Error(data.error || 'Unable to load video.');
+        updateTabInWindow(windowId, tabId, (t) => ({
+          ...t,
+          title: data.title ? `${data.title} - YouTube` : t.title,
+          url: data.canonicalUrl || t.url,
+          ytState: {
+            ...t.ytState,
+            loading: false,
+            activeVideo: data,
+            videos: data.relatedVideos?.length ? data.relatedVideos : t.ytState.videos,
+          },
+        }));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to play video.';
+        updateTabInWindow(windowId, tabId, (t) => ({
+          ...t,
+          ytState: {
+            ...t.ytState,
+            loading: false,
+            error: msg,
+          },
+        }));
+      }
+    },
+    [updateTabInWindow]
+  );
+
+  const runSearchInTab = useCallback(
+    async (
+      windowId: string,
+      tabId: string,
+      query: string,
+      engineOverride?: SearchEngineId,
+      aiModeOverride?: boolean,
+      targetKind: 'search' | 'discover' = 'search',
+      discoverTopic?: string,
+      targetSubTab?: SearchCategoryTab
+    ) => {
+      const cleanQuery = query.trim();
+      if (!cleanQuery) return;
+      const targetWin = windows.find((w) => w.id === windowId);
+      const engineToUse = engineOverride || targetWin?.preferredEngine || selectedEngine;
+      const useAi = aiModeOverride ?? targetWin?.aiModeDefault ?? false;
+
+      setAddressDrafts((prev) => ({ ...prev, [windowId]: cleanQuery }));
+
+      updateTabInWindow(windowId, tabId, (t) => ({
+        ...t,
+        kind: targetKind,
+        title: discoverTopic ? `${discoverTopic} · News` : `${cleanQuery} - ${engineToUse}`,
+        url: '',
+        searchQuery: cleanQuery,
+        searchEngine: engineToUse,
+        searchAiMode: useAi,
+        searchTab: targetSubTab || (useAi ? 'ai' : t.searchTab),
+        discoverTopic: discoverTopic || t.discoverTopic,
+        loading: true,
+        error: null,
+        playerMediaId: null,
+        ytState: { ...t.ytState, activeVideo: null },
+      }));
+
+      try {
+        const resp = await fetch(
+          `/api/browser/search?q=${encodeURIComponent(cleanQuery)}&engine=${encodeURIComponent(
+            engineToUse
+          )}&ai=${useAi ? '1' : '0'}`
+        );
+        const data = (await resp.json()) as SearchResponsePayload & { error?: string };
+        if (!resp.ok) {
+          throw new Error(data.error || 'Web search failed.');
+        }
+
+        updateTabInWindow(windowId, tabId, (t) => ({
+          ...t,
+          loading: false,
+          searchData: data,
+          error: null,
+        }));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to complete web search.';
+        updateTabInWindow(windowId, tabId, (t) => ({
+          ...t,
+          loading: false,
+          error: msg,
+        }));
+      }
+    },
+    [windows, selectedEngine, updateTabInWindow]
+  );
+
   const navigateTabToUrl = useCallback(
     async (
       windowId: string,
       tabId: string,
       rawInput: string,
-      options?: { pushHistory?: boolean; targetHistoryIndex?: number }
+      options?: {
+        pushHistory?: boolean;
+        targetHistoryIndex?: number;
+        engineOverride?: SearchEngineId;
+        aiModeOverride?: boolean;
+        forceWebProxy?: boolean;
+      }
     ) => {
-      const normalized = normalizeOmniboxInput(rawInput);
-      if (!normalized) {
+      const trimmed = rawInput.trim();
+      if (!trimmed) return;
+
+      // Reject dangerous non-http protocols explicitly
+      if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !/^https?:\/\//i.test(trimmed)) {
         updateTabInWindow(windowId, tabId, (t) => ({
           ...t,
           error: 'Only valid http:// or https:// web addresses and search terms are supported.',
@@ -643,25 +1251,106 @@ export function WebBrowserWorkspace() {
         return;
       }
 
+      const directUrl = looksLikeDomainOrUrl(trimmed);
+      if (!directUrl) {
+        await runSearchInTab(
+          windowId,
+          tabId,
+          trimmed,
+          options?.engineOverride,
+          options?.aiModeOverride
+        );
+        return;
+      }
+
+      // Detect YouTube domain navigation & render interactive playable YouTube Browser Mode inside app
+      if (!options?.forceWebProxy) {
+        try {
+          const parsedYt = new URL(directUrl);
+          const ytHost = parsedYt.hostname.toLowerCase().replace(/^www\./, '');
+          if (
+            ytHost === 'youtube.com' ||
+            ytHost === 'm.youtube.com' ||
+            ytHost === 'music.youtube.com' ||
+            ytHost === 'youtu.be'
+          ) {
+            setAddressDrafts((prev) => ({ ...prev, [windowId]: directUrl }));
+            const resolvedYtEmbed = clientResolveMedia(directUrl);
+            const qParam = parsedYt.searchParams.get('search_query') || '';
+            const ytTitle = qParam ? `YouTube: ${qParam}` : 'YouTube';
+            const targetWinYt = windows.find((w) => w.id === windowId);
+            const isIncognitoYt = Boolean(targetWinYt?.isIncognito);
+
+            updateTabInWindow(windowId, tabId, (t) => {
+              const nextStack =
+                options?.pushHistory === false
+                  ? t.historyStack
+                  : [...t.historyStack.slice(0, t.historyIndex + 1), directUrl];
+              const nextIdx =
+                typeof options?.targetHistoryIndex === 'number'
+                  ? options.targetHistoryIndex
+                  : nextStack.length - 1;
+              return {
+                ...t,
+                kind: 'youtube',
+                url: directUrl,
+                title: ytTitle,
+                historyStack: nextStack,
+                historyIndex: nextIdx,
+                loading: false,
+                error: null,
+                playerMediaId: null,
+              };
+            });
+
+            if (!isIncognitoYt) {
+              setBrowsingHistory((prev) => {
+                const nextEntry: BrowserHistoryEntry = {
+                  id: makeUid('hist'),
+                  url: directUrl,
+                  title: ytTitle,
+                  visitedAt: Date.now(),
+                };
+                const deduped = prev.filter(
+                  (item) => !(item.url === nextEntry.url && Date.now() - item.visitedAt < 60_000)
+                );
+                return [nextEntry, ...deduped].slice(0, 120);
+              });
+            }
+
+            if (resolvedYtEmbed?.platform === 'youtube') {
+              await openYouTubeVideoInBrowser(windowId, tabId, directUrl);
+            } else if (qParam) {
+              await loadYouTubeHomeOrSearch(windowId, tabId, 'home', qParam);
+            } else {
+              await loadYouTubeHomeOrSearch(windowId, tabId, 'home', '');
+            }
+            return;
+          }
+        } catch {
+          // continue standard navigation
+        }
+      }
+
       const targetWin = windows.find((w) => w.id === windowId);
       const isIncognito = Boolean(targetWin?.isIncognito);
       const existingTab = targetWin?.tabs.find((t) => t.id === tabId);
-      const currentMode: WebViewMode = existingTab?.viewMode || 'proxy';
+      const currentMode: WebViewMode = textModeOnly ? 'reader' : existingTab?.viewMode || 'proxy';
 
-      setAddressDrafts((prev) => ({ ...prev, [windowId]: normalized }));
+      setAddressDrafts((prev) => ({ ...prev, [windowId]: directUrl }));
 
-      let safeHost = normalized;
+      let safeHost = directUrl;
       try {
-        safeHost = new URL(normalized).hostname.replace(/^www\./, '');
+        safeHost = new URL(directUrl).hostname.replace(/^www\./, '');
       } catch {
-        // keep normalized
+        // keep directUrl
       }
 
       updateTabInWindow(windowId, tabId, (t) => {
         const nextStack =
           options?.pushHistory === false
             ? t.historyStack
-            : [...t.historyStack.slice(0, t.historyIndex + 1), normalized];
+            : [...t.historyStack.slice(0, t.historyIndex + 1), directUrl];
         const nextIdx =
           typeof options?.targetHistoryIndex === 'number'
             ? options.targetHistoryIndex
@@ -669,17 +1358,19 @@ export function WebBrowserWorkspace() {
         return {
           ...t,
           kind: 'web',
-          url: normalized,
+          url: directUrl,
           title: safeHost,
+          viewMode: currentMode,
           historyStack: nextStack,
           historyIndex: nextIdx,
           loading: true,
           error: null,
           reloadNonce: t.reloadNonce + 1,
+          playerMediaId: null,
+          ytState: { ...t.ytState, activeVideo: null },
         };
       });
 
-      // Ensure isolated proxy session is ready for In-App Browser rendering
       try {
         await ensureProxySession(isIncognito);
       } catch (err) {
@@ -692,12 +1383,11 @@ export function WebBrowserWorkspace() {
         return;
       }
 
-      // Record visit to regular History only in non-Incognito windows
       if (!isIncognito) {
         setBrowsingHistory((prev) => {
           const nextEntry: BrowserHistoryEntry = {
             id: makeUid('hist'),
-            url: normalized,
+            url: directUrl,
             title: safeHost,
             visitedAt: Date.now(),
           };
@@ -709,15 +1399,26 @@ export function WebBrowserWorkspace() {
       }
 
       if (currentMode === 'reader') {
-        await inspectTabReaderData(windowId, tabId, normalized);
+        await inspectTabReaderData(windowId, tabId, directUrl);
       }
     },
-    [windows, updateTabInWindow, ensureProxySession, inspectTabReaderData]
+    [
+      windows,
+      textModeOnly,
+      updateTabInWindow,
+      runSearchInTab,
+      openYouTubeVideoInBrowser,
+      loadYouTubeHomeOrSearch,
+      ensureProxySession,
+      inspectTabReaderData,
+    ]
   );
 
   const handleOpenNewTab = useCallback(
     (windowId: string, kind: TabKind = 'newtab', initialUrl?: string) => {
-      const tab = createTab(kind, initialUrl || '');
+      const targetWin = windows.find((w) => w.id === windowId);
+      const winEngine = targetWin?.preferredEngine || selectedEngine;
+      const tab = createTab(kind, initialUrl || '', undefined, winEngine);
       setWindows((prev) =>
         prev.map((w) =>
           w.id === windowId
@@ -725,17 +1426,33 @@ export function WebBrowserWorkspace() {
             : w
         )
       );
+      setFocusedWindowId(windowId);
       setAddressDrafts((prev) => ({ ...prev, [windowId]: initialUrl || '' }));
+      setTabGridOpen(false);
+      setMenuDrawerOpen(false);
+
       if (initialUrl) {
         setTimeout(() => {
           void navigateTabToUrl(windowId, tab.id, initialUrl);
         }, 0);
+      } else if (kind === 'discover') {
+        setTimeout(() => {
+          void runSearchInTab(
+            windowId,
+            tab.id,
+            DISCOVER_TOPICS[0].query,
+            winEngine,
+            false,
+            'discover',
+            'For You'
+          );
+        }, 0);
       }
     },
-    [navigateTabToUrl]
+    [windows, selectedEngine, navigateTabToUrl, runSearchInTab]
   );
 
-  // Sync URL, title, and window.open events emitted safely by proxied pages inside the sandboxed iframe
+  // Sync URL, title, and window.open events from proxied pages inside the sandboxed iframe
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const data = event.data as {
@@ -746,7 +1463,6 @@ export function WebBrowserWorkspace() {
       } | null;
       if (!data || data.__m2mBrowser !== true) return;
 
-      // Match the exact source iframe element to find windowId + tabId
       let matchedTabId = '';
       for (const [tId, el] of Object.entries(iframeRefs.current)) {
         if (el && el.contentWindow === event.source) {
@@ -827,7 +1543,12 @@ export function WebBrowserWorkspace() {
       prev.map((w) => {
         if (w.id !== windowId) return w;
         if (w.tabs.length <= 1) {
-          const fresh = createTab('newtab', '', w.isIncognito ? 'Incognito Tab' : 'New Tab');
+          const fresh = createTab(
+            'newtab',
+            '',
+            w.isIncognito ? 'Incognito Tab' : 'New Tab',
+            w.preferredEngine
+          );
           return { ...w, tabs: [fresh], activeTabId: fresh.id };
         }
         const idx = w.tabs.findIndex((t) => t.id === tabId);
@@ -843,11 +1564,41 @@ export function WebBrowserWorkspace() {
 
   const handleCreateWindow = (isIncognito: boolean) => {
     const countOfType = windows.filter((w) => w.isIncognito === isIncognito).length + 1;
-    const nextWin = createWindow(isIncognito, countOfType);
+    const nextWin = createWindow(isIncognito, countOfType, selectedEngine);
     setWindows((prev) => [...prev, nextWin]);
-    setActiveWindowId(nextWin.id);
+    setPrimaryWindowId(nextWin.id);
+    setFocusedWindowId(nextWin.id);
     setAddressDrafts((prev) => ({ ...prev, [nextWin.id]: '' }));
+    setTabGridFilter(isIncognito ? 'incognito' : 'regular');
+    setTabGridOpen(false);
+    setMenuDrawerOpen(false);
     void ensureProxySession(isIncognito).catch(() => {});
+  };
+
+  const handleToggleSplitView = (sourceWindowId: string) => {
+    if (splitWindowId) {
+      setSplitWindowId(null);
+      return;
+    }
+    const existingOther = windows.find((w) => w.id !== sourceWindowId);
+    if (existingOther) {
+      setPrimaryWindowId(sourceWindowId);
+      setSplitWindowId(existingOther.id);
+      setFocusedWindowId(sourceWindowId);
+      return;
+    }
+    const sourceWin = windows.find((w) => w.id === sourceWindowId);
+    const countOfRegular = windows.filter((w) => !w.isIncognito).length + 1;
+    const nextWin = createWindow(
+      false,
+      countOfRegular,
+      sourceWin?.preferredEngine || selectedEngine
+    );
+    setWindows((prev) => [...prev, nextWin]);
+    setPrimaryWindowId(sourceWindowId);
+    setSplitWindowId(nextWin.id);
+    setFocusedWindowId(sourceWindowId);
+    setAddressDrafts((prev) => ({ ...prev, [nextWin.id]: '' }));
   };
 
   const wipeIncognitoProxySession = useCallback(() => {
@@ -866,8 +1617,11 @@ export function WebBrowserWorkspace() {
       if (prev.length <= 1) return prev;
       const next = prev.filter((w) => w.id !== windowId);
       if (splitWindowId === windowId) setSplitWindowId(null);
-      if (activeWindowId === windowId && next[0]) {
-        setActiveWindowId(next[0].id);
+      if (primaryWindowId === windowId && next[0]) {
+        setPrimaryWindowId(next[0].id);
+      }
+      if (focusedWindowId === windowId && next[0]) {
+        setFocusedWindowId(next[0].id);
       }
       if (!next.some((w) => w.isIncognito)) {
         wipeIncognitoProxySession();
@@ -881,23 +1635,32 @@ export function WebBrowserWorkspace() {
     setWindows((prev) => {
       const regular = prev.filter((w) => !w.isIncognito);
       if (regular.length === 0) {
-        const fresh = createWindow(false, 1);
-        setActiveWindowId(fresh.id);
+        const fresh = createWindow(false, 1, selectedEngine);
+        setPrimaryWindowId(fresh.id);
+        setFocusedWindowId(fresh.id);
         setSplitWindowId(null);
         return [fresh];
       }
       if (splitWindowId && prev.find((w) => w.id === splitWindowId)?.isIncognito) {
         setSplitWindowId(null);
       }
-      if (!regular.some((w) => w.id === resolvedActiveWindowId)) {
-        setActiveWindowId(regular[0].id);
+      if (!regular.some((w) => w.id === resolvedPrimaryWindowId)) {
+        setPrimaryWindowId(regular[0].id);
+      }
+      if (!regular.some((w) => w.id === resolvedFocusedWindowId)) {
+        setFocusedWindowId(regular[0].id);
       }
       return regular;
     });
+    setTabGridFilter('regular');
   };
 
-  const handleToggleUaMode = async (nextUa: 'mobile' | 'desktop') => {
+  const handleToggleUaMode = async (windowId: string, nextUa: 'mobile' | 'desktop') => {
     setUaMode(nextUa);
+    updateWindowState(windowId, (w) => ({
+      ...w,
+      viewportMode: nextUa === 'mobile' ? 'mobile' : 'desktop',
+    }));
     const targets = [regularProxySession, incognitoProxySession].filter(
       (s): s is ProxySessionInfo => Boolean(s)
     );
@@ -911,14 +1674,18 @@ export function WebBrowserWorkspace() {
       )
     );
     setWindows((prev) =>
-      prev.map((w) => ({
-        ...w,
-        tabs: w.tabs.map((t) =>
-          t.id === w.activeTabId && t.kind === 'web'
-            ? { ...t, reloadNonce: t.reloadNonce + 1, loading: true }
-            : t
-        ),
-      }))
+      prev.map((w) =>
+        w.id !== windowId
+          ? w
+          : {
+              ...w,
+              tabs: w.tabs.map((t) =>
+                t.id === w.activeTabId && t.kind === 'web'
+                  ? { ...t, reloadNonce: t.reloadNonce + 1, loading: true }
+                  : t
+              ),
+            }
+      )
     );
   };
 
@@ -926,57 +1693,1977 @@ export function WebBrowserWorkspace() {
     if (!isSafeHttpUrl(url)) return;
     setBookmarks((prev) => {
       const exists = prev.some((b) => b.url === url);
-      if (exists) {
-        return prev.filter((b) => b.url !== url);
-      }
+      if (exists) return prev.filter((b) => b.url !== url);
       return [{ id: makeUid('bm'), url, title: title || url, createdAt: Date.now() }, ...prev];
     });
   };
 
+  const handleVoiceSearch = (onTranscript: (text: string) => void) => {
+    const SpeechRec =
+      (window as unknown as { SpeechRecognition?: new () => unknown }).SpeechRecognition ||
+      (window as unknown as { webkitSpeechRecognition?: new () => unknown })
+        .webkitSpeechRecognition;
+    if (!SpeechRec) return;
+    try {
+      const rec = new SpeechRec() as {
+        lang: string;
+        interimResults: boolean;
+        onresult: (ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+        onend: () => void;
+        onerror: () => void;
+        start: () => void;
+      };
+      rec.lang = 'en-US';
+      rec.interimResults = false;
+      setListeningMic(true);
+      rec.onresult = (ev) => {
+        const spoken = ev.results?.[0]?.[0]?.transcript?.trim() || '';
+        if (spoken) onTranscript(spoken);
+      };
+      rec.onend = () => setListeningMic(false);
+      rec.onerror = () => setListeningMic(false);
+      rec.start();
+    } catch {
+      setListeningMic(false);
+    }
+  };
+
+  const primaryWin =
+    windows.find((w) => w.id === resolvedPrimaryWindowId) || windows[0];
+  const splitWin =
+    splitWindowId && splitWindowId !== primaryWin?.id
+      ? windows.find((w) => w.id === splitWindowId) || null
+      : null;
+  const focusedWin =
+    windows.find((w) => w.id === resolvedFocusedWindowId) || primaryWin;
+
+  // Theme tokens (no inline CSS)
+  const isLightTheme = theme === 'light';
+  const getWindowChromeClasses = (win: BrowserWindowState) => ({
+    chromeTopBg: win.isIncognito
+      ? 'bg-slate-950 text-slate-100 border-slate-800'
+      : theme === 'cosmic'
+        ? 'bg-[#20103a] text-slate-100 border-[#392163]'
+        : theme === 'midnight'
+          ? 'bg-slate-950 text-slate-100 border-slate-800'
+          : 'bg-slate-200 text-slate-900 border-slate-300',
+    chromeBarBg: win.isIncognito
+      ? 'bg-slate-900 text-slate-100 border-slate-800'
+      : theme === 'cosmic'
+        ? 'bg-[#2c1750] text-slate-100 border-[#3d236b]'
+        : theme === 'midnight'
+          ? 'bg-slate-900 text-slate-100 border-slate-800'
+          : 'bg-white text-slate-900 border-slate-200',
+    omniboxBg: win.isIncognito
+      ? 'bg-slate-950 border-slate-700 text-slate-100 placeholder:text-slate-500'
+      : theme === 'cosmic'
+        ? 'bg-[#180a2e] border-[#4b2d83] text-white placeholder:text-violet-300/60'
+        : theme === 'midnight'
+          ? 'bg-slate-950 border-slate-700 text-slate-100 placeholder:text-slate-500'
+          : 'bg-slate-100 border-slate-300 text-slate-900 placeholder:text-slate-500',
+  });
+  const chromeTopBg = focusedWin
+    ? getWindowChromeClasses(focusedWin).chromeTopBg
+    : 'bg-slate-950 text-slate-100 border-slate-800';
+
+  const renderSearchOrDiscoverPage = (
+    win: BrowserWindowState,
+    activeTab: BrowserTab,
+    isDiscover: boolean
+  ) => {
+    const payload = activeTab.searchData;
+    const activeSubTab = activeTab.searchTab;
+    const tabEngineMeta =
+      SEARCH_ENGINES.find((e) => e.id === activeTab.searchEngine) || activeEngineMeta;
+
+    return (
+      <div
+        className={`flex-1 overflow-y-auto ${
+          isLightTheme && !win.isIncognito
+            ? 'bg-white text-slate-900'
+            : 'bg-[#121318] text-slate-100'
+        }`}
+      >
+        {/* Top Search & Engine Category Strip */}
+        <div
+          className={`sticky top-0 z-10 px-4 sm:px-6 pt-3 pb-2 border-b ${
+            isLightTheme && !win.isIncognito
+              ? 'bg-white border-slate-200'
+              : 'bg-[#171921] border-slate-800'
+          }`}
+        >
+          {isDiscover ? (
+            <div className="flex items-center gap-4 overflow-x-auto pb-1">
+              {DISCOVER_TOPICS.map((topic) => {
+                const selected = activeTab.discoverTopic === topic.id;
+                return (
+                  <button
+                    key={topic.id}
+                    type="button"
+                    onClick={() =>
+                      void runSearchInTab(
+                        win.id,
+                        activeTab.id,
+                        topic.query,
+                        win.preferredEngine,
+                        false,
+                        'discover',
+                        topic.id
+                      )
+                    }
+                    className={`pb-1.5 text-xs sm:text-sm font-semibold whitespace-nowrap border-b-2 transition-colors ${
+                      selected
+                        ? 'border-blue-500 text-blue-500'
+                        : 'border-transparent text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {topic.id}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="max-w-5xl mx-auto space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 overflow-x-auto">
+                  {SEARCH_ENGINES.map((eng) => {
+                    const active = activeTab.searchEngine === eng.id;
+                    return (
+                      <button
+                        key={eng.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedEngine(eng.id);
+                          updateWindowState(win.id, (w) => ({
+                            ...w,
+                            preferredEngine: eng.id,
+                          }));
+                          void runSearchInTab(
+                            win.id,
+                            activeTab.id,
+                            activeTab.searchQuery,
+                            eng.id,
+                            activeTab.searchAiMode
+                          );
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
+                          active
+                            ? 'bg-blue-600 text-white'
+                            : isLightTheme && !win.isIncognito
+                              ? 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                              : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        <span
+                          className={`w-4 h-4 rounded-full text-[10px] font-bold flex items-center justify-center ${eng.badgeClass}`}
+                        >
+                          {eng.badgeText}
+                        </span>
+                        <span>{eng.shortLabel}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {payload?.directEngineUrl && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void navigateTabToUrl(win.id, activeTab.id, payload.directEngineUrl)
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-600/40 text-[11px] font-medium hover:bg-slate-800/40 whitespace-nowrap"
+                  >
+                    <span>Open {tabEngineMeta.shortLabel} Live</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-4 overflow-x-auto text-xs font-semibold">
+                {(
+                  [
+                    { id: 'all', label: 'All' },
+                    { id: 'ai', label: 'AI Mode' },
+                    { id: 'wikipedia', label: 'Wikipedia' },
+                    { id: 'images', label: 'Images' },
+                    { id: 'videos', label: 'Videos' },
+                    { id: 'news', label: 'News' },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      if (
+                        t.id === 'ai' &&
+                        !activeTab.searchData?.aiOverview?.summary &&
+                        activeTab.searchQuery
+                      ) {
+                        void runSearchInTab(
+                          win.id,
+                          activeTab.id,
+                          activeTab.searchQuery,
+                          activeTab.searchEngine,
+                          true,
+                          'search',
+                          undefined,
+                          'ai'
+                        );
+                        return;
+                      }
+                      updateTabInWindow(win.id, activeTab.id, (prev) => ({
+                        ...prev,
+                        searchTab: t.id,
+                      }));
+                    }}
+                    className={`pb-1.5 border-b-2 whitespace-nowrap transition-colors ${
+                      activeSubTab === t.id
+                        ? 'border-blue-500 text-blue-500'
+                        : 'border-transparent text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Search / Discover Results Body */}
+        <div className="max-w-5xl mx-auto p-4 sm:p-6 space-y-5">
+          {activeTab.loading ? (
+            <div className="space-y-3">
+              {[0, 1, 2, 3].map((idx) => (
+                <div
+                  key={idx}
+                  className={`p-4 rounded-xl border animate-pulse space-y-2 ${
+                    isLightTheme && !win.isIncognito
+                      ? 'bg-slate-50 border-slate-200'
+                      : 'bg-slate-900/70 border-slate-800'
+                  }`}
+                >
+                  <div className="h-3 w-32 bg-slate-700/40 rounded" />
+                  <div className="h-4 w-3/4 bg-slate-700/60 rounded" />
+                  <div className="h-3 w-full bg-slate-700/30 rounded" />
+                </div>
+              ))}
+            </div>
+          ) : activeTab.error ? (
+            <div className="p-4 rounded-xl border border-red-800 bg-red-950/40 text-xs text-red-200 flex items-center justify-between gap-3">
+              <span>{activeTab.error}</span>
+              <button
+                type="button"
+                onClick={() =>
+                  void runSearchInTab(
+                    win.id,
+                    activeTab.id,
+                    activeTab.searchQuery,
+                    activeTab.searchEngine,
+                    activeTab.searchAiMode,
+                    isDiscover ? 'discover' : 'search'
+                  )
+                }
+                className="px-3 py-1 rounded-lg bg-red-700 text-white font-semibold"
+              >
+                Retry
+              </button>
+            </div>
+          ) : payload ? (
+            <>
+              {/* AI Overview Box (Google AI Mode style) */}
+              {(activeSubTab === 'all' || activeSubTab === 'ai') && (
+                payload.aiOverview?.summary ? (
+                  <div
+                    className={`p-4 sm:p-5 rounded-2xl border space-y-3 ${
+                      isLightTheme && !win.isIncognito
+                        ? 'bg-indigo-50/70 border-indigo-200'
+                        : 'bg-gradient-to-br from-[#1c1633] to-[#151824] border-violet-700/40'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="inline-flex items-center gap-1.5 text-xs font-bold text-violet-400">
+                        <Sparkles className="w-4 h-4" />
+                        <span>AI Mode Overview · {payload.engineName}</span>
+                      </div>
+                      <span className="text-[11px] text-slate-400">
+                        {payload.aiOverview.modeLabel || 'Live Web Grounded'}
+                      </span>
+                    </div>
+                    <div className="text-xs sm:text-sm leading-relaxed whitespace-pre-wrap">
+                      {payload.aiOverview.summary}
+                    </div>
+                    {payload.aiOverview.sources.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {payload.aiOverview.sources.map((src) => (
+                          <button
+                            key={src.uri}
+                            type="button"
+                            onClick={() => void navigateTabToUrl(win.id, activeTab.id, src.uri)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-violet-950/70 border border-violet-700/40 text-[11px] text-violet-200 hover:border-violet-400"
+                          >
+                            <Globe className="w-3 h-3" />
+                            <span className="max-w-[180px] truncate">{src.title}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : activeSubTab === 'ai' ? (
+                  <div className="p-5 rounded-2xl border border-violet-700/40 bg-[#171824] flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <p className="text-sm font-bold text-violet-300">
+                        Generate AI Mode Overview for &ldquo;{payload.query}&rdquo;
+                      </p>
+                      <p className="text-xs text-slate-400">
+                        Synthesizes live web search, news, and Wikipedia facts.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void runSearchInTab(
+                          win.id,
+                          activeTab.id,
+                          activeTab.searchQuery,
+                          activeTab.searchEngine,
+                          true,
+                          'search',
+                          undefined,
+                          'ai'
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Load Live AI Answer</span>
+                    </button>
+                  </div>
+                ) : null
+              )}
+
+              {/* Wikipedia Knowledge Card (shown in All, AI Mode, and dedicated Wikipedia tab) */}
+              {(activeSubTab === 'wikipedia' ||
+                ((activeSubTab === 'all' || activeSubTab === 'ai') && !isDiscover)) &&
+                (payload.wikipedia ? (
+                  <div
+                    className={`p-4 sm:p-5 rounded-2xl border space-y-3 ${
+                      isLightTheme && !win.isIncognito
+                        ? 'bg-slate-50 border-slate-200'
+                        : 'bg-[#171a23] border-slate-700/80'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex items-start gap-3 min-w-0 flex-1">
+                        {payload.wikipedia.thumbnailUrl ? (
+                          <img
+                            src={payload.wikipedia.thumbnailUrl}
+                            alt={payload.wikipedia.title}
+                            referrerPolicy="no-referrer"
+                            className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover shrink-0 border border-slate-700/60"
+                          />
+                        ) : (
+                          <div className="w-14 h-14 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-lg font-serif font-bold shrink-0">
+                            W
+                          </div>
+                        )}
+                        <div className="min-w-0 space-y-1">
+                          <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sky-400">
+                            <BookOpen className="w-3.5 h-3.5" />
+                            <span>Wikipedia Encyclopedia</span>
+                          </div>
+                          <h3 className="text-base sm:text-lg font-bold leading-snug">
+                            {payload.wikipedia.title}
+                          </h3>
+                          {payload.wikipedia.description && (
+                            <p className="text-xs text-slate-400">
+                              {payload.wikipedia.description}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void navigateTabToUrl(win.id, activeTab.id, payload.wikipedia!.url)
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-xs font-semibold shrink-0"
+                      >
+                        <span>Read Wikipedia Page</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </button>
+                    </div>
+
+                    <p className="text-xs sm:text-sm leading-relaxed whitespace-pre-line opacity-90">
+                      {activeSubTab === 'wikipedia'
+                        ? payload.wikipedia.fullExtract
+                        : payload.wikipedia.extract}
+                    </p>
+
+                    {payload.wikipedia.relatedArticles.length > 0 && (
+                      <div className="pt-2 border-t border-slate-700/50 space-y-1.5">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                          Related Wikipedia Topics
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {payload.wikipedia.relatedArticles.map((rel) => (
+                            <button
+                              key={rel.url}
+                              type="button"
+                              onClick={() =>
+                                void navigateTabToUrl(win.id, activeTab.id, rel.url)
+                              }
+                              className="px-2.5 py-1 rounded-full border border-slate-700 hover:border-sky-500 text-xs text-sky-300"
+                            >
+                              {rel.title}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : activeSubTab === 'wikipedia' ? (
+                  <div className="p-6 rounded-xl border border-slate-800 bg-slate-900/60 text-center space-y-2">
+                    <p className="text-sm font-semibold">
+                      No direct Wikipedia article matched &ldquo;{payload.query}&rdquo;
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void navigateTabToUrl(
+                          win.id,
+                          activeTab.id,
+                          `https://en.wikipedia.org/w/index.php?search=${encodeURIComponent(payload.query)}`
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-700 text-white text-xs font-semibold"
+                    >
+                      <span>Search on Wikipedia.org</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : null)}
+
+              {/* Images Grid */}
+              {(activeSubTab === 'images' || (activeSubTab === 'all' && payload.images.length > 0)) && (
+                <div className="space-y-2.5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                    Images
+                  </h3>
+                  <div
+                    className={`grid gap-3 ${
+                      activeSubTab === 'images'
+                        ? 'grid-cols-2 sm:grid-cols-4'
+                        : 'grid-cols-2 sm:grid-cols-4'
+                    }`}
+                  >
+                    {(activeSubTab === 'images' ? payload.images : payload.images.slice(0, 4)).map(
+                      (img, i) => (
+                        <button
+                          key={`${img.imageUrl}-${i}`}
+                          type="button"
+                          onClick={() =>
+                            void navigateTabToUrl(win.id, activeTab.id, img.sourceUrl || img.imageUrl)
+                          }
+                          className={`group text-left rounded-xl overflow-hidden border ${
+                            isLightTheme && !win.isIncognito
+                              ? 'border-slate-200 bg-slate-50'
+                              : 'border-slate-800 bg-slate-900'
+                          }`}
+                        >
+                          <div className="aspect-4/3 bg-slate-800 overflow-hidden">
+                            <img
+                              src={img.imageUrl}
+                              alt={img.title}
+                              loading="lazy"
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                            />
+                          </div>
+                          <div className="p-2">
+                            <p className="text-[11px] font-semibold truncate">{img.title}</p>
+                            <p className="text-[10px] text-slate-400 truncate">{img.sourceName}</p>
+                          </div>
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Playable Videos Section */}
+              {(activeSubTab === 'videos' || (activeSubTab === 'all' && payload.videos.length > 0)) && (
+                <div className="space-y-2.5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                    Videos (Play Inside Integrated Video Player)
+                  </h3>
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {(activeSubTab === 'videos' ? payload.videos : payload.videos.slice(0, 3)).map(
+                      (vid) => (
+                        <div
+                          key={vid.videoId}
+                          className={`rounded-xl overflow-hidden border flex flex-col ${
+                            isLightTheme && !win.isIncognito
+                              ? 'border-slate-200 bg-slate-50'
+                              : 'border-slate-800 bg-slate-900'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleAddMediaUrl(vid.canonicalUrl, win.id, vid.title)
+                            }
+                            className="relative aspect-video bg-black group overflow-hidden"
+                          >
+                            <img
+                              src={vid.thumbnailUrl}
+                              alt={vid.title}
+                              loading="lazy"
+                              className="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform"
+                            />
+                            <span className="absolute inset-0 flex items-center justify-center bg-black/25">
+                              <span className="w-10 h-10 rounded-full bg-blue-600 text-white flex items-center justify-center shadow-lg">
+                                <Play className="w-4 h-4 ml-0.5" />
+                              </span>
+                            </span>
+                          </button>
+                          <div className="p-2.5 flex-1 flex flex-col justify-between gap-1">
+                            <p className="text-xs font-semibold line-clamp-2">{vid.title}</p>
+                            <p className="text-[11px] text-slate-400 truncate">
+                              {vid.channelName}
+                            </p>
+                          </div>
+                        </div>
+                      )
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* News Results */}
+              {(activeSubTab === 'news' || isDiscover) && payload.newsResults.length > 0 && (
+                <div className="space-y-3">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                    Latest Stories
+                  </h3>
+                  {payload.newsResults.map((item) => (
+                    <div
+                      key={item.url}
+                      className={`p-4 rounded-xl border transition-colors ${
+                        isLightTheme && !win.isIncognito
+                          ? 'border-slate-200 bg-white hover:border-blue-400'
+                          : 'border-slate-800 bg-[#181b24] hover:border-blue-500/60'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                        <span className="font-medium text-emerald-400">{item.displayHost}</span>
+                        {item.publishedAt && <span>{item.publishedAt.slice(0, 16)}</span>}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void navigateTabToUrl(win.id, activeTab.id, item.url)}
+                        className="mt-1 text-left text-sm sm:text-base font-semibold text-blue-400 hover:underline block"
+                      >
+                        {item.title}
+                      </button>
+                      {item.snippet && (
+                        <p className="mt-1 text-xs text-slate-400 leading-relaxed line-clamp-2">
+                          {item.snippet}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Standard Web Results */}
+              {activeSubTab === 'all' && !isDiscover && (
+                <div className="space-y-3">
+                  {payload.webResults.length === 0 ? (
+                    <div className="p-6 rounded-xl border border-slate-800 bg-slate-900/60 text-center space-y-2">
+                      <p className="text-sm font-semibold">
+                        No direct index snippets matched &ldquo;{payload.query}&rdquo;
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void navigateTabToUrl(win.id, activeTab.id, payload.directEngineUrl)
+                        }
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold"
+                      >
+                        <span>Open Live on {payload.engineName}</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    payload.webResults.map((resItem) => (
+                      <div
+                        key={resItem.url}
+                        className={`p-4 rounded-xl border flex flex-col gap-1 transition-colors ${
+                          isLightTheme && !win.isIncognito
+                            ? 'border-slate-200 bg-white hover:border-blue-500/50'
+                            : 'border-slate-800 bg-[#181b24] hover:border-blue-500/50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-mono text-slate-400 truncate">
+                            {resItem.displayHost}
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleOpenNewTab(win.id, 'web', resItem.url)
+                              }
+                              className="px-2 py-0.5 rounded border border-slate-700 text-[10px] hover:bg-slate-800"
+                            >
+                              + New Tab
+                            </button>
+                            <a
+                              href={resItem.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              aria-label={`Open ${resItem.title} externally`}
+                              className="p-1 rounded hover:bg-slate-800 text-slate-400"
+                            >
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void navigateTabToUrl(win.id, activeTab.id, resItem.url)}
+                          className="text-left text-sm sm:text-base font-semibold text-blue-400 hover:underline"
+                        >
+                          {resItem.title}
+                        </button>
+                        {resItem.snippet && (
+                          <p className="text-xs text-slate-400 leading-relaxed line-clamp-3">
+                            {resItem.snippet}
+                          </p>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </>
+          ) : null}
+        </div>
+      </div>
+    );
+  };
+
+  const renderTabBody = (win: BrowserWindowState, tab: BrowserTab) => {
+    const winEngineMeta =
+      SEARCH_ENGINES.find((e) => e.id === win.preferredEngine) || activeEngineMeta;
+    const homeDraft = homeSearchDrafts[tab.id] || '';
+    const histFilter = historyFilters[tab.id] || '';
+    const yt = tab.ytState;
+    const tabMediaItem = mediaQueue.find((m) => m.id === tab.playerMediaId) || null;
+    const localMediaCandidate =
+      tab.inspected?.embedSuggestion ||
+      (tab.url ? clientResolveMedia(tab.url) : null);
+    const activeProxySession = win.isIncognito ? incognitoProxySession : regularProxySession;
+    const proxiedSrc =
+      activeProxySession && isSafeHttpUrl(tab.url)
+        ? `/api/browser/p?ctx=${encodeURIComponent(
+            activeProxySession.sessionId
+          )}&sig=${encodeURIComponent(activeProxySession.sig)}&u=${encodeURIComponent(
+            tab.url
+          )}`
+        : '';
+
+    if (tab.kind === 'newtab') {
+      return (
+        /* COSMIC / ENGINE START PAGE */
+        <div
+          className={`flex-1 overflow-y-auto relative flex flex-col ${
+            win.isIncognito
+              ? 'bg-slate-950 text-slate-100'
+              : theme === 'cosmic'
+                ? 'bg-[#05060b] text-white'
+                : theme === 'midnight'
+                  ? 'bg-[#0b0f17] text-slate-100'
+                  : 'bg-slate-50 text-slate-900'
+          }`}
+        >
+          {/* Pure SVG Cosmic Space + Earth Horizon Background when Cosmic theme is active */}
+          {theme === 'cosmic' && !win.isIncognito && (
+            <div className="pointer-events-none absolute inset-0 overflow-hidden">
+              <svg
+                viewBox="0 0 1440 900"
+                preserveAspectRatio="xMidYMid slice"
+                className="w-full h-full opacity-95"
+              >
+                <defs>
+                  <radialGradient id={`earthGlow-${tab.id}`} cx="50%" cy="100%" r="75%">
+                    <stop offset="0%" stopColor="#1e3a8a" stopOpacity="0.65" />
+                    <stop offset="45%" stopColor="#ea580c" stopOpacity="0.55" />
+                    <stop offset="75%" stopColor="#1d0b3b" stopOpacity="0.35" />
+                    <stop offset="100%" stopColor="#05060b" stopOpacity="1" />
+                  </radialGradient>
+                  <radialGradient id={`sunFlare-${tab.id}`} cx="54%" cy="38%" r="22%">
+                    <stop offset="0%" stopColor="#ffffff" stopOpacity="0.7" />
+                    <stop offset="30%" stopColor="#a5b4fc" stopOpacity="0.22" />
+                    <stop offset="100%" stopColor="#05060b" stopOpacity="0" />
+                  </radialGradient>
+                </defs>
+                <rect width="1440" height="900" fill="#04050a" />
+                <rect width="1440" height="900" fill={`url(#sunFlare-${tab.id})`} />
+                <circle cx="140" cy="110" r="1.2" fill="#e2e8f0" opacity="0.7" />
+                <circle cx="320" cy="210" r="1" fill="#ffffff" opacity="0.55" />
+                <circle cx="540" cy="95" r="1.4" fill="#cbd5e1" opacity="0.6" />
+                <circle cx="880" cy="140" r="1.1" fill="#ffffff" opacity="0.65" />
+                <circle cx="1140" cy="190" r="1.5" fill="#e0e7ff" opacity="0.7" />
+                <circle cx="1290" cy="90" r="1" fill="#ffffff" opacity="0.5" />
+                <circle cx="240" cy="430" r="1.2" fill="#ffffff" opacity="0.5" />
+                <circle cx="1180" cy="420" r="1.3" fill="#ffffff" opacity="0.55" />
+                <ellipse cx="720" cy="1260" rx="1150" ry="520" fill={`url(#earthGlow-${tab.id})`} />
+                <path
+                  d="M -100 845 Q 720 675 1540 845"
+                  fill="none"
+                  stroke="#fb923c"
+                  strokeWidth="3"
+                  opacity="0.7"
+                />
+              </svg>
+            </div>
+          )}
+
+          {/* Top Right Quick Links inside New Tab */}
+          <div className="relative z-10 px-4 sm:px-6 pt-3 flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-1.5">
+              {win.isIncognito && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-violet-900/60 border border-violet-600/40 text-violet-200 font-semibold">
+                  <EyeOff className="w-3.5 h-3.5" />
+                  <span>Incognito Private Tab</span>
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-3 sm:gap-4">
+              <button
+                type="button"
+                onClick={() => handleOpenNewTab(win.id, 'discover')}
+                className="hover:underline opacity-85 whitespace-nowrap"
+              >
+                News
+              </button>
+              <button
+                type="button"
+                onClick={() => handleOpenNewTab(win.id, 'player')}
+                className="hover:underline opacity-85 whitespace-nowrap"
+              >
+                My Videos
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFocusedWindowId(win.id);
+                  setMenuDrawerOpen(true);
+                }}
+                aria-label="Open menu"
+                className="p-1 rounded-full hover:bg-white/10"
+              >
+                <LayoutGrid className="w-4 h-4" />
+              </button>
+              <span className="w-7 h-7 rounded-full bg-gradient-to-tr from-blue-600 to-violet-600 text-white text-xs font-bold flex items-center justify-center uppercase shrink-0">
+                {userLabel.slice(0, 1)}
+              </span>
+            </div>
+          </div>
+
+          {/* Centered Search Engine Hero */}
+          <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 py-8 sm:py-12 max-w-2xl mx-auto w-full space-y-6">
+            {/* Active Search Engine Wordmark + Quick Engine Pills */}
+            <div className="text-center space-y-3">
+              <div>{renderEngineWordmark(win.preferredEngine, isLightTheme && !win.isIncognito)}</div>
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                {SEARCH_ENGINES.map((eng) => (
+                  <button
+                    key={eng.id}
+                    type="button"
+                    onClick={() => {
+                      updateWindowState(win.id, (w) => ({ ...w, preferredEngine: eng.id }));
+                      setSelectedEngine(eng.id);
+                    }}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      win.preferredEngine === eng.id
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : isLightTheme && !win.isIncognito
+                          ? 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                          : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                    }`}
+                  >
+                    <span
+                      className={`w-4 h-4 rounded-full text-[9px] font-bold flex items-center justify-center ${eng.badgeClass}`}
+                    >
+                      {eng.badgeText}
+                    </span>
+                    <span>{eng.shortLabel}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Centered White Pill Search Box */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!homeDraft.trim()) return;
+                void navigateTabToUrl(win.id, tab.id, homeDraft);
+                setHomeSearchDrafts((prev) => ({ ...prev, [tab.id]: '' }));
+              }}
+              className="w-full"
+            >
+              <div className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-white text-slate-900 shadow-xl border border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => handleOpenNewTab(win.id, 'player')}
+                  title="Open Media / Local Files"
+                  className="p-1.5 rounded-full hover:bg-slate-100 text-slate-600 shrink-0"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+                <input
+                  type="text"
+                  value={homeDraft}
+                  onChange={(e) =>
+                    setHomeSearchDrafts((prev) => ({ ...prev, [tab.id]: e.target.value }))
+                  }
+                  placeholder={`Ask ${winEngineMeta.name} or enter URL (instagram.com...)`}
+                  className="flex-1 min-w-0 bg-transparent text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none px-1"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleVoiceSearch((spoken) => {
+                      setHomeSearchDrafts((prev) => ({ ...prev, [tab.id]: spoken }));
+                      void navigateTabToUrl(win.id, tab.id, spoken);
+                    })
+                  }
+                  title="Voice Search"
+                  className={`p-1.5 rounded-full hover:bg-slate-100 shrink-0 ${
+                    listeningMic ? 'text-red-600 animate-pulse' : 'text-slate-600'
+                  }`}
+                >
+                  <Mic className="w-4 h-4" />
+                </button>
+                {onOpenTool && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenTool('image')}
+                    title="Visual Search / Image Studio"
+                    className="p-1.5 rounded-full hover:bg-slate-100 text-slate-600 shrink-0"
+                  >
+                    <Camera className="w-4 h-4" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateWindowState(win.id, (w) => ({ ...w, aiModeDefault: true }));
+                    if (homeDraft.trim()) {
+                      void navigateTabToUrl(win.id, tab.id, homeDraft, {
+                        aiModeOverride: true,
+                      });
+                      setHomeSearchDrafts((prev) => ({ ...prev, [tab.id]: '' }));
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-100 hover:bg-violet-100 text-slate-900 text-xs font-semibold whitespace-nowrap shrink-0 border border-slate-200"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-violet-600" />
+                  <span>AI Mode</span>
+                </button>
+              </div>
+            </form>
+
+            {/* Two Purple Action Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full max-w-lg">
+              <button
+                type="button"
+                onClick={() => {
+                  updateWindowState(win.id, (w) => ({ ...w, aiModeDefault: true }));
+                  if (homeDraft.trim()) {
+                    void navigateTabToUrl(win.id, tab.id, homeDraft, {
+                      aiModeOverride: true,
+                    });
+                  } else if (onOpenTool) {
+                    onOpenTool('chat');
+                  }
+                }}
+                className="text-left p-3.5 rounded-2xl bg-[#4f3b8c]/85 hover:bg-[#5c45a3] border border-violet-300/20 text-white flex items-center gap-3 backdrop-blur-md transition-colors"
+              >
+                <span className="w-9 h-9 rounded-full bg-white/15 flex items-center justify-center shrink-0">
+                  <Sparkles className="w-4 h-4 text-violet-200" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold truncate">Do more with AI Mode</p>
+                  <p className="text-[11px] text-violet-200/85 truncate">
+                    Create, summarize, plan
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (onOpenTool) onOpenTool('image');
+                }}
+                className="text-left p-3.5 rounded-2xl bg-[#4f3b8c]/85 hover:bg-[#5c45a3] border border-violet-300/20 text-white flex items-center gap-3 backdrop-blur-md transition-colors"
+              >
+                <span className="w-9 h-9 rounded-full bg-white/15 flex items-center justify-center shrink-0">
+                  <ImageIcon className="w-4 h-4 text-violet-200" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold truncate">Create images</p>
+                  <p className="text-[11px] text-violet-200/85 truncate">
+                    Reimagine, illustrate, edit
+                  </p>
+                </div>
+              </button>
+            </div>
+
+            {/* Circular Shortcuts Row */}
+            <div className="flex flex-wrap items-start justify-center gap-4 sm:gap-5 pt-2">
+              {shortcuts.map((sc) => (
+                <button
+                  key={sc.id}
+                  type="button"
+                  onClick={() => void navigateTabToUrl(win.id, tab.id, sc.url)}
+                  className="group flex flex-col items-center gap-1.5 w-16"
+                >
+                  <span
+                    className={`w-12 h-12 rounded-full flex items-center justify-center text-base font-bold shadow-md group-hover:scale-105 transition-transform ${sc.badgeBg}`}
+                  >
+                    {sc.badge}
+                  </span>
+                  <span className="text-[11px] truncate w-full text-center opacity-90">
+                    {sc.name}
+                  </span>
+                </button>
+              ))}
+
+              <button
+                type="button"
+                onClick={() => setAddShortcutOpen(true)}
+                className="group flex flex-col items-center gap-1.5 w-16"
+              >
+                <span className="w-12 h-12 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 flex items-center justify-center">
+                  <Plus className="w-5 h-5" />
+                </span>
+                <span className="text-[11px] truncate w-full text-center opacity-90">
+                  Add shortcut
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {/* Bottom Customize / Theme Switcher Button */}
+          <div className="relative z-10 px-4 pb-3 flex items-center justify-between text-[11px] opacity-80">
+            <span>
+              {win.isIncognito
+                ? 'Private session active — cookies & history cleared on close'
+                : `Active Engine: ${winEngineMeta.name} · In-App Web Rendering`}
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                setTheme((t) =>
+                  t === 'cosmic' ? 'midnight' : t === 'midnight' ? 'light' : 'cosmic'
+                )
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-sm whitespace-nowrap shrink-0"
+            >
+              <Pencil className="w-3 h-3" />
+              <span>Theme: {theme}</span>
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    if (tab.kind === 'search' || tab.kind === 'discover') {
+      return renderSearchOrDiscoverPage(win, tab, tab.kind === 'discover');
+    }
+
+    if (tab.kind === 'youtube') {
+      if (yt.activeVideo && yt.theaterMode) {
+        return (
+          /* FULL-PANE EDGE-TO-EDGE YOUTUBE HALF/FULL SCREEN PLAYER */
+          <div className="flex-1 min-h-0 flex flex-col bg-black text-slate-100 overflow-hidden">
+            <div className="shrink-0 bg-[#11131a] border-b border-slate-800 px-3 py-1.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-600 text-white text-[10px] font-bold shrink-0">
+                  <Play className="w-3 h-3 fill-current" />
+                  <span>YouTube</span>
+                </span>
+                <span className="text-xs font-semibold truncate">{yt.activeVideo.title}</span>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateTabInWindow(win.id, tab.id, (t) => ({
+                      ...t,
+                      ytState: {
+                        ...t.ytState,
+                        privacyEmbed: !t.ytState.privacyEmbed,
+                        embedNonce: t.ytState.embedNonce + 1,
+                      },
+                    }))
+                  }
+                  className={`px-2 py-1 rounded border text-[10px] font-medium whitespace-nowrap ${
+                    yt.privacyEmbed
+                      ? 'border-blue-500 bg-blue-950/60 text-blue-300'
+                      : 'border-slate-700 text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  {yt.privacyEmbed ? 'Privacy' : 'Standard'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateTabInWindow(win.id, tab.id, (t) => ({
+                      ...t,
+                      ytState: { ...t.ytState, theaterMode: false },
+                    }))
+                  }
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-semibold text-white whitespace-nowrap"
+                >
+                  <Minimize2 className="w-3 h-3" />
+                  <span>Exit Full Pane</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateTabInWindow(win.id, tab.id, (t) => ({
+                      ...t,
+                      ytState: { ...t.ytState, activeVideo: null, theaterMode: false },
+                    }))
+                  }
+                  aria-label="Close video"
+                  className="p-1 rounded border border-slate-700 text-slate-400 hover:text-white hover:bg-slate-800"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 min-h-0 w-full bg-black">
+              <iframe
+                key={`${yt.activeVideo.videoId}-${yt.privacyEmbed ? 'nc' : 'std'}-${yt.embedNonce}`}
+                src={
+                  buildYouTubeEmbedUrl(yt.activeVideo.videoId, {
+                    autoplay: true,
+                    privacyMode: yt.privacyEmbed,
+                  }) || yt.activeVideo.embedUrl
+                }
+                title={yt.activeVideo.title}
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+                allowFullScreen
+                referrerPolicy="strict-origin-when-cross-origin"
+                className="w-full h-full border-0"
+              />
+            </div>
+          </div>
+        );
+      }
+
+      return (
+        /* NATIVE IN-APP YOUTUBE BROWSER (Isolated Per-Tab & Per-Window) */
+        <div className="flex-1 overflow-y-auto bg-[#0f0f12] text-slate-100">
+          {/* YouTube Top Search & Category Bar */}
+          <div className="sticky top-0 z-10 bg-[#15161c] border-b border-slate-800 px-4 py-3 space-y-2.5">
+            <div className="max-w-5xl mx-auto flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-red-600 text-white text-xs font-bold shrink-0 whitespace-nowrap">
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span>YouTube</span>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void loadYouTubeHomeOrSearch(win.id, tab.id, 'home', yt.searchDraft);
+                }}
+                className="flex-1 min-w-[180px] flex items-center gap-1.5"
+              >
+                <input
+                  type="text"
+                  value={yt.searchDraft}
+                  onChange={(e) =>
+                    updateTabInWindow(win.id, tab.id, (t) => ({
+                      ...t,
+                      ytState: { ...t.ytState, searchDraft: e.target.value },
+                    }))
+                  }
+                  placeholder="Search YouTube videos, music, movies..."
+                  className="flex-1 min-w-0 px-3 py-1.5 rounded-full bg-slate-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-red-500"
+                />
+                <button
+                  type="submit"
+                  className="px-3 py-1.5 rounded-full bg-slate-800 hover:bg-slate-700 text-xs font-semibold whitespace-nowrap shrink-0"
+                >
+                  Search
+                </button>
+              </form>
+
+              <a
+                href={tab.url || 'https://www.youtube.com'}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-700 text-[11px] hover:bg-slate-800 shrink-0 whitespace-nowrap"
+              >
+                <span>Open External</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+
+            <div className="max-w-5xl mx-auto flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              {[
+                { id: 'home', label: 'Trending Home' },
+                { id: 'music', label: 'Music' },
+                { id: 'coding', label: 'Coding & AI' },
+                { id: 'education', label: 'Education' },
+                { id: 'movies', label: 'Movies & Trailers' },
+                { id: 'gaming', label: 'Gaming' },
+                { id: 'news', label: 'News' },
+                { id: 'science', label: 'Science' },
+              ].map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => {
+                    void loadYouTubeHomeOrSearch(win.id, tab.id, cat.id, '');
+                  }}
+                  className={`px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap shrink-0 ${
+                    yt.category === cat.id && !yt.searchDraft && !yt.activeVideo
+                      ? 'bg-white text-slate-950 font-semibold'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="max-w-5xl mx-auto p-4 sm:p-5 space-y-5">
+            {yt.error && (
+              <div className="p-3 rounded-xl border border-red-800 bg-red-950/40 text-xs text-red-200 flex items-center justify-between gap-2">
+                <span>{yt.error}</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void loadYouTubeHomeOrSearch(win.id, tab.id, yt.category, yt.searchDraft)
+                  }
+                  className="px-3 py-1 rounded-lg bg-red-700 text-white font-semibold whitespace-nowrap shrink-0"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
+            {yt.activeVideo && (
+              <div className="rounded-2xl overflow-hidden border border-slate-800 bg-slate-950 space-y-3 pb-4">
+                {yt.activeVideo.playableInEmbed === false && (
+                  <div className="mx-4 mt-4 p-3 rounded-xl border border-amber-700/60 bg-amber-950/40 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-start gap-2 min-w-0 flex-1">
+                      <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      <span>
+                        {yt.activeVideo.playabilityReason ||
+                          'This creator/rights holder may restrict external iframe playback. Try Watch via In-App Browser or Open on YouTube.'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void navigateTabToUrl(
+                          win.id,
+                          tab.id,
+                          yt.activeVideo!.canonicalUrl,
+                          { forceWebProxy: true }
+                        )
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold whitespace-nowrap shrink-0"
+                    >
+                      Watch via In-App Browser
+                    </button>
+                  </div>
+                )}
+
+                <div className="aspect-video w-full bg-black">
+                  <iframe
+                    key={`${yt.activeVideo.videoId}-${yt.privacyEmbed ? 'nc' : 'std'}-${yt.embedNonce}`}
+                    src={
+                      buildYouTubeEmbedUrl(yt.activeVideo.videoId, {
+                        autoplay: true,
+                        privacyMode: yt.privacyEmbed,
+                      }) || yt.activeVideo.embedUrl
+                    }
+                    title={yt.activeVideo.title}
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+                    allowFullScreen
+                    referrerPolicy="strict-origin-when-cross-origin"
+                    className="w-full h-full border-0"
+                  />
+                </div>
+                <div className="px-4 space-y-2">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <h3 className="text-sm sm:text-base font-bold flex-1 min-w-[200px]">
+                      {yt.activeVideo.title}
+                    </h3>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateTabInWindow(win.id, tab.id, (t) => ({
+                            ...t,
+                            ytState: {
+                              ...t.ytState,
+                              privacyEmbed: !t.ytState.privacyEmbed,
+                              embedNonce: t.ytState.embedNonce + 1,
+                            },
+                          }))
+                        }
+                        title="Switch between Standard YouTube Embed and Privacy-Enhanced Embed"
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium whitespace-nowrap ${
+                          yt.privacyEmbed
+                            ? 'border-blue-500 bg-blue-950/60 text-blue-300'
+                            : 'border-slate-700 text-slate-300 hover:bg-slate-800'
+                        }`}
+                      >
+                        <ShieldCheck className="w-3 h-3" />
+                        <span>{yt.privacyEmbed ? 'Privacy Embed' : 'Standard Embed'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateTabInWindow(win.id, tab.id, (t) => ({
+                            ...t,
+                            ytState: {
+                              ...t.ytState,
+                              embedNonce: t.ytState.embedNonce + 1,
+                            },
+                          }))
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-700 text-[11px] font-medium text-slate-300 hover:bg-slate-800 whitespace-nowrap"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>Reload</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void navigateTabToUrl(
+                            win.id,
+                            tab.id,
+                            yt.activeVideo!.canonicalUrl,
+                            { forceWebProxy: true }
+                          )
+                        }
+                        className="px-2.5 py-1 rounded-lg border border-slate-700 text-[11px] font-medium text-slate-300 hover:bg-slate-800 whitespace-nowrap"
+                      >
+                        Web View
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateTabInWindow(win.id, tab.id, (t) => ({
+                            ...t,
+                            ytState: { ...t.ytState, theaterMode: true },
+                          }))
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold whitespace-nowrap"
+                      >
+                        <Maximize2 className="w-3 h-3" />
+                        <span>{splitWin ? 'Full Half-Screen' : 'Full Pane'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const vidUrl = yt.activeVideo!.canonicalUrl;
+                          const vidTitle = yt.activeVideo!.title;
+                          // Stop playback inside this YouTube tab when handing off to Video Player tab
+                          updateTabInWindow(win.id, tab.id, (t) => ({
+                            ...t,
+                            ytState: { ...t.ytState, activeVideo: null, theaterMode: false },
+                          }));
+                          void handleAddMediaUrl(vidUrl, win.id, vidTitle);
+                        }}
+                        className="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold whitespace-nowrap"
+                      >
+                        Pop Out to Video Player
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateTabInWindow(win.id, tab.id, (t) => ({
+                            ...t,
+                            ytState: { ...t.ytState, activeVideo: null, theaterMode: false },
+                          }))
+                        }
+                        aria-label="Hide video player"
+                        className="p-1 rounded-lg border border-slate-700 text-slate-400 hover:text-white hover:bg-slate-800"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-xs text-slate-400">
+                    {yt.activeVideo.authorName}
+                    {yt.activeVideo.viewCount ? ` · ${yt.activeVideo.viewCount} views` : ''}
+                    {yt.activeVideo.publishDate ? ` · ${yt.activeVideo.publishDate}` : ''}
+                  </p>
+                  {yt.activeVideo.description && (
+                    <p className="text-xs text-slate-400 line-clamp-3">
+                      {yt.activeVideo.description}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {yt.loading ? (
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {[0, 1, 2, 3, 4, 5].map((n) => (
+                  <div
+                    key={n}
+                    className="rounded-xl overflow-hidden border border-slate-800 bg-slate-900 animate-pulse"
+                  >
+                    <div className="aspect-video bg-slate-800" />
+                    <div className="p-3 space-y-2">
+                      <div className="h-3.5 w-4/5 bg-slate-800 rounded" />
+                      <div className="h-3 w-1/2 bg-slate-800 rounded" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {yt.videos.map((vid) => (
+                  <button
+                    key={vid.videoId}
+                    type="button"
+                    onClick={() => void openYouTubeVideoInBrowser(win.id, tab.id, vid.videoId)}
+                    className="group text-left rounded-xl overflow-hidden border border-slate-800 bg-[#171922] hover:border-red-500/70 transition-colors flex flex-col"
+                  >
+                    <div className="relative aspect-video bg-black overflow-hidden">
+                      <img
+                        src={vid.thumbnailUrl}
+                        alt={vid.title}
+                        loading="lazy"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                      />
+                      <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-mono">
+                        {vid.durationText}
+                      </span>
+                      <span className="absolute inset-0 flex items-center justify-center bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <span className="w-11 h-11 rounded-full bg-red-600 text-white flex items-center justify-center shadow-lg">
+                          <Play className="w-5 h-5 ml-0.5 fill-current" />
+                        </span>
+                      </span>
+                    </div>
+                    <div className="p-3 space-y-1 flex-1">
+                      <p className="text-xs sm:text-sm font-semibold line-clamp-2">
+                        {vid.title}
+                      </p>
+                      <p className="text-[11px] text-slate-400 truncate">
+                        {vid.channelName}
+                        {vid.viewCountText ? ` · ${vid.viewCountText}` : ''}
+                      </p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    if (tab.kind === 'player') {
+      return (
+        <IntegratedVideoPlayer
+          activeItem={tabMediaItem}
+          queue={mediaQueue}
+          onSelectItem={(item) =>
+            updateTabInWindow(win.id, tab.id, (t) => ({
+              ...t,
+              playerMediaId: item.id,
+              title: `${item.title} · Player`,
+            }))
+          }
+          onAddUrl={(url) => void handleAddMediaUrl(url, win.id, undefined, tab.id)}
+          onAddLocalFiles={(files) => handleAddLocalMediaFiles(files, win.id, tab.id)}
+          onRemoveItem={(id) => {
+            setMediaQueue((prev) => {
+              const target = prev.find((item) => item.id === id);
+              if (target?.playableUrl.startsWith('blob:')) {
+                URL.revokeObjectURL(target.playableUrl);
+                blobUrlsRef.current = blobUrlsRef.current.filter(
+                  (u) => u !== target.playableUrl
+                );
+              }
+              const next = prev.filter((item) => item.id !== id);
+              setWindows((wins) =>
+                wins.map((w) => ({
+                  ...w,
+                  tabs: w.tabs.map((t) =>
+                    t.playerMediaId === id
+                      ? { ...t, playerMediaId: next[0]?.id || null }
+                      : t
+                  ),
+                }))
+              );
+              return next;
+            });
+          }}
+          onClearQueue={() => {
+            blobUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+            blobUrlsRef.current = [];
+            setMediaQueue([]);
+            setWindows((wins) =>
+              wins.map((w) => ({
+                ...w,
+                tabs: w.tabs.map((t) =>
+                  t.playerMediaId ? { ...t, playerMediaId: null } : t
+                ),
+              }))
+            );
+          }}
+        />
+      );
+    }
+
+    if (tab.kind === 'history') {
+      return (
+        <div className="flex-1 overflow-y-auto p-5 sm:p-6 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+          <div className="max-w-3xl mx-auto space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold">Browsing History</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {win.isIncognito
+                    ? 'Incognito mode is active — visits in this window are never recorded.'
+                    : `${browsingHistory.length} saved pages`}
+                </p>
+              </div>
+              {browsingHistory.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setBrowsingHistory([])}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-300 dark:border-red-900 text-xs font-semibold text-red-700 dark:text-red-400 whitespace-nowrap"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Clear History</span>
+                </button>
+              )}
+            </div>
+
+            <input
+              type="text"
+              value={histFilter}
+              onChange={(e) =>
+                setHistoryFilters((prev) => ({ ...prev, [tab.id]: e.target.value }))
+              }
+              placeholder="Search history by title or URL..."
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+            />
+
+            {browsingHistory.length === 0 ? (
+              <p className="p-6 text-center text-xs text-slate-500 border border-slate-200 dark:border-slate-800 rounded-xl">
+                No regular browsing history recorded yet.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
+                {browsingHistory
+                  .filter(
+                    (h) =>
+                      !histFilter.trim() ||
+                      h.title.toLowerCase().includes(histFilter.toLowerCase()) ||
+                      h.url.toLowerCase().includes(histFilter.toLowerCase())
+                  )
+                  .map((item) => (
+                    <div
+                      key={item.id}
+                      className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/60"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => void navigateTabToUrl(win.id, tab.id, item.url)}
+                        className="flex-1 min-w-0 text-left"
+                      >
+                        <p className="text-xs font-semibold truncate">{item.title}</p>
+                        <p className="text-[11px] text-slate-500 truncate font-mono">
+                          {item.url}
+                        </p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBrowsingHistory((prev) => prev.filter((x) => x.id !== item.id))
+                        }
+                        aria-label={`Delete ${item.title}`}
+                        className="p-1 rounded text-slate-400 hover:text-red-600"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    if (tab.kind === 'bookmarks') {
+      return (
+        <div className="flex-1 overflow-y-auto p-5 sm:p-6 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+          <div className="max-w-3xl mx-auto space-y-4">
+            <h3 className="text-base font-bold">Saved Bookmarks ({bookmarks.length})</h3>
+            <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
+              {bookmarks.map((bm) => (
+                <div
+                  key={bm.id}
+                  className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/60"
+                >
+                  <button
+                    type="button"
+                    onClick={() => void navigateTabToUrl(win.id, tab.id, bm.url)}
+                    className="flex-1 min-w-0 text-left"
+                  >
+                    <p className="text-xs font-semibold truncate">{bm.title}</p>
+                    <p className="text-[11px] text-slate-500 truncate font-mono">{bm.url}</p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleBookmark(bm.url, bm.title)}
+                    aria-label={`Remove ${bm.title}`}
+                    className="p-1 rounded text-slate-400 hover:text-red-600"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      /* ACTIVE WEBSITE / MEDIA RENDERING VIEWPORT */
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-slate-100 dark:bg-slate-950">
+        {/* Compact Page Mode Sub-Bar */}
+        <div className="px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800">
+            {(
+              [
+                { id: 'proxy', label: 'In-App Browser' },
+                { id: 'live', label: 'Direct Frame' },
+                { id: 'reader', label: 'Text Mode' },
+              ] as const
+            ).map((mode) => (
+              <button
+                key={mode.id}
+                type="button"
+                onClick={() => {
+                  updateTabInWindow(win.id, tab.id, (t) => ({
+                    ...t,
+                    viewMode: mode.id,
+                  }));
+                  if (mode.id === 'reader' && tab.url) {
+                    void inspectTabReaderData(win.id, tab.id, tab.url);
+                  }
+                }}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                  tab.viewMode === mode.id
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                {mode.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {localMediaCandidate && (
+              <button
+                type="button"
+                onClick={() => handleAddMediaUrl(tab.url, win.id)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-700 hover:bg-blue-800 text-white text-[11px] font-semibold whitespace-nowrap shrink-0"
+              >
+                <Play className="w-3 h-3" />
+                <span>Play in Video Player</span>
+              </button>
+            )}
+
+            <div className="flex items-center gap-0.5 p-0.5 rounded-md border border-slate-200 dark:border-slate-700 text-[11px]">
+              <button
+                type="button"
+                onClick={() => void handleToggleUaMode(win.id, 'mobile')}
+                className={`px-2 py-0.5 rounded font-medium ${
+                  uaMode === 'mobile' ? 'bg-blue-700 text-white' : ''
+                }`}
+              >
+                Mobile
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleToggleUaMode(win.id, 'desktop')}
+                className={`px-2 py-0.5 rounded font-medium ${
+                  uaMode === 'desktop' ? 'bg-blue-700 text-white' : ''
+                }`}
+              >
+                Desktop
+              </button>
+            </div>
+
+            <div className="hidden sm:flex items-center gap-0.5 p-0.5 rounded-md border border-slate-200 dark:border-slate-700">
+              <button
+                type="button"
+                onClick={() =>
+                  updateWindowState(win.id, (w) => ({ ...w, viewportMode: 'desktop' }))
+                }
+                aria-label="Full width frame"
+                className={`p-1 rounded ${
+                  win.viewportMode === 'desktop' ? 'bg-slate-200 dark:bg-slate-800' : ''
+                }`}
+              >
+                <Monitor className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateWindowState(win.id, (w) => ({ ...w, viewportMode: 'mobile' }))
+                }
+                aria-label="Phone width frame"
+                className={`p-1 rounded ${
+                  win.viewportMode === 'mobile' ? 'bg-slate-200 dark:bg-slate-800' : ''
+                }`}
+              >
+                <Smartphone className="w-3 h-3" />
+              </button>
+            </div>
+
+            <select
+              value={win.zoomPct}
+              onChange={(e) =>
+                updateWindowState(win.id, (w) => ({
+                  ...w,
+                  zoomPct: Number(e.target.value) as 90 | 100 | 115,
+                }))
+              }
+              aria-label="Page zoom"
+              className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-mono tabular-nums"
+            >
+              <option value={90}>90%</option>
+              <option value={100}>100%</option>
+              <option value={115}>115%</option>
+            </select>
+
+            {isSafeHttpUrl(tab.url) && (
+              <a
+                href={tab.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-medium hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+              >
+                <span>Open External</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
+          </div>
+        </div>
+
+        {tab.error && (
+          <div className="mx-4 mt-3 p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-800 dark:text-amber-300 flex items-center justify-between gap-2">
+            <span>{tab.error}</span>
+            {isSafeHttpUrl(tab.url) && (
+              <a
+                href={tab.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold underline whitespace-nowrap"
+              >
+                Open External
+              </a>
+            )}
+          </div>
+        )}
+
+        {/* Compact Helper Strip for Social & OAuth / Account Login sites */}
+        {tab.url &&
+          /(?:instagram\.com|facebook\.com|fb\.com|tiktok\.com|accounts\.google\.com)/i.test(
+            tab.url
+          ) && (
+            <div className="px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/90 text-[11px] text-slate-600 dark:text-slate-300 flex flex-wrap items-center justify-between gap-2">
+              <span>
+                Account / Social View: Use <strong>Mobile / Desktop</strong>,{' '}
+                <strong>Text Mode</strong>, or <strong>Open in Browser Tab</strong> if a site blocks embedded sign-in.
+              </span>
+              <div className="flex items-center gap-1.5">
+                {tab.url.includes('facebook.com') &&
+                  !tab.url.includes('mbasic.facebook.com') && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void navigateTabToUrl(
+                          win.id,
+                          tab.id,
+                          'https://mbasic.facebook.com/',
+                          { forceWebProxy: true }
+                        )
+                      }
+                      className="px-2 py-0.5 rounded bg-blue-700 text-white font-semibold whitespace-nowrap"
+                    >
+                      Load Lite Facebook
+                    </button>
+                  )}
+                {isSafeHttpUrl(tab.url) && (
+                  <a
+                    href={tab.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 font-semibold hover:bg-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+                  >
+                    <span>Open in Browser Tab</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
+
+        <div className="flex-1 min-h-0 overflow-auto flex justify-center">
+          <div
+            className={`${
+              win.viewportMode === 'mobile' ? 'w-[410px] max-w-full my-2' : 'w-full'
+            } h-full min-h-[380px] flex flex-col`}
+          >
+            {localMediaCandidate &&
+            tab.viewMode === 'proxy' &&
+            (localMediaCandidate.playableInHtmlVideo ||
+              localMediaCandidate.platform === 'youtube' ||
+              localMediaCandidate.platform === 'vimeo' ||
+              localMediaCandidate.platform === 'dailymotion') ? (
+              <div className="flex-1 min-h-[380px] bg-black flex flex-col">
+                {localMediaCandidate.playableInHtmlVideo ? (
+                  <video
+                    src={localMediaCandidate.embedUrl}
+                    controls
+                    autoPlay
+                    playsInline
+                    className="w-full h-full object-contain"
+                  />
+                ) : (
+                  <iframe
+                    key={`${tab.id}-${tab.reloadNonce}`}
+                    src={localMediaCandidate.embedUrl}
+                    title={tab.title}
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+                    allowFullScreen
+                    referrerPolicy="strict-origin-when-cross-origin"
+                    className="w-full h-full border-0"
+                  />
+                )}
+              </div>
+            ) : tab.viewMode === 'proxy' ? (
+              <div className="flex-1 min-h-[420px] bg-white relative flex flex-col">
+                {proxiedSrc ? (
+                  <iframe
+                    ref={(el) => {
+                      iframeRefs.current[tab.id] = el;
+                    }}
+                    key={`${tab.id}-${tab.reloadNonce}-${activeProxySession?.sessionId || 's'}`}
+                    src={proxiedSrc}
+                    title={tab.title}
+                    onLoad={() =>
+                      updateTabInWindow(win.id, tab.id, (t) => ({
+                        ...t,
+                        loading: false,
+                      }))
+                    }
+                    allow="autoplay; fullscreen; picture-in-picture; encrypted-media; clipboard-write"
+                    allowFullScreen
+                    sandbox="allow-scripts allow-forms allow-popups allow-modals allow-presentation"
+                    referrerPolicy="strict-origin-when-cross-origin"
+                    className={`border-0 bg-white origin-top-left ${
+                      win.zoomPct === 90
+                        ? 'w-[111.11%] h-[111.11%] scale-90'
+                        : win.zoomPct === 115
+                          ? 'w-[86.96%] h-[86.96%] scale-[1.15]'
+                          : 'w-full h-full'
+                    }`}
+                  />
+                ) : (
+                  <div className="flex-1 flex items-center justify-center gap-2 text-xs text-slate-500">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Starting isolated in-app browser...</span>
+                  </div>
+                )}
+              </div>
+            ) : tab.viewMode === 'live' ? (
+              <div className="flex-1 min-h-[420px] bg-white">
+                <iframe
+                  key={`${tab.id}-${tab.reloadNonce}-${tab.url}`}
+                  src={tab.url}
+                  title={tab.title}
+                  onLoad={() =>
+                    updateTabInWindow(win.id, tab.id, (t) => ({
+                      ...t,
+                      loading: false,
+                    }))
+                  }
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+                  allowFullScreen
+                  sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-presentation"
+                  referrerPolicy="strict-origin-when-cross-origin"
+                  className={`border-0 bg-white origin-top-left ${
+                    win.zoomPct === 90
+                      ? 'w-[111.11%] h-[111.11%] scale-90'
+                      : win.zoomPct === 115
+                        ? 'w-[86.96%] h-[86.96%] scale-[1.15]'
+                        : 'w-full h-full'
+                  }`}
+                />
+              </div>
+            ) : (
+              /* Clean Text Mode / Reader & Media Inspector */
+              <div className="p-4 space-y-4 pb-10 text-slate-900 dark:text-slate-100">
+                {tab.inspected?.frameBlockedReason && (
+                  <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                      <Shield className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+                      <p className="leading-relaxed">
+                        {tab.inspected.frameBlockedReason}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateTabInWindow(win.id, tab.id, (t) => ({
+                          ...t,
+                          viewMode: 'proxy',
+                        }))
+                      }
+                      className="px-3 py-1.5 rounded-lg bg-blue-700 text-white text-xs font-semibold whitespace-nowrap"
+                    >
+                      Open in In-App Browser
+                    </button>
+                  </div>
+                )}
+
+                {tab.loading ? (
+                  <div className="p-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-center gap-2 text-xs text-slate-500">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Loading page text &amp; media...</span>
+                  </div>
+                ) : tab.inspected ? (
+                  <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+                    <h3 className="text-base font-bold">{tab.inspected.title}</h3>
+                    {tab.inspected.description && (
+                      <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+                        {tab.inspected.description}
+                      </p>
+                    )}
+                    {tab.inspected.detectedVideoUrls.length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {tab.inspected.detectedVideoUrls.map((vidUrl, i) => (
+                          <button
+                            key={vidUrl}
+                            type="button"
+                            onClick={() => handleAddMediaUrl(vidUrl, win.id)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-700 text-white text-xs font-semibold"
+                          >
+                            <Play className="w-3 h-3" />
+                            <span>Play Video {i + 1}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {tab.inspected.paragraphs.map((para, idx) => (
+                      <p
+                        key={`${idx}-${para.slice(0, 12)}`}
+                        className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed"
+                      >
+                        {para}
+                      </p>
+                    ))}
+                    {tab.inspected.links.length > 0 && (
+                      <div className="grid sm:grid-cols-2 gap-1.5 pt-2 border-t border-slate-200 dark:border-slate-800">
+                        {tab.inspected.links.map((lnk) => (
+                          <button
+                            key={lnk.url}
+                            type="button"
+                            onClick={() =>
+                              void navigateTabToUrl(win.id, tab.id, lnk.url)
+                            }
+                            className="text-left px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-800 text-xs text-blue-600 dark:text-blue-400 hover:underline truncate"
+                          >
+                            {lnk.text}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   const renderBrowserWindow = (win: BrowserWindowState, isSecondarySplit = false) => {
     const activeTab = win.tabs.find((t) => t.id === win.activeTabId) || win.tabs[0];
+    const {
+      chromeTopBg: winChromeTopBg,
+      chromeBarBg: winChromeBarBg,
+      omniboxBg: winOmniboxBg,
+    } = getWindowChromeClasses(win);
+    const winEngineMeta =
+      SEARCH_ENGINES.find((e) => e.id === win.preferredEngine) || activeEngineMeta;
+    const isWinFocused = Boolean(splitWin) && win.id === focusedWin?.id;
     const addressValue =
-      addressDrafts[win.id] !== undefined ? addressDrafts[win.id] : activeTab.url || '';
+      addressDrafts[win.id] !== undefined
+        ? addressDrafts[win.id]
+        : activeTab.kind === 'search'
+          ? activeTab.searchQuery
+          : activeTab.url || '';
     const canGoBack = activeTab.historyIndex > 0;
     const canGoForward = activeTab.historyIndex < activeTab.historyStack.length - 1;
     const isBookmarked = Boolean(
       activeTab.url && bookmarks.some((b) => b.url === activeTab.url)
     );
-    const localMediaCandidate =
-      activeTab.inspected?.embedSuggestion ||
-      (activeTab.url ? clientResolveMedia(activeTab.url) : null);
-    const activeProxySession = win.isIncognito ? incognitoProxySession : regularProxySession;
-    const proxiedSrc =
-      activeProxySession && isSafeHttpUrl(activeTab.url)
-        ? `/api/browser/p?ctx=${encodeURIComponent(
-            activeProxySession.sessionId
-          )}&sig=${encodeURIComponent(activeProxySession.sig)}&u=${encodeURIComponent(
-            activeTab.url
-          )}`
-        : '';
+    const backgroundPlayingTabs = win.tabs.filter(
+      (t) => t.id !== activeTab.id && tabHasActivePlayback(t)
+    );
+    const isFullHalfScreen =
+      activeTab.kind === 'youtube' &&
+      Boolean(activeTab.ytState.activeVideo && activeTab.ytState.theaterMode);
 
     return (
       <section
         key={win.id}
-        onClick={() => setActiveWindowId(win.id)}
-        className={`flex-1 min-w-0 min-h-0 flex flex-col border-slate-200 dark:border-slate-800 ${
-          isSecondarySplit ? 'border-t lg:border-t-0 lg:border-l' : ''
-        } ${
-          win.isIncognito
-            ? 'bg-slate-950 text-slate-100'
-            : 'bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100'
-        }`}
+        onMouseDown={() => setFocusedWindowId(win.id)}
+        className={`flex-1 min-w-0 min-h-0 flex flex-col relative ${
+          isSecondarySplit ? 'border-l border-slate-700' : ''
+        } ${isWinFocused ? 'ring-1 ring-inset ring-blue-500/50' : ''}`}
       >
-        {/* Tab Strip */}
+        {/* DESKTOP CHROME TAB STRIP (Also visible on small screens when split mode is active; hidden during Full Half-Screen player) */}
+        {!isFullHalfScreen && (
         <div
-          className={`px-2 pt-2 flex items-center gap-1 border-b overflow-x-auto ${
-            win.isIncognito
-              ? 'bg-slate-900 border-slate-800'
-              : 'bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-800'
-          }`}
+          className={`${
+            splitWin ? 'flex' : 'hidden md:flex'
+          } items-center gap-1 px-2 pt-1.5 border-b overflow-x-auto ${winChromeTopBg}`}
         >
           {win.isIncognito && (
-            <span className="inline-flex items-center gap-1 px-2 py-1 mr-1 text-[11px] font-semibold text-violet-300 whitespace-nowrap shrink-0">
+            <span className="inline-flex items-center gap-1 px-2 py-1 mr-1 rounded-md bg-violet-950/70 text-[11px] font-semibold text-violet-300 whitespace-nowrap shrink-0">
               <EyeOff className="w-3.5 h-3.5" />
               <span>Incognito</span>
             </span>
@@ -984,39 +3671,49 @@ export function WebBrowserWorkspace() {
 
           {win.tabs.map((tab) => {
             const isTabActive = tab.id === activeTab.id;
+            const isPlaying = tabHasActivePlayback(tab);
             return (
               <div
                 key={tab.id}
-                className={`group flex items-center gap-1.5 pl-2.5 pr-1.5 py-1.5 rounded-t-lg text-xs max-w-[180px] min-w-[96px] border-t border-x transition-colors ${
+                title={
+                  isPlaying && !isTabActive
+                    ? `${tab.title} (Playing in background — click to switch)`
+                    : tab.title
+                }
+                className={`group flex items-center gap-1.5 pl-3 pr-1.5 py-1.5 rounded-t-xl text-xs max-w-[195px] min-w-[96px] shrink-0 transition-colors ${
                   isTabActive
-                    ? win.isIncognito
-                      ? 'bg-slate-950 border-slate-700 text-white font-semibold'
-                      : 'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-semibold'
-                    : win.isIncognito
-                      ? 'border-transparent text-slate-400 hover:bg-slate-800/70'
-                      : 'border-transparent text-slate-600 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800/70'
+                    ? `${winChromeBarBg} font-semibold shadow-sm`
+                    : 'opacity-80 hover:opacity-100 hover:bg-white/10'
                 }`}
               >
                 <button
                   type="button"
                   onClick={() => {
+                    setFocusedWindowId(win.id);
                     setWindows((prev) =>
                       prev.map((w) => (w.id === win.id ? { ...w, activeTabId: tab.id } : w))
                     );
-                    setAddressDrafts((prev) => ({ ...prev, [win.id]: tab.url || '' }));
+                    setAddressDrafts((prev) => ({
+                      ...prev,
+                      [win.id]: tab.kind === 'search' ? tab.searchQuery : tab.url || '',
+                    }));
                   }}
                   className="flex-1 min-w-0 flex items-center gap-1.5 text-left"
                 >
                   {tab.loading ? (
-                    <Loader2 className="w-3 h-3 animate-spin shrink-0 text-blue-500" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-blue-400" />
+                  ) : isPlaying ? (
+                    <Volume2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
                   ) : tab.kind === 'player' ? (
-                    <Film className="w-3 h-3 shrink-0 text-blue-500" />
-                  ) : tab.kind === 'history' ? (
-                    <History className="w-3 h-3 shrink-0" />
-                  ) : tab.kind === 'bookmarks' ? (
-                    <Bookmark className="w-3 h-3 shrink-0" />
+                    <Film className="w-3.5 h-3.5 shrink-0 text-blue-400" />
+                  ) : tab.kind === 'youtube' ? (
+                    <Play className="w-3.5 h-3.5 shrink-0 text-red-500" />
+                  ) : tab.kind === 'search' ? (
+                    <Search className="w-3.5 h-3.5 shrink-0 text-violet-300" />
+                  ) : tab.kind === 'discover' ? (
+                    <Newspaper className="w-3.5 h-3.5 shrink-0 text-sky-400" />
                   ) : (
-                    <Globe className="w-3 h-3 shrink-0 opacity-75" />
+                    <Globe className="w-3.5 h-3.5 shrink-0 opacity-80" />
                   )}
                   <span className="truncate">{tab.title}</span>
                 </button>
@@ -1024,7 +3721,7 @@ export function WebBrowserWorkspace() {
                   type="button"
                   onClick={() => handleCloseTab(win.id, tab.id)}
                   aria-label={`Close tab ${tab.title}`}
-                  className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700 opacity-70 hover:opacity-100 shrink-0"
+                  className="p-0.5 rounded-full hover:bg-white/15 opacity-75 hover:opacity-100 shrink-0"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -1036,22 +3733,80 @@ export function WebBrowserWorkspace() {
             type="button"
             onClick={() => handleOpenNewTab(win.id, 'newtab')}
             aria-label="New tab"
-            title="New Tab"
-            className="p-1.5 rounded-md hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-300 shrink-0"
+            className="p-1.5 rounded-full hover:bg-white/10 shrink-0"
           >
-            <Plus className="w-3.5 h-3.5" />
+            <Plus className="w-4 h-4" />
           </button>
-        </div>
 
-        {/* Navigation & Omnibox Row */}
-        <div
-          className={`px-3 py-2 border-b flex flex-wrap items-center gap-1.5 ${
-            win.isIncognito
-              ? 'bg-slate-950 border-slate-800'
-              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
-          }`}
-        >
-          <div className="flex items-center gap-0.5">
+          {/* Right Chrome Window Controls: Ask M2M AI, + Window, Split View, Full Screen */}
+          <div className="ml-auto flex items-center gap-1.5 pb-1 shrink-0">
+            {onOpenTool && !isSecondarySplit && (
+              <button
+                type="button"
+                onClick={() => onOpenTool('chat')}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-indigo-600/80 to-violet-600/80 hover:from-indigo-500 hover:to-violet-500 text-white text-[11px] font-semibold whitespace-nowrap border border-violet-400/30 shrink-0"
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>Ask AI</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => handleCreateWindow(false)}
+              title="New Window"
+              className="px-2 py-1 rounded-md hover:bg-white/10 text-[11px] font-medium whitespace-nowrap shrink-0"
+            >
+              + Window
+            </button>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleToggleSplitView(win.id);
+              }}
+              title={
+                splitWin
+                  ? isSecondarySplit
+                    ? 'Close Split Window'
+                    : 'Exit Split Windows'
+                  : 'Open Split Windows'
+              }
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                splitWin
+                  ? 'bg-blue-600/25 text-blue-300 border border-blue-500/40 hover:bg-blue-600/35'
+                  : 'hover:bg-white/10'
+              }`}
+            >
+              <Columns2 className="w-3.5 h-3.5" />
+              <span>{splitWin ? (isSecondarySplit ? 'Close Split' : 'Unsplit') : 'Split'}</span>
+            </button>
+
+            {!isSecondarySplit && (
+              <button
+                type="button"
+                onClick={() => void toggleFullscreen()}
+                title={isFullscreen ? 'Exit Full Screen' : 'Full Screen Browser'}
+                aria-label="Toggle full screen"
+                className="p-1.5 rounded-md hover:bg-white/10 shrink-0"
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="w-3.5 h-3.5" />
+                ) : (
+                  <Maximize2 className="w-3.5 h-3.5" />
+                )}
+              </button>
+            )}
+          </div>
+        </div>
+        )}
+
+        {/* NAVIGATION & OMNIBOX BAR (Desktop + Mobile unified responsive bar; hidden in Full Half-Screen) */}
+        {!isFullHalfScreen && (
+        <div className={`px-2.5 sm:px-3 py-2 border-b flex items-center gap-1.5 ${winChromeBarBg}`}>
+          {/* Back / Forward / Reload / Home on Desktop */}
+          <div className="hidden sm:flex items-center gap-0.5 shrink-0">
             <button
               type="button"
               disabled={!canGoBack}
@@ -1067,7 +3822,7 @@ export function WebBrowserWorkspace() {
                 }
               }}
               aria-label="Back"
-              className="p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35"
+              className="p-1.5 rounded-full hover:bg-white/10 disabled:opacity-35"
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
@@ -1086,7 +3841,7 @@ export function WebBrowserWorkspace() {
                 }
               }}
               aria-label="Forward"
-              className="p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35"
+              className="p-1.5 rounded-full hover:bg-white/10 disabled:opacity-35"
             >
               <ArrowRight className="w-4 h-4" />
             </button>
@@ -1097,17 +3852,52 @@ export function WebBrowserWorkspace() {
                   updateTabInWindow(win.id, activeTab.id, (t) => ({
                     ...t,
                     reloadNonce: t.reloadNonce + 1,
+                    loading: activeTab.viewMode === 'proxy' || activeTab.viewMode === 'live',
                   }));
-                  void navigateTabToUrl(win.id, activeTab.id, activeTab.url, {
-                    pushHistory: false,
-                    targetHistoryIndex: activeTab.historyIndex,
-                  });
+                  if (activeTab.viewMode === 'reader') {
+                    void inspectTabReaderData(win.id, activeTab.id, activeTab.url);
+                  }
+                } else if (activeTab.kind === 'youtube') {
+                  if (activeTab.ytState.activeVideo) {
+                    updateTabInWindow(win.id, activeTab.id, (t) => ({
+                      ...t,
+                      ytState: {
+                        ...t.ytState,
+                        embedNonce: t.ytState.embedNonce + 1,
+                      },
+                    }));
+                  } else {
+                    void loadYouTubeHomeOrSearch(
+                      win.id,
+                      activeTab.id,
+                      activeTab.ytState.category,
+                      activeTab.ytState.searchDraft
+                    );
+                  }
+                } else if (
+                  (activeTab.kind === 'search' || activeTab.kind === 'discover') &&
+                  activeTab.searchQuery
+                ) {
+                  void runSearchInTab(
+                    win.id,
+                    activeTab.id,
+                    activeTab.searchQuery,
+                    activeTab.searchEngine,
+                    activeTab.searchAiMode,
+                    activeTab.kind === 'discover' ? 'discover' : 'search'
+                  );
                 }
               }}
-              aria-label="Reload page"
-              className="p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800"
+              aria-label="Reload"
+              className="p-1.5 rounded-full hover:bg-white/10"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${activeTab.loading ? 'animate-spin' : ''}`} />
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${
+                  activeTab.loading || (activeTab.kind === 'youtube' && activeTab.ytState.loading)
+                    ? 'animate-spin'
+                    : ''
+                }`}
+              />
             </button>
             <button
               type="button"
@@ -1118,888 +3908,965 @@ export function WebBrowserWorkspace() {
                   url: '',
                   title: win.isIncognito ? 'Incognito Tab' : 'New Tab',
                   error: null,
+                  playerMediaId: null,
+                  ytState: { ...t.ytState, activeVideo: null },
                 }));
                 setAddressDrafts((prev) => ({ ...prev, [win.id]: '' }));
               }}
-              aria-label="Home / Speed Dial"
-              className="p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800"
+              aria-label="Home"
+              className="p-1.5 rounded-full hover:bg-white/10"
             >
               <Home className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          {/* Omnibox URL / Search Form */}
+          {/* Rounded Pill Omnibox with Per-Window Search Engine Switcher + Voice + AI Mode */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
               if (!addressValue.trim()) return;
               void navigateTabToUrl(win.id, activeTab.id, addressValue);
             }}
-            className="flex-1 min-w-[200px] flex items-center gap-1.5"
+            className="flex-1 min-w-0 flex items-center"
           >
-            <div className="relative flex-1">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">
-                {win.isIncognito ? (
-                  <EyeOff className="w-3.5 h-3.5 text-violet-400" />
-                ) : activeTab.url.startsWith('https://') ? (
-                  <Lock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                ) : (
-                  <Search className="w-3.5 h-3.5" />
+            <div
+              className={`relative flex-1 flex items-center rounded-full border px-1.5 py-1 transition-shadow focus-within:ring-2 focus-within:ring-blue-500 ${winOmniboxBg}`}
+            >
+              {/* Search Engine Selector Trigger */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEnginePickerWinId((prev) => (prev === win.id ? null : win.id))
+                  }
+                  title={`Search Engine: ${winEngineMeta.name}`}
+                  className="inline-flex items-center gap-1 pl-1 pr-1.5 py-0.5 rounded-full hover:bg-white/10 shrink-0"
+                >
+                  <span
+                    className={`w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center ${winEngineMeta.badgeClass}`}
+                  >
+                    {win.isIncognito ? (
+                      <EyeOff className="w-3 h-3 text-violet-600" />
+                    ) : (
+                      winEngineMeta.badgeText
+                    )}
+                  </span>
+                  <ChevronDown className="w-3 h-3 opacity-70" />
+                </button>
+
+                {enginePickerWinId === win.id && (
+                  <div className="absolute left-0 top-9 z-40 w-52 rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl p-1.5 space-y-0.5">
+                    <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      Choose Search Engine
+                    </p>
+                    {SEARCH_ENGINES.map((eng) => (
+                      <button
+                        key={eng.id}
+                        type="button"
+                        onClick={() => {
+                          updateWindowState(win.id, (w) => ({
+                            ...w,
+                            preferredEngine: eng.id,
+                          }));
+                          setSelectedEngine(eng.id);
+                          setEnginePickerWinId(null);
+                        }}
+                        className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs ${
+                          win.preferredEngine === eng.id
+                            ? 'bg-blue-600 text-white font-semibold'
+                            : 'hover:bg-slate-800'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <span
+                            className={`w-5 h-5 rounded-full text-[10px] font-bold flex items-center justify-center ${eng.badgeClass}`}
+                          >
+                            {eng.badgeText}
+                          </span>
+                          <span>{eng.name}</span>
+                        </span>
+                        {win.preferredEngine === eng.id && (
+                          <Lock className="w-3 h-3 opacity-75" />
+                        )}
+                      </button>
+                    ))}
+                  </div>
                 )}
-              </span>
+              </div>
+
               <input
                 type="text"
                 value={addressValue}
                 onChange={(e) =>
                   setAddressDrafts((prev) => ({ ...prev, [win.id]: e.target.value }))
                 }
-                placeholder={
-                  win.isIncognito
-                    ? 'Private search or enter URL (instagram.com, tiktok.com, facebook.com)...'
-                    : 'Enter website URL (instagram.com, facebook.com, tiktok.com...) or search'
-                }
-                aria-label="Browser address bar"
-                className={`w-full pl-8 pr-8 py-1.5 text-xs rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-600 ${
-                  win.isIncognito
-                    ? 'bg-slate-900 border-slate-700 text-slate-100 placeholder:text-slate-500'
-                    : 'bg-slate-50 dark:bg-slate-950 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100'
-                }`}
+                placeholder={winEngineMeta.placeholder}
+                aria-label="Search or enter website URL"
+                className="flex-1 min-w-0 bg-transparent px-2 text-xs sm:text-sm focus:outline-none"
               />
+
+              {/* Voice Mic */}
+              <button
+                type="button"
+                onClick={() =>
+                  handleVoiceSearch((spoken) => {
+                    setAddressDrafts((prev) => ({ ...prev, [win.id]: spoken }));
+                    void navigateTabToUrl(win.id, activeTab.id, spoken);
+                  })
+                }
+                title="Voice Search"
+                aria-label="Voice Search"
+                className={`p-1.5 rounded-full hover:bg-white/10 shrink-0 ${
+                  listeningMic ? 'text-red-400 animate-pulse' : 'opacity-80'
+                }`}
+              >
+                <Mic className="w-3.5 h-3.5" />
+              </button>
+
+              {/* Bookmark star */}
               {activeTab.url && (
                 <button
                   type="button"
                   onClick={() => toggleBookmark(activeTab.url, activeTab.title)}
-                  title={isBookmarked ? 'Remove bookmark' : 'Bookmark this page'}
-                  aria-label="Toggle bookmark"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800"
+                  title={isBookmarked ? 'Remove bookmark' : 'Bookmark page'}
+                  className="hidden sm:inline-flex p-1.5 rounded-full hover:bg-white/10 shrink-0"
                 >
                   {isBookmarked ? (
-                    <BookmarkCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                    <BookmarkCheck className="w-3.5 h-3.5 text-blue-400" />
                   ) : (
-                    <Star className="w-3.5 h-3.5 text-slate-400" />
+                    <Star className="w-3.5 h-3.5 opacity-70" />
                   )}
                 </button>
               )}
+
+              {/* AI Mode Pill inside Omnibox */}
+              <button
+                type="button"
+                onClick={() => {
+                  const nextAi = !win.aiModeDefault;
+                  updateWindowState(win.id, (w) => ({ ...w, aiModeDefault: nextAi }));
+                  if (addressValue.trim()) {
+                    void navigateTabToUrl(win.id, activeTab.id, addressValue, {
+                      aiModeOverride: nextAi,
+                    });
+                  }
+                }}
+                className={`hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  win.aiModeDefault || activeTab.searchAiMode
+                    ? 'bg-gradient-to-r from-violet-600 to-indigo-600 text-white'
+                    : 'bg-white/10 hover:bg-white/20'
+                }`}
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>AI Mode</span>
+              </button>
             </div>
-            <button
-              type="submit"
-              className="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold whitespace-nowrap shrink-0"
-            >
-              Go
-            </button>
           </form>
 
-          {/* Browser Utility Buttons */}
+          {/* Right Chrome Icons (Incognito, Tab Counter Grid [N], Video Player, Fullscreen, 3-Dot Menu) */}
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
+              onClick={() => handleCreateWindow(true)}
+              title="New Incognito Window"
+              aria-label="New Incognito Window"
+              className={`p-1.5 rounded-full hover:bg-white/10 ${
+                win.isIncognito ? 'text-violet-400' : ''
+              }`}
+            >
+              <EyeOff className="w-4 h-4" />
+            </button>
+
+            {/* Tab Grid Switcher Badge [ N ] */}
+            <button
+              type="button"
+              onClick={() => {
+                setFocusedWindowId(win.id);
+                setTabGridFilter(win.isIncognito ? 'incognito' : 'regular');
+                setTabGridOpen(true);
+              }}
+              title="Switch Tabs & Windows"
+              aria-label="Tab switcher"
+              className="w-7 h-7 rounded-lg border border-current/40 text-[11px] font-bold tabular-nums flex items-center justify-center hover:bg-white/10"
+            >
+              {win.tabs.length}
+            </button>
+
+            <button
+              type="button"
               onClick={() => handleOpenNewTab(win.id, 'player')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap ${
-                activeTab.kind === 'player'
-                  ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
-                  : 'border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
+              title="Integrated Video Player"
+              aria-label="Integrated Video Player"
+              className="hidden sm:inline-flex p-1.5 rounded-full hover:bg-white/10"
             >
-              <Film className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Video Player</span>
+              <Film className="w-4 h-4" />
             </button>
 
             <button
               type="button"
-              onClick={() => handleOpenNewTab(win.id, 'history')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap ${
-                activeTab.kind === 'history'
-                  ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
-                  : 'border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
+              onClick={() => void toggleFullscreen()}
+              title={isFullscreen ? 'Exit Full Screen' : 'Full Screen'}
+              aria-label="Full screen browser"
+              className="md:hidden p-1.5 rounded-full hover:bg-white/10"
             >
-              <History className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">History</span>
+              {isFullscreen ? (
+                <Minimize2 className="w-4 h-4" />
+              ) : (
+                <Maximize2 className="w-4 h-4" />
+              )}
             </button>
 
             <button
               type="button"
-              onClick={() => setShowBookmarksBar((p) => !p)}
-              title="Toggle Bookmarks Bar"
-              aria-label="Toggle Bookmarks Bar"
-              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+              onClick={() => {
+                setFocusedWindowId(win.id);
+                setMenuDrawerOpen((p) => !p);
+              }}
+              title="Browser Menu"
+              aria-label="Browser menu"
+              className="p-1.5 rounded-full hover:bg-white/10"
             >
-              <LayoutGrid className="w-3.5 h-3.5" />
+              <MoreVertical className="w-4 h-4" />
             </button>
           </div>
         </div>
+        )}
 
-        {/* Bookmarks Bar */}
-        {showBookmarksBar && bookmarks.length > 0 && (
+        {/* MOBILE BACKGROUND PLAYING / QUICK TAB BAR (only shown on < md when not split and >1 tab open) */}
+        {!isFullHalfScreen && !splitWin && win.tabs.length > 1 && (
           <div
-            className={`px-3 py-1.5 border-b flex items-center gap-1.5 overflow-x-auto text-[11px] ${
-              win.isIncognito
-                ? 'bg-slate-900/60 border-slate-800 text-slate-300'
-                : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
-            }`}
+            className={`md:hidden flex items-center gap-1.5 px-2.5 py-1.5 border-b overflow-x-auto text-[11px] ${winChromeTopBg}`}
           >
-            {bookmarks.slice(0, 10).map((bm) => (
-              <button
-                key={bm.id}
-                type="button"
-                onClick={() => void navigateTabToUrl(win.id, activeTab.id, bm.url)}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-              >
-                <Globe className="w-3 h-3 opacity-60" />
-                <span className="max-w-[120px] truncate">{bm.title}</span>
-              </button>
-            ))}
+            {win.tabs.map((tab) => {
+              const isTabActive = tab.id === activeTab.id;
+              const isPlaying = tabHasActivePlayback(tab);
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setFocusedWindowId(win.id);
+                    setWindows((prev) =>
+                      prev.map((w) => (w.id === win.id ? { ...w, activeTabId: tab.id } : w))
+                    );
+                    setAddressDrafts((prev) => ({
+                      ...prev,
+                      [win.id]: tab.kind === 'search' ? tab.searchQuery : tab.url || '',
+                    }));
+                  }}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full max-w-[155px] whitespace-nowrap shrink-0 ${
+                    isTabActive
+                      ? 'bg-blue-600 text-white font-semibold'
+                      : 'bg-white/10 text-slate-200'
+                  }`}
+                >
+                  {isPlaying && <Volume2 className="w-3 h-3 text-emerald-400 shrink-0" />}
+                  <span className="truncate">{tab.title}</span>
+                </button>
+              );
+            })}
             <button
               type="button"
-              onClick={() => handleOpenNewTab(win.id, 'bookmarks')}
-              className="ml-auto text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
+              onClick={() => handleOpenNewTab(win.id, 'newtab')}
+              aria-label="Open new tab"
+              className="p-1 rounded-full bg-white/10 shrink-0"
             >
-              Manage Bookmarks
+              <Plus className="w-3.5 h-3.5" />
             </button>
           </div>
         )}
 
-        {/* Tab Viewport */}
-        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-          {activeTab.kind === 'newtab' ? (
-            <div className="flex-1 overflow-y-auto p-5 sm:p-8">
-              <div className="max-w-4xl mx-auto space-y-6">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h2 className="text-lg font-bold">
-                      {win.isIncognito
-                        ? 'Incognito Private Browsing'
-                        : 'M2M Web Browser & Integrated Media'}
-                    </h2>
-                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                      {win.isIncognito
-                        ? 'Pages visited inside Incognito windows are never saved to your History.'
-                        : 'Open websites, Instagram, Facebook, TikTok, or paste any video URL to play directly in the Integrated Video Player.'}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenNewTab(win.id, 'player')}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold whitespace-nowrap shrink-0"
-                  >
-                    <Play className="w-3.5 h-3.5" />
-                    <span>Open Video Player</span>
-                  </button>
-                </div>
-
-                {/* Speed Dial Tiles */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  {SPEED_DIAL_SITES.map((site) => (
-                    <button
-                      key={site.url}
-                      type="button"
-                      onClick={() => void navigateTabToUrl(win.id, activeTab.id, site.url)}
-                      className={`text-left p-3.5 rounded-xl border transition-colors ${
-                        win.isIncognito
-                          ? 'border-slate-800 bg-slate-900 hover:border-violet-500/70'
-                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-600/60'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-bold truncate">{site.name}</span>
-                        <Globe className="w-3.5 h-3.5 opacity-50 shrink-0" />
-                      </div>
-                      <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                        {site.category} · {site.note}
-                      </p>
-                    </button>
-                  ))}
-                </div>
-
-                {/* Social Post / Video URL Direct Player Card */}
-                <div
-                  className={`p-4 rounded-xl border space-y-3 ${
-                    win.isIncognito
-                      ? 'border-slate-800 bg-slate-900'
-                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold">
-                      Play Social Reel, Video Link, or Local Video
-                    </span>
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Instagram Reel · TikTok Video · Facebook Video · YouTube · MP4
-                    </span>
-                  </div>
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const inputEl = e.currentTarget.elements.namedItem('quickMediaUrl') as HTMLInputElement | null;
-                      const val = inputEl?.value.trim() || '';
-                      if (!val) return;
-                      handleAddMediaUrl(val, win.id);
-                      if (inputEl) inputEl.value = '';
-                    }}
-                    className="flex flex-wrap sm:flex-nowrap gap-2"
-                  >
-                    <input
-                      name="quickMediaUrl"
-                      type="text"
-                      placeholder="Paste Instagram Reel, TikTok video, Facebook video, YouTube, or .mp4 URL..."
-                      className={`flex-1 min-w-[200px] px-3 py-2 text-xs rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-600 ${
-                        win.isIncognito
-                          ? 'bg-slate-950 border-slate-700 text-slate-100'
-                          : 'bg-slate-50 dark:bg-slate-950 border-slate-300 dark:border-slate-700'
-                      }`}
-                    />
-                    <button
-                      type="submit"
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold whitespace-nowrap shrink-0"
-                    >
-                      <Play className="w-3.5 h-3.5" />
-                      <span>Play in Integrated Player</span>
-                    </button>
-                  </form>
-                </div>
-              </div>
-            </div>
-          ) : activeTab.kind === 'player' ? (
-            <IntegratedVideoPlayer
-              activeItem={activeMediaItem}
-              queue={mediaQueue}
-              onSelectItem={(item) => setActiveMediaId(item.id)}
-              onAddUrl={(url) => handleAddMediaUrl(url)}
-              onAddLocalFiles={handleAddLocalMediaFiles}
-              onRemoveItem={(id) =>
-                setMediaQueue((prev) => prev.filter((item) => item.id !== id))
+        {/* DESKTOP BOOKMARKS BAR */}
+        {!isFullHalfScreen && showBookmarksBar && (
+          <div
+            className={`hidden md:flex items-center gap-1 px-3 py-1 border-b overflow-x-auto text-[11px] ${winChromeTopBg}`}
+          >
+            <button
+              type="button"
+              onClick={() =>
+                updateTabInWindow(win.id, activeTab.id, (t) => ({
+                  ...t,
+                  kind: 'newtab',
+                  url: '',
+                  title: 'New Tab',
+                  playerMediaId: null,
+                  ytState: { ...t.ytState, activeVideo: null },
+                }))
               }
-              onClearQueue={() => {
-                setMediaQueue([]);
-                setActiveMediaId(null);
-              }}
-            />
-          ) : activeTab.kind === 'history' ? (
-            <div className="flex-1 overflow-y-auto p-5 sm:p-6">
-              <div className="max-w-3xl mx-auto space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-base font-bold">Browsing History</h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {win.isIncognito
-                        ? 'Incognito mode is active — visits in this window are not recorded here.'
-                        : `${browsingHistory.length} saved pages from regular windows`}
-                    </p>
-                  </div>
-                  {browsingHistory.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setBrowsingHistory([])}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-300 dark:border-red-900 text-xs font-semibold text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Clear History</span>
-                    </button>
-                  )}
-                </div>
-
-                <input
-                  type="text"
-                  value={historyFilter}
-                  onChange={(e) => setHistoryFilter(e.target.value)}
-                  placeholder="Search history by title or URL..."
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
-                />
-
-                {browsingHistory.length === 0 ? (
-                  <p className="p-6 text-center text-xs text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-800 rounded-xl">
-                    No regular browsing history recorded yet.
-                  </p>
-                ) : (
-                  <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
-                    {browsingHistory
-                      .filter(
-                        (h) =>
-                          !historyFilter.trim() ||
-                          h.title.toLowerCase().includes(historyFilter.toLowerCase()) ||
-                          h.url.toLowerCase().includes(historyFilter.toLowerCase())
-                      )
-                      .map((item) => (
-                        <div
-                          key={item.id}
-                          className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/60"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => void navigateTabToUrl(win.id, activeTab.id, item.url)}
-                            className="flex-1 min-w-0 text-left"
-                          >
-                            <p className="text-xs font-semibold truncate">{item.title}</p>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate font-mono">
-                              {item.url}
-                            </p>
-                          </button>
-                          <span className="text-[11px] font-mono tabular-nums text-slate-400 whitespace-nowrap shrink-0">
-                            {new Date(item.visitedAt).toLocaleTimeString([], {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setBrowsingHistory((prev) => prev.filter((x) => x.id !== item.id))
-                            }
-                            aria-label={`Delete ${item.title}`}
-                            className="p-1 rounded text-slate-400 hover:text-red-600"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          ) : activeTab.kind === 'bookmarks' ? (
-            <div className="flex-1 overflow-y-auto p-5 sm:p-6">
-              <div className="max-w-3xl mx-auto space-y-4">
-                <h3 className="text-base font-bold">Saved Bookmarks ({bookmarks.length})</h3>
-                <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
-                  {bookmarks.map((bm) => (
-                    <div
-                      key={bm.id}
-                      className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/60"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => void navigateTabToUrl(win.id, activeTab.id, bm.url)}
-                        className="flex-1 min-w-0 text-left"
-                      >
-                        <p className="text-xs font-semibold truncate">{bm.title}</p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate font-mono">
-                          {bm.url}
-                        </p>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleOpenNewTab(win.id, 'web', bm.url)}
-                        className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 text-[11px] font-medium whitespace-nowrap"
-                      >
-                        New Tab
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => toggleBookmark(bm.url, bm.title)}
-                        aria-label={`Remove ${bm.title}`}
-                        className="p-1 rounded text-slate-400 hover:text-red-600"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          ) : (
-            /* Active Web Page Tab */
-            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-              {/* Page View Controls Sub-bar */}
-              <div
-                className={`px-3 py-1.5 border-b flex flex-wrap items-center justify-between gap-2 text-xs ${
-                  win.isIncognito
-                    ? 'bg-slate-900 border-slate-800 text-slate-300'
-                    : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800'
-                }`}
+              className="p-1 rounded hover:bg-white/10 shrink-0"
+              title="Apps & Speed Dial"
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOpenNewTab(win.id, 'discover')}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded hover:bg-white/10 whitespace-nowrap shrink-0"
+            >
+              <Newspaper className="w-3 h-3 text-sky-400" />
+              <span>News</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOpenNewTab(win.id, 'player')}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded hover:bg-white/10 whitespace-nowrap shrink-0"
+            >
+              <Film className="w-3 h-3 text-rose-400" />
+              <span>Video Player</span>
+            </button>
+            {bookmarks.slice(0, 8).map((bm) => (
+              <button
+                key={bm.id}
+                type="button"
+                onClick={() => void navigateTabToUrl(win.id, activeTab.id, bm.url)}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded hover:bg-white/10 whitespace-nowrap shrink-0"
               >
-                <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800">
-                  {(
-                    [
-                      { id: 'proxy', label: 'In-App Browser' },
-                      { id: 'live', label: 'Direct Frame' },
-                      { id: 'reader', label: 'Reader & Media' },
-                    ] as const
-                  ).map((mode) => (
-                    <button
-                      key={mode.id}
-                      type="button"
-                      onClick={() => {
-                        updateTabInWindow(win.id, activeTab.id, (t) => ({
-                          ...t,
-                          viewMode: mode.id,
-                        }));
-                        if (mode.id === 'reader' && activeTab.url) {
-                          void inspectTabReaderData(win.id, activeTab.id, activeTab.url);
-                        }
-                      }}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                        activeTab.viewMode === mode.id
-                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                      }`}
-                    >
-                      {mode.label}
-                    </button>
-                  ))}
-                </div>
+                <Globe className="w-3 h-3 opacity-70" />
+                <span className="max-w-[110px] truncate">{bm.title}</span>
+              </button>
+            ))}
+            {backgroundPlayingTabs.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const target = backgroundPlayingTabs[0];
+                  setWindows((prev) =>
+                    prev.map((w) => (w.id === win.id ? { ...w, activeTabId: target.id } : w))
+                  );
+                }}
+                className="ml-auto inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-semibold whitespace-nowrap shrink-0"
+              >
+                <Volume2 className="w-3 h-3" />
+                <span className="max-w-[130px] truncate">{backgroundPlayingTabs[0].title}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => handleOpenNewTab(win.id, 'bookmarks')}
+              className={`${backgroundPlayingTabs.length > 0 ? '' : 'ml-auto'} text-[11px] opacity-80 hover:underline whitespace-nowrap shrink-0`}
+            >
+              All Bookmarks
+            </button>
+          </div>
+        )}
 
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {localMediaCandidate && (
-                    <button
-                      type="button"
-                      onClick={() => handleAddMediaUrl(activeTab.url, win.id)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-700 hover:bg-blue-800 text-white text-[11px] font-semibold whitespace-nowrap"
-                    >
-                      <Play className="w-3 h-3" />
-                      <span>Play in Video Player</span>
-                    </button>
-                  )}
-
-                  {/* Mobile / Desktop Site User-Agent Switch */}
-                  <div className="flex items-center gap-0.5 p-0.5 rounded-md border border-slate-200 dark:border-slate-700 text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() => void handleToggleUaMode('mobile')}
-                      className={`px-2 py-0.5 rounded font-medium ${
-                        uaMode === 'mobile'
-                          ? 'bg-blue-700 text-white'
-                          : 'text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      Mobile Site
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleToggleUaMode('desktop')}
-                      className={`px-2 py-0.5 rounded font-medium ${
-                        uaMode === 'desktop'
-                          ? 'bg-blue-700 text-white'
-                          : 'text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      Desktop Site
-                    </button>
-                  </div>
-
-                  <div className="hidden sm:flex items-center gap-0.5 p-0.5 rounded-md border border-slate-200 dark:border-slate-700">
-                    <button
-                      type="button"
-                      onClick={() => setViewportMode('desktop')}
-                      aria-label="Wide frame width"
-                      className={`p-1 rounded ${
-                        viewportMode === 'desktop' ? 'bg-slate-200 dark:bg-slate-800' : ''
-                      }`}
-                    >
-                      <Monitor className="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setViewportMode('mobile')}
-                      aria-label="Phone frame width"
-                      className={`p-1 rounded ${
-                        viewportMode === 'mobile' ? 'bg-slate-200 dark:bg-slate-800' : ''
-                      }`}
-                    >
-                      <Smartphone className="w-3 h-3" />
-                    </button>
-                  </div>
-
-                  <select
-                    value={zoomPct}
-                    onChange={(e) => setZoomPct(Number(e.target.value) as 90 | 100 | 115)}
-                    aria-label="Page zoom"
-                    className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-mono tabular-nums"
-                  >
-                    <option value={90}>90%</option>
-                    <option value={100}>100%</option>
-                    <option value={115}>115%</option>
-                  </select>
-
-                  {isSafeHttpUrl(activeTab.url) && (
-                    <a
-                      href={activeTab.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-medium hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
-                    >
-                      <span>Open External</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  )}
-                </div>
+        {/* TAB VIEWPORT CONTENT — ALL TABS STAY MOUNTED SO BACKGROUND AUDIO/VIDEO NEVER STOPS */}
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative">
+          {win.tabs.map((tab) => {
+            const isTabActive = tab.id === activeTab.id;
+            return (
+              <div
+                key={tab.id}
+                aria-hidden={!isTabActive}
+                className={
+                  isTabActive
+                    ? 'flex-1 min-h-0 flex flex-col overflow-hidden relative'
+                    : 'pointer-events-none opacity-0 fixed -left-[9999px] top-0 w-[960px] h-[540px] overflow-hidden'
+                }
+              >
+                {renderTabBody(win, tab)}
               </div>
+            );
+          })}
 
-              {activeTab.error && (
-                <div className="mx-4 mt-3 p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-800 dark:text-amber-300 flex items-center justify-between gap-2">
-                  <span>{activeTab.error}</span>
-                  {isSafeHttpUrl(activeTab.url) && (
-                    <a
-                      href={activeTab.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="font-semibold underline whitespace-nowrap"
-                    >
-                      Open in External Tab
-                    </a>
-                  )}
-                </div>
-              )}
-
-              {/* Embedded Media / In-App Proxy Browser / Direct Frame / Reader View */}
-              <div className="flex-1 min-h-0 overflow-auto p-3 flex justify-center">
-                <div
-                  className={`${
-                    viewportMode === 'mobile' ? 'w-[410px] max-w-full' : 'w-full'
-                  } h-full min-h-[380px] flex flex-col`}
-                >
-                  {localMediaCandidate &&
-                  activeTab.viewMode === 'proxy' &&
-                  (localMediaCandidate.playableInHtmlVideo ||
-                    localMediaCandidate.platform === 'youtube' ||
-                    localMediaCandidate.platform === 'vimeo' ||
-                    localMediaCandidate.platform === 'dailymotion') ? (
-                    <div className="flex-1 min-h-[380px] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-black flex flex-col">
-                      {localMediaCandidate.playableInHtmlVideo ? (
-                        <video
-                          src={localMediaCandidate.embedUrl}
-                          controls
-                          autoPlay
-                          playsInline
-                          className="w-full h-full object-contain"
-                        />
-                      ) : (
-                        <iframe
-                          key={`${activeTab.id}-${activeTab.reloadNonce}`}
-                          src={localMediaCandidate.embedUrl}
-                          title={activeTab.title}
-                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-                          allowFullScreen
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full border-0"
-                        />
-                      )}
-                    </div>
-                  ) : activeTab.viewMode === 'proxy' ? (
-                    <div className="flex-1 min-h-[440px] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white relative flex flex-col">
-                      {proxiedSrc ? (
-                        <iframe
-                          ref={(el) => {
-                            iframeRefs.current[activeTab.id] = el;
-                          }}
-                          key={`${activeTab.id}-${activeTab.reloadNonce}-${activeProxySession?.sessionId || 's'}`}
-                          src={proxiedSrc}
-                          title={activeTab.title}
-                          onLoad={() =>
-                            updateTabInWindow(win.id, activeTab.id, (t) => ({
-                              ...t,
-                              loading: false,
-                            }))
-                          }
-                          sandbox="allow-scripts allow-forms allow-popups allow-modals"
-                          referrerPolicy="no-referrer"
-                          className={`border-0 bg-white origin-top-left ${
-                            zoomPct === 90
-                              ? 'w-[111.11%] h-[111.11%] scale-90'
-                              : zoomPct === 115
-                                ? 'w-[86.96%] h-[86.96%] scale-[1.15]'
-                                : 'w-full h-full'
-                          }`}
-                        />
-                      ) : (
-                        <div className="flex-1 flex items-center justify-center gap-2 text-xs text-slate-500">
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          <span>Preparing isolated in-app browser session...</span>
-                        </div>
-                      )}
-                    </div>
-                  ) : activeTab.viewMode === 'live' ? (
-                    <div className="flex-1 min-h-[440px] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white">
-                      <iframe
-                        key={`${activeTab.id}-${activeTab.reloadNonce}-${activeTab.url}`}
-                        src={activeTab.url}
-                        title={activeTab.title}
-                        onLoad={() =>
-                          updateTabInWindow(win.id, activeTab.id, (t) => ({
-                            ...t,
-                            loading: false,
-                          }))
-                        }
-                        sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-presentation"
-                        referrerPolicy="no-referrer"
-                        className={`border-0 bg-white origin-top-left ${
-                          zoomPct === 90
-                            ? 'w-[111.11%] h-[111.11%] scale-90'
-                            : zoomPct === 115
-                              ? 'w-[86.96%] h-[86.96%] scale-[1.15]'
-                              : 'w-full h-full'
-                        }`}
-                      />
-                    </div>
-                  ) : (
-                    /* Reader & Social Media Inspector View (active automatically when site sends X-Frame-Options/CSP) */
-                    <div className="space-y-4 pb-6">
-                      {activeTab.inspected?.frameBlockedReason && (
-                        <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3 text-xs">
-                          <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                            <Shield className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
-                            <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                              {activeTab.inspected.frameBlockedReason}
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateTabInWindow(win.id, activeTab.id, (t) => ({
-                                  ...t,
-                                  viewMode: 'proxy',
-                                }))
-                              }
-                              className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
-                            >
-                              Open in In-App Browser
-                            </button>
-                            {isSafeHttpUrl(activeTab.url) && (
-                              <a
-                                href={activeTab.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold"
-                              >
-                                <span>Open Site</span>
-                                <ExternalLink className="w-3.5 h-3.5" />
-                              </a>
-                            )}
-                          </div>
-                        </div>
-                      )}
-
-                      {activeTab.loading ? (
-                        <div className="p-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-center gap-2 text-xs text-slate-500">
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          <span>Loading webpage &amp; detecting playable media...</span>
-                        </div>
-                      ) : activeTab.inspected ? (
-                        <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-                          <div className="flex flex-col sm:flex-row gap-4 items-start">
-                            {activeTab.inspected.previewImageUrl && (
-                              <img
-                                src={activeTab.inspected.previewImageUrl}
-                                alt={activeTab.inspected.title}
-                                referrerPolicy="no-referrer"
-                                className="w-full sm:w-44 h-28 object-cover rounded-lg border border-slate-200 dark:border-slate-800 shrink-0"
-                              />
-                            )}
-                            <div className="min-w-0 flex-1 space-y-1.5">
-                              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                {activeTab.inspected.siteName} · {activeTab.inspected.hostname}
-                              </p>
-                              <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                                {activeTab.inspected.title}
-                              </h3>
-                              {activeTab.inspected.description && (
-                                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                                  {activeTab.inspected.description}
-                                </p>
-                              )}
-                            </div>
-                          </div>
-
-                          {activeTab.inspected.detectedVideoUrls.length > 0 && (
-                            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
-                              <p className="text-xs font-bold">
-                                Detected Videos on Page ({activeTab.inspected.detectedVideoUrls.length})
-                              </p>
-                              <div className="flex flex-wrap gap-2">
-                                {activeTab.inspected.detectedVideoUrls.map((vidUrl, i) => (
-                                  <button
-                                    key={vidUrl}
-                                    type="button"
-                                    onClick={() => handleAddMediaUrl(vidUrl, win.id)}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold"
-                                  >
-                                    <Play className="w-3 h-3" />
-                                    <span>Play Video {i + 1}</span>
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-
-                          {activeTab.inspected.paragraphs.length > 0 && (
-                            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
-                              <p className="text-xs font-bold">Extracted Page Content</p>
-                              {activeTab.inspected.paragraphs.map((para, idx) => (
-                                <p
-                                  key={`${idx}-${para.slice(0, 16)}`}
-                                  className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed"
-                                >
-                                  {para}
-                                </p>
-                              ))}
-                            </div>
-                          )}
-
-                          {activeTab.inspected.links.length > 0 && (
-                            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
-                              <p className="text-xs font-bold">
-                                Page Links (Open in Current or New Tab)
-                              </p>
-                              <div className="grid sm:grid-cols-2 gap-1.5">
-                                {activeTab.inspected.links.map((lnk) => (
-                                  <div
-                                    key={lnk.url}
-                                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs"
-                                  >
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        void navigateTabToUrl(win.id, activeTab.id, lnk.url)
-                                      }
-                                      className="flex-1 min-w-0 text-left font-medium text-blue-700 dark:text-blue-400 hover:underline truncate"
-                                    >
-                                      {lnk.text}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleOpenNewTab(win.id, 'web', lnk.url)}
-                                      title="Open in new tab"
-                                      className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 shrink-0"
-                                    >
-                                      <Plus className="w-3 h-3" />
-                                    </button>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      ) : null}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
+          {/* FLOATING RELOAD FAB ON MOBILE */}
+          {!isFullHalfScreen &&
+            (activeTab.kind === 'web' ||
+              activeTab.kind === 'youtube' ||
+              activeTab.kind === 'search' ||
+              activeTab.kind === 'discover') && (
+            <button
+              type="button"
+              onClick={() => {
+                if (activeTab.kind === 'web' && activeTab.url) {
+                  updateTabInWindow(win.id, activeTab.id, (t) => ({
+                    ...t,
+                    reloadNonce: t.reloadNonce + 1,
+                    loading: activeTab.viewMode === 'proxy' || activeTab.viewMode === 'live',
+                  }));
+                  if (activeTab.viewMode === 'reader') {
+                    void inspectTabReaderData(win.id, activeTab.id, activeTab.url);
+                  }
+                } else if (activeTab.kind === 'youtube') {
+                  if (activeTab.ytState.activeVideo) {
+                    updateTabInWindow(win.id, activeTab.id, (t) => ({
+                      ...t,
+                      ytState: { ...t.ytState, embedNonce: t.ytState.embedNonce + 1 },
+                    }));
+                  } else {
+                    void loadYouTubeHomeOrSearch(
+                      win.id,
+                      activeTab.id,
+                      activeTab.ytState.category,
+                      activeTab.ytState.searchDraft
+                    );
+                  }
+                } else if (activeTab.searchQuery) {
+                  void runSearchInTab(
+                    win.id,
+                    activeTab.id,
+                    activeTab.searchQuery,
+                    activeTab.searchEngine,
+                    activeTab.searchAiMode,
+                    activeTab.kind === 'discover' ? 'discover' : 'search'
+                  );
+                }
+              }}
+              aria-label="Reload current view"
+              className="md:hidden absolute bottom-4 right-4 z-20 w-11 h-11 rounded-full bg-slate-800/90 border border-slate-600 text-white shadow-lg flex items-center justify-center"
+            >
+              <RefreshCw
+                className={`w-4 h-4 ${
+                  activeTab.loading || (activeTab.kind === 'youtube' && activeTab.ytState.loading)
+                    ? 'animate-spin'
+                    : ''
+                }`}
+              />
+            </button>
           )}
         </div>
+
+        {/* MOBILE BOTTOM NAVIGATION BAR */}
+        {!isFullHalfScreen && (
+        <div
+          className={`md:hidden border-t px-2 py-1.5 grid grid-cols-5 gap-1 text-[10px] font-medium shrink-0 ${winChromeTopBg}`}
+        >
+          <button
+            type="button"
+            onClick={() => handleOpenNewTab(win.id, 'discover')}
+            className={`flex flex-col items-center gap-0.5 py-1 rounded-lg ${
+              activeTab.kind === 'discover' ? 'text-blue-400' : 'opacity-80'
+            }`}
+          >
+            <Newspaper className="w-4 h-4" />
+            <span>News</span>
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              void runSearchInTab(
+                win.id,
+                activeTab.id,
+                'free online browser games html5 poki',
+                win.preferredEngine
+              )
+            }
+            className="flex flex-col items-center gap-0.5 py-1 rounded-lg opacity-80"
+          >
+            <Gamepad2 className="w-4 h-4" />
+            <span>Games</span>
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              updateTabInWindow(win.id, activeTab.id, (t) => ({
+                ...t,
+                kind: 'newtab',
+                url: '',
+                playerMediaId: null,
+                ytState: { ...t.ytState, activeVideo: null },
+              }))
+            }
+            className={`flex flex-col items-center gap-0.5 py-1 rounded-lg ${
+              activeTab.kind === 'search' ? 'text-blue-400' : 'opacity-80'
+            }`}
+          >
+            <Search className="w-4 h-4" />
+            <span>Search</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              updateTabInWindow(win.id, activeTab.id, (t) => ({
+                ...t,
+                kind: 'newtab',
+                url: '',
+                title: win.isIncognito ? 'Incognito Tab' : 'New Tab',
+                playerMediaId: null,
+                ytState: { ...t.ytState, activeVideo: null },
+              }));
+              setAddressDrafts((prev) => ({ ...prev, [win.id]: '' }));
+            }}
+            className={`flex flex-col items-center gap-0.5 py-1 rounded-lg ${
+              activeTab.kind === 'newtab' ? 'text-blue-400' : 'opacity-80'
+            }`}
+          >
+            <Home className="w-4 h-4" />
+            <span>Home</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleOpenNewTab(win.id, 'player')}
+            className={`flex flex-col items-center gap-0.5 py-1 rounded-lg ${
+              activeTab.kind === 'player' ? 'text-blue-400' : 'opacity-80'
+            }`}
+          >
+            <FolderOpen className="w-4 h-4" />
+            <span>Files</span>
+          </button>
+        </div>
+        )}
       </section>
     );
   };
 
-  const activeWin =
-    windows.find((w) => w.id === resolvedActiveWindowId) || windows[0];
-  const splitWin =
-    splitWindowId && splitWindowId !== activeWin?.id
-      ? windows.find((w) => w.id === splitWindowId) || null
-      : null;
-  const incognitoCount = windows.filter((w) => w.isIncognito).length;
+  const tabGridWindows = windows.filter((w) =>
+    tabGridFilter === 'incognito' ? w.isIncognito : !w.isIncognito
+  );
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-slate-50 dark:bg-slate-950 overflow-hidden">
-      {/* Top Multi-Window & Incognito Control Bar */}
-      <div className="px-4 py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2">
-        {/* Open Windows Switcher */}
-        <div className="flex items-center gap-1.5 overflow-x-auto">
-          {windows.map((w) => {
-            const isActiveWin = w.id === activeWin?.id;
-            const isSplit = w.id === splitWin?.id;
-            return (
-              <div
-                key={w.id}
-                className={`inline-flex items-center gap-1 pl-2.5 pr-1.5 py-1 rounded-lg border text-xs whitespace-nowrap shrink-0 transition-colors ${
-                  isActiveWin
-                    ? w.isIncognito
-                      ? 'border-violet-600 bg-slate-900 text-violet-200 font-semibold'
-                      : 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold'
-                    : isSplit
-                      ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 font-medium'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+    <div
+      ref={rootContainerRef}
+      className={
+        isFullscreen
+          ? 'fixed inset-0 z-50 flex flex-col bg-[#0b0d14] overflow-hidden'
+          : 'flex-1 min-h-0 w-full flex flex-col bg-[#0b0d14] overflow-hidden relative'
+      }
+    >
+      {/* Active Window(s): Always Side-by-Side 50% | 50% in Split Mode */}
+      <div
+        className={
+          splitWin
+            ? 'flex-1 min-h-0 grid grid-cols-2 overflow-hidden'
+            : 'flex-1 min-h-0 flex flex-col overflow-hidden'
+        }
+      >
+        {primaryWin && renderBrowserWindow(primaryWin, false)}
+        {splitWin && renderBrowserWindow(splitWin, true)}
+      </div>
+
+      {/* 3-DOT OVERFLOW MENU DRAWER */}
+      {menuDrawerOpen && focusedWin && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-xs">
+          <div
+            className="flex-1"
+            onClick={() => setMenuDrawerOpen(false)}
+          />
+          <aside className="w-72 max-w-[85vw] h-full bg-[#1a1d26] text-slate-100 border-l border-slate-800 flex flex-col overflow-y-auto shadow-2xl">
+            {/* User Header */}
+            <div className="px-4 py-4 border-b border-slate-800 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-9 h-9 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center shrink-0">
+                  <User className="w-4 h-4 text-slate-300" />
+                </span>
+                <span className="text-sm font-semibold truncate">{userLabel}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMenuDrawerOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-2 space-y-1 text-xs">
+              <button
+                type="button"
+                onClick={() => handleOpenNewTab(focusedWin.id, 'newtab')}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
+              >
+                <Plus className="w-4 h-4 text-slate-400" />
+                <span>New tab</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCreateWindow(true)}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
+              >
+                <EyeOff className="w-4 h-4 text-violet-400" />
+                <span>Open new incognito tab</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCreateWindow(false)}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
+              >
+                <Globe className="w-4 h-4 text-blue-400" />
+                <span>New window</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  handleToggleSplitView(focusedWin.id);
+                  setMenuDrawerOpen(false);
+                }}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
+              >
+                <span className="flex items-center gap-3">
+                  <Columns2 className="w-4 h-4 text-sky-400" />
+                  <span>{splitWin ? 'Exit split windows' : 'Split screen windows'}</span>
+                </span>
+                {splitWin && <span className="text-[10px] font-semibold text-blue-400">ON</span>}
+              </button>
+
+              <div className="my-1 border-t border-slate-800" />
+
+              <button
+                type="button"
+                onClick={() => handleOpenNewTab(focusedWin.id, 'history')}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
+              >
+                <History className="w-4 h-4 text-slate-400" />
+                <span>History</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleOpenNewTab(focusedWin.id, 'bookmarks')}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
+              >
+                <Bookmark className="w-4 h-4 text-slate-400" />
+                <span>Bookmarks</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleOpenNewTab(focusedWin.id, 'player')}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
+              >
+                <Download className="w-4 h-4 text-slate-400" />
+                <span>Downloads &amp; Saved Queue</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleOpenNewTab(focusedWin.id, 'player')}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
+              >
+                <FolderOpen className="w-4 h-4 text-slate-400" />
+                <span>Files</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleOpenNewTab(focusedWin.id, 'player')}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
+              >
+                <Tv className="w-4 h-4 text-slate-400" />
+                <span>My videos</span>
+              </button>
+
+              <div className="my-1 border-t border-slate-800" />
+
+              <button
+                type="button"
+                onClick={() =>
+                  setTheme((t) => (t === 'light' ? 'cosmic' : 'light'))
+                }
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-slate-800"
+              >
+                <span className="flex items-center gap-3">
+                  {theme === 'light' ? (
+                    <Sun className="w-4 h-4 text-amber-400" />
+                  ) : (
+                    <Moon className="w-4 h-4 text-slate-400" />
+                  )}
+                  <span>Dark mode</span>
+                </span>
+                <span className="text-[11px] font-semibold text-blue-400">
+                  {theme === 'light' ? 'Off' : 'On'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTextModeOnly((p) => !p)}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-slate-800"
+              >
+                <span className="flex items-center gap-3">
+                  <FileText className="w-4 h-4 text-slate-400" />
+                  <span>Text mode</span>
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                    textModeOnly ? 'bg-blue-600 text-white' : 'bg-slate-700 text-slate-300'
+                  }`}
+                >
+                  {textModeOnly ? 'ON' : 'OFF'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setTheme((t) =>
+                    t === 'cosmic' ? 'midnight' : t === 'midnight' ? 'light' : 'cosmic'
+                  )
+                }
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-slate-800"
+              >
+                <span className="flex items-center gap-3">
+                  <Palette className="w-4 h-4 text-slate-400" />
+                  <span>Themes</span>
+                </span>
+                <span className="text-[11px] capitalize text-slate-400">{theme}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuDrawerOpen(false);
+                  void toggleFullscreen();
+                }}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-slate-800"
+              >
+                <span className="flex items-center gap-3">
+                  <Settings className="w-4 h-4 text-slate-400" />
+                  <span>Full screen view</span>
+                </span>
+                <span className="text-[11px] text-blue-400">
+                  {isFullscreen ? 'Exit' : 'Enter'}
+                </span>
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* TAB SWITCHER GRID OVERLAY */}
+      {tabGridOpen && focusedWin && (
+        <div className="fixed inset-0 z-50 bg-black text-slate-100 flex flex-col">
+          {/* Top Regular vs Incognito Switcher Pill */}
+          <div className="px-4 py-4 flex items-center justify-between">
+            <div className="w-8" />
+            <div className="inline-flex items-center gap-1 p-1 rounded-full bg-slate-900 border border-slate-700">
+              <button
+                type="button"
+                onClick={() => setTabGridFilter('regular')}
+                className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-bold ${
+                  tabGridFilter === 'regular' ? 'bg-slate-700 text-white' : 'text-slate-400'
                 }`}
               >
+                <span className="w-5 h-5 rounded border border-current flex items-center justify-center text-[10px]">
+                  {windows
+                    .filter((w) => !w.isIncognito)
+                    .reduce((acc, w) => acc + w.tabs.length, 0)}
+                </span>
+                <span>Tabs</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTabGridFilter('incognito')}
+                className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-bold ${
+                  tabGridFilter === 'incognito' ? 'bg-violet-700 text-white' : 'text-slate-400'
+                }`}
+              >
+                <EyeOff className="w-4 h-4" />
+                <span>Incognito</span>
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMenuDrawerOpen(true)}
+              className="p-2 rounded-full hover:bg-slate-900"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+          </div>
+
+          {/* 2-Column Visual Tab Preview Grid */}
+          <div className="flex-1 overflow-y-auto px-4 pb-6">
+            {tabGridWindows.length === 0 ? (
+              <div className="max-w-sm mx-auto mt-16 p-6 rounded-2xl border border-slate-800 bg-slate-900/60 text-center space-y-3">
+                <EyeOff className="w-8 h-8 text-violet-400 mx-auto" />
+                <p className="text-sm font-semibold">No Incognito Windows Open</p>
                 <button
                   type="button"
-                  onClick={() => setActiveWindowId(w.id)}
-                  className="inline-flex items-center gap-1.5"
+                  onClick={() => handleCreateWindow(true)}
+                  className="px-4 py-2 rounded-full bg-violet-700 text-white text-xs font-semibold"
                 >
-                  {w.isIncognito ? (
-                    <EyeOff className="w-3.5 h-3.5 text-violet-400" />
-                  ) : (
-                    <Globe className="w-3.5 h-3.5" />
-                  )}
-                  <span>{w.title}</span>
-                  <span className="font-mono tabular-nums text-[11px] opacity-70">
-                    ({w.tabs.length})
-                  </span>
+                  Open Incognito Window
                 </button>
-                {windows.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => handleCloseWindow(w.id)}
-                    aria-label={`Close ${w.title}`}
-                    className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
+              </div>
+            ) : (
+              <div className="max-w-4xl mx-auto grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
+                {tabGridWindows.flatMap((w) =>
+                  w.tabs.map((tab) => {
+                    const isCurrent = w.id === focusedWin.id && tab.id === w.activeTabId;
+                    const isPlaying = tabHasActivePlayback(tab);
+                    const selectGridTab = () => {
+                      setFocusedWindowId(w.id);
+                      if (!splitWin || (w.id !== primaryWin?.id && w.id !== splitWin?.id)) {
+                        setPrimaryWindowId(w.id);
+                      }
+                      setWindows((prev) =>
+                        prev.map((winItem) =>
+                          winItem.id === w.id
+                            ? { ...winItem, activeTabId: tab.id }
+                            : winItem
+                        )
+                      );
+                      setTabGridOpen(false);
+                    };
+                    return (
+                      <div
+                        key={tab.id}
+                        className={`rounded-2xl overflow-hidden border-2 bg-slate-900 flex flex-col transition-all ${
+                          isCurrent ? 'border-blue-500 shadow-lg shadow-blue-900/30' : 'border-slate-800'
+                        }`}
+                      >
+                        <div className="px-3 py-2 bg-slate-800/80 flex items-center justify-between gap-2 text-xs">
+                          <button
+                            type="button"
+                            onClick={selectGridTab}
+                            className="flex-1 min-w-0 flex items-center gap-1.5 text-left"
+                          >
+                            {isPlaying ? (
+                              <Volume2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                            ) : (
+                              <Home className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                            )}
+                            <span className="truncate font-semibold">{tab.title}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleCloseTab(w.id, tab.id)}
+                            aria-label="Close tab"
+                            className="p-0.5 rounded hover:bg-slate-700"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={selectGridTab}
+                          className="h-36 p-3 text-left flex flex-col justify-between bg-[#141720] hover:bg-[#1b1f2b]"
+                        >
+                          <span className="text-[11px] font-mono text-slate-400 truncate">
+                            {tab.url || tab.searchQuery || (w.isIncognito ? 'Incognito' : 'Start Page')}
+                          </span>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] text-blue-400 font-semibold truncate">
+                              {w.title}
+                            </span>
+                            {isPlaying && (
+                              <span className="text-[10px] font-semibold text-emerald-400 shrink-0">
+                                Playing
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      </div>
+                    );
+                  })
                 )}
               </div>
-            );
-          })}
-        </div>
+            )}
+          </div>
 
-        {/* New Window / Incognito / Split View Actions */}
-        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => handleCreateWindow(false)}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>New Window</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleCreateWindow(true)}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-violet-700 dark:hover:bg-violet-800 text-white text-xs font-semibold whitespace-nowrap"
-          >
-            <EyeOff className="w-3.5 h-3.5" />
-            <span>Incognito Window</span>
-          </button>
-
-          {windows.length > 1 && (
+          {/* Bottom Tab Grid Bar */}
+          <div className="px-6 py-4 border-t border-slate-900 flex items-center justify-between max-w-md mx-auto w-full">
+            <button
+              type="button"
+              onClick={() => setTabGridOpen(false)}
+              aria-label="Close tab switcher"
+              className="p-2.5 rounded-full hover:bg-slate-900"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
             <button
               type="button"
               onClick={() => {
-                if (splitWin) {
-                  setSplitWindowId(null);
+                if (tabGridFilter === 'incognito') {
+                  handleCreateWindow(true);
                 } else {
-                  const other = windows.find((w) => w.id !== activeWin?.id);
-                  if (other) setSplitWindowId(other.id);
+                  handleOpenNewTab(focusedWin.id, 'newtab');
                 }
               }}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap ${
-                splitWin
-                  ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
-                  : 'border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
+              aria-label="New tab"
+              className="w-12 h-12 rounded-full bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center shadow-lg"
             >
-              <Columns2 className="w-3.5 h-3.5" />
-              <span>{splitWin ? 'Single Window' : 'Split Windows'}</span>
+              <Plus className="w-6 h-6" />
             </button>
-          )}
-
-          {incognitoCount > 0 && (
             <button
               type="button"
-              onClick={handleCloseAllIncognito}
-              className="px-2.5 py-1.5 rounded-lg border border-violet-300 dark:border-violet-800 text-xs font-medium text-violet-700 dark:text-violet-300 hover:bg-violet-50 dark:hover:bg-violet-950/50 whitespace-nowrap"
+              onClick={() => {
+                if (tabGridFilter === 'incognito') {
+                  handleCloseAllIncognito();
+                } else if (windows.length > 1) {
+                  handleCloseWindow(focusedWin.id);
+                }
+              }}
+              aria-label="Close window or wipe incognito"
+              className="p-2.5 rounded-full hover:bg-slate-900 text-slate-400 hover:text-red-400"
             >
-              Wipe Incognito
+              <Trash2 className="w-5 h-5" />
             </button>
-          )}
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* Active Window(s) Container */}
-      <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
-        {activeWin && renderBrowserWindow(activeWin, false)}
-        {splitWin && renderBrowserWindow(splitWin, true)}
-      </div>
+      {/* ADD SHORTCUT MODAL */}
+      {addShortcutOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const cleanUrl = looksLikeDomainOrUrl(newShortcutUrl);
+              if (!cleanUrl || !newShortcutName.trim()) return;
+              setShortcuts((prev) => [
+                ...prev,
+                {
+                  id: makeUid('sc'),
+                  name: newShortcutName.trim().slice(0, 20),
+                  url: cleanUrl,
+                  badge: newShortcutName.trim().slice(0, 2).toUpperCase(),
+                  badgeBg: 'bg-blue-600 text-white',
+                },
+              ]);
+              setNewShortcutName('');
+              setNewShortcutUrl('');
+              setAddShortcutOpen(false);
+            }}
+            className="w-full max-w-sm rounded-2xl border border-slate-700 bg-slate-900 text-slate-100 p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold">Add Shortcut</h3>
+              <button
+                type="button"
+                onClick={() => setAddShortcutOpen(false)}
+                className="p-1 rounded hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <label className="block space-y-1 text-xs">
+              <span className="text-slate-300">Name</span>
+              <input
+                type="text"
+                required
+                value={newShortcutName}
+                onChange={(e) => setNewShortcutName(e.target.value)}
+                placeholder="e.g. X, Reddit, Hotstar"
+                className="w-full px-3 py-2 rounded-lg border border-slate-700 bg-slate-950 text-white"
+              />
+            </label>
+            <label className="block space-y-1 text-xs">
+              <span className="text-slate-300">Website URL</span>
+              <input
+                type="text"
+                required
+                value={newShortcutUrl}
+                onChange={(e) => setNewShortcutUrl(e.target.value)}
+                placeholder="https://..."
+                className="w-full px-3 py-2 rounded-lg border border-slate-700 bg-slate-950 text-white"
+              />
+            </label>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setAddShortcutOpen(false)}
+                className="px-3 py-1.5 rounded-lg border border-slate-700 text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold"
+              >
+                Save Shortcut
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

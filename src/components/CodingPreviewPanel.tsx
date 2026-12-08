@@ -16,27 +16,74 @@ import {
 } from 'lucide-react';
 import { extractWebBuildFromMarkdown } from '../lib/codePreviewExtractor';
 import {
+  buildAndroidApkProjectFiles,
+  buildDefaultM2mAndroidShellHtml,
   downloadAndroidApkProjectZip,
   sanitizePackageName,
 } from '../lib/androidApkExporter';
+
+export type CodingPanelTab = 'preview' | 'code' | 'apk';
 
 interface CodingPreviewPanelProps {
   sourceMarkdown: string;
   isGenerating: boolean;
   onQuickBuildPrompt: (promptText: string) => void;
+  requestedTab?: { tab: CodingPanelTab; nonce: number } | null;
 }
 
-type PanelTab = 'preview' | 'code' | 'apk';
+type PanelTab = CodingPanelTab;
 type ViewportPreset = 'desktop' | 'tablet' | 'mobile';
+
+const SANDBOX_STORAGE_SHIM = `<script>
+(function () {
+  function createMemStorage() {
+    var store = Object.create(null);
+    return {
+      get length() { return Object.keys(store).length; },
+      clear: function () { store = Object.create(null); },
+      getItem: function (k) { var key = String(k); return Object.prototype.hasOwnProperty.call(store, key) ? store[key] : null; },
+      key: function (i) { var keys = Object.keys(store); return i >= 0 && i < keys.length ? keys[i] : null; },
+      removeItem: function (k) { delete store[String(k)]; },
+      setItem: function (k, v) { store[String(k)] = String(v); }
+    };
+  }
+  ['localStorage', 'sessionStorage'].forEach(function (prop) {
+    try {
+      var test = window[prop];
+      test.setItem('__m2m_test__', '1');
+      test.removeItem('__m2m_test__');
+    } catch (e) {
+      try {
+        Object.defineProperty(window, prop, {
+          value: createMemStorage(),
+          configurable: true
+        });
+      } catch (inner) {}
+    }
+  });
+})();
+</script>`;
+
+function injectStorageShimIntoHtml(html: string): string {
+  if (!html) return html;
+  if (/<head[^>]*>/i.test(html)) {
+    return html.replace(/<head([^>]*)>/i, `<head$1>\n${SANDBOX_STORAGE_SHIM}`);
+  }
+  if (/<html[^>]*>/i.test(html)) {
+    return html.replace(/<html([^>]*)>/i, `<html$1>\n<head>${SANDBOX_STORAGE_SHIM}</head>`);
+  }
+  return `${SANDBOX_STORAGE_SHIM}\n${html}`;
+}
 
 export function CodingPreviewPanel({
   sourceMarkdown,
   isGenerating,
   onQuickBuildPrompt,
+  requestedTab,
 }: CodingPreviewPanelProps) {
   const extracted = useMemo(
-    () => extractWebBuildFromMarkdown(sourceMarkdown),
-    [sourceMarkdown]
+    () => extractWebBuildFromMarkdown(sourceMarkdown, !isGenerating),
+    [sourceMarkdown, isGenerating]
   );
 
   const [activeTab, setActiveTab] = useState<PanelTab>('preview');
@@ -73,14 +120,50 @@ export function CodingPreviewPanel({
     }
   }, [isGenerating, extracted.hasIncompleteBlock, extracted.previewHtml]);
 
+  useEffect(() => {
+    if (requestedTab?.tab) {
+      setActiveTab(requestedTab.tab);
+    }
+  }, [requestedTab?.nonce, requestedTab?.tab]);
+
   const activeBlock =
     extracted.blocks[selectedBlockIndex] || extracted.blocks[0] || null;
 
   const livePreviewHtml = editedHtml ?? extracted.previewHtml;
+  const apkHtmlSource = useMemo(
+    () => livePreviewHtml || buildDefaultM2mAndroidShellHtml(apkAppName),
+    [livePreviewHtml, apkAppName]
+  );
+  const androidProjectFiles = useMemo(
+    () =>
+      buildAndroidApkProjectFiles(apkHtmlSource, {
+        appName: apkAppName,
+        packageName: apkPackageName,
+        versionName: apkVersionName,
+        versionCode: Math.max(1, parseInt(apkVersionCode, 10) || 1),
+        permissions: apkPermissions,
+      }),
+    [apkHtmlSource, apkAppName, apkPackageName, apkVersionName, apkVersionCode, apkPermissions]
+  );
+
+  const [codeSourceMode, setCodeSourceMode] = useState<'generated' | 'android'>('generated');
+  const [selectedAndroidFileIdx, setSelectedAndroidFileIdx] = useState(0);
+
+  const effectiveCodeMode: 'generated' | 'android' =
+    extracted.blocks.length === 0 ? 'android' : codeSourceMode;
+
+  const safeSandboxedSrcDoc = useMemo(
+    () => (livePreviewHtml ? injectStorageShimIntoHtml(livePreviewHtml) : ''),
+    [livePreviewHtml]
+  );
+  const activeAndroidFile =
+    androidProjectFiles[selectedAndroidFileIdx] || androidProjectFiles[0] || null;
   const displayedCode =
-    activeTab === 'code' && livePreviewHtml && activeBlock?.lang === 'html'
-      ? livePreviewHtml
-      : activeBlock?.code || '';
+    effectiveCodeMode === 'android'
+      ? activeAndroidFile?.content || ''
+      : activeTab === 'code' && livePreviewHtml && activeBlock?.lang === 'html'
+        ? livePreviewHtml
+        : activeBlock?.code || '';
 
   const sanitizedPackageId = sanitizePackageName(apkPackageName);
 
@@ -107,9 +190,7 @@ export function CodingPreviewPanel({
   };
 
   const handleDownloadApkProject = () => {
-    const htmlContent = livePreviewHtml;
-    if (!htmlContent) return;
-    downloadAndroidApkProjectZip(htmlContent, {
+    downloadAndroidApkProjectZip(apkHtmlSource, {
       appName: apkAppName,
       packageName: apkPackageName,
       versionName: apkVersionName,
@@ -238,17 +319,21 @@ export function CodingPreviewPanel({
                 <Download className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Download HTML</span>
               </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('apk')}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-xs font-semibold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 whitespace-nowrap shrink-0"
-              >
-                <FileArchive className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Export APK</span>
-              </button>
             </>
           )}
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('apk')}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+              activeTab === 'apk'
+                ? 'border-emerald-600 bg-emerald-700 text-white'
+                : 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60'
+            }`}
+          >
+            <FileArchive className="w-3.5 h-3.5" />
+            <span>Android APK</span>
+          </button>
 
           {(displayedCode || livePreviewHtml) && activeTab !== 'apk' && (
             <button
@@ -277,8 +362,8 @@ export function CodingPreviewPanel({
               <iframe
                 key={`${refreshNonce}-${extracted.previewHtml?.length || 0}`}
                 title="M2M AI Live Website & App Preview"
-                sandbox="allow-scripts allow-forms allow-modals"
-                srcDoc={livePreviewHtml}
+                sandbox="allow-scripts allow-forms allow-modals allow-downloads"
+                srcDoc={safeSandboxedSrcDoc}
                 className="w-full h-full border-0 bg-white"
               />
             </div>
@@ -490,51 +575,63 @@ export function CodingPreviewPanel({
                 </div>
               </div>
 
-              {livePreviewHtml ? (
-                <div className="pt-1 space-y-3">
-                  <button
-                    type="button"
-                    onClick={handleDownloadApkProject}
-                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold transition-colors"
-                  >
-                    {apkDownloaded ? (
-                      <>
-                        <Check className="w-4 h-4" />
-                        <span>Android APK Project (.zip) Downloaded</span>
-                      </>
-                    ) : (
-                      <>
-                        <FileArchive className="w-4 h-4" />
-                        <span>Download Android APK Studio Project (.zip)</span>
-                      </>
-                    )}
-                  </button>
+              <div className="pt-1 space-y-3">
+                {!livePreviewHtml && (
+                  <div className="p-3 rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 text-xs text-blue-800 dark:text-blue-200 leading-relaxed">
+                    Packaging the built-in <span className="font-semibold">M2M Mobile App</span> starter right now. Generate a custom app on the left anytime to package your custom app instead.
+                  </div>
+                )}
 
-                  <div className="p-3.5 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 text-xs text-slate-700 dark:text-slate-300">
+                <button
+                  type="button"
+                  onClick={handleDownloadApkProject}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold transition-colors"
+                >
+                  {apkDownloaded ? (
+                    <>
+                      <Check className="w-4 h-4" />
+                      <span>Android APK Studio Project (.zip) Downloaded</span>
+                    </>
+                  ) : (
+                    <>
+                      <FileArchive className="w-4 h-4" />
+                      <span>Download Android APK Studio Project (.zip)</span>
+                    </>
+                  )}
+                </button>
+
+                <div className="p-3.5 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 text-xs text-slate-700 dark:text-slate-300">
+                  <div className="flex items-center justify-between gap-2">
                     <p className="font-semibold text-slate-900 dark:text-white">
-                      Included Files &amp; How to Compile `.apk`
+                      Included APK Source Files &amp; Build Guide
                     </p>
-                    <ul className="font-mono text-[11px] space-y-0.5 text-slate-600 dark:text-slate-400">
-                      <li>app/src/main/assets/index.html (your live app)</li>
-                      <li>app/src/main/java/{sanitizedPackageId.replace(/\./g, '/')}/MainActivity.kt</li>
-                      <li>app/src/main/AndroidManifest.xml</li>
-                      <li>app/build.gradle.kts + settings.gradle.kts</li>
-                      <li>.github/workflows/build-apk.yml (cloud APK build)</li>
-                    </ul>
-                    <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed pt-1">
-                      Unzip and upload to GitHub to run the included <span className="font-semibold">Build Android APK</span> workflow (no Android Studio needed), or open in Android Studio and run <code className="font-mono">gradle assembleDebug</code> to get <code className="font-mono">app-debug.apk</code>.
-                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCodeSourceMode('android');
+                        setActiveTab('code');
+                      }}
+                      className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                    >
+                      Inspect Files in Code Tab
+                    </button>
                   </div>
+                  <ul className="font-mono text-[11px] space-y-0.5 text-slate-600 dark:text-slate-400">
+                    <li>app/src/main/assets/index.html ({livePreviewHtml ? 'your generated app' : 'M2M starter app'})</li>
+                    <li>app/src/main/java/{sanitizedPackageId.replace(/\./g, '/')}/MainActivity.kt</li>
+                    <li>app/src/main/AndroidManifest.xml</li>
+                    <li>app/build.gradle.kts + settings.gradle.kts</li>
+                    <li>.github/workflows/build-apk.yml (cloud APK build)</li>
+                  </ul>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed pt-1">
+                    Note: This web runtime does not run an Android SDK compiler locally, so unzip and push to GitHub to run <span className="font-semibold">Build Android APK</span> in GitHub Actions (outputs <code className="font-mono">app-debug.apk</code>), or open in Android Studio and run <code className="font-mono">gradle assembleDebug</code>.
+                  </p>
                 </div>
-              ) : (
-                <div className="pt-1 space-y-3">
-                  <div className="p-3.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-300 leading-relaxed">
-                    Generate an app first on the left (or pick an Android starter below). As soon as the app renders in Live Preview, you can download the ready-to-compile Android APK project `.zip`.
-                  </div>
 
-                  <div className="space-y-2">
+                {!livePreviewHtml && (
+                  <div className="space-y-2 pt-1">
                     <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                      Quick Android APK App Starters
+                      Quick Custom Android App Prompts
                     </p>
                     <div className="grid gap-2">
                       {[
@@ -566,56 +663,109 @@ export function CodingPreviewPanel({
                       ))}
                     </div>
                   </div>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           </div>
         </div>
       ) : (
-        /* Code Inspector & Live HTML Editor */
+        /* Code Inspector: Generated Code + Full Android APK Project Files */
         <div className="flex-1 min-h-0 flex flex-col bg-slate-950 text-slate-100">
-          {extracted.blocks.length > 0 ? (
-            <>
-              <div className="px-3 py-2 bg-slate-900 border-b border-slate-800 flex items-center justify-between gap-2 overflow-x-auto">
-                <div className="flex items-center gap-1">
-                  {extracted.blocks.map((blk, idx) => (
+          <div className="px-3 py-2 bg-slate-900 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-950 border border-slate-800">
+              {extracted.blocks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setCodeSourceMode('generated')}
+                  className={`px-2.5 py-1 rounded text-[11px] font-semibold whitespace-nowrap ${
+                    effectiveCodeMode === 'generated'
+                      ? 'bg-blue-700 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Generated App ({extracted.blocks.length})
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setCodeSourceMode('android')}
+                className={`px-2.5 py-1 rounded text-[11px] font-semibold whitespace-nowrap ${
+                  effectiveCodeMode === 'android'
+                    ? 'bg-emerald-700 text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Android APK Project ({androidProjectFiles.length} files)
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {effectiveCodeMode === 'android' && (
+                <button
+                  type="button"
+                  onClick={handleDownloadApkProject}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-semibold whitespace-nowrap"
+                >
+                  <FileArchive className="w-3 h-3" />
+                  <span>{apkDownloaded ? 'Downloaded .zip' : 'Download APK Project (.zip)'}</span>
+                </button>
+              )}
+              <span className="text-[11px] font-mono text-slate-400 tabular-nums whitespace-nowrap shrink-0">
+                {displayedCode.split('\n').length} lines
+              </span>
+            </div>
+          </div>
+
+          <div className="px-3 py-1.5 bg-slate-900/70 border-b border-slate-800 flex items-center gap-1 overflow-x-auto">
+            {effectiveCodeMode === 'android'
+              ? androidProjectFiles.map((file, idx) => {
+                  const shortName = file.path.split('/').slice(-1)[0] || file.path;
+                  return (
                     <button
-                      key={blk.id}
+                      key={file.path}
                       type="button"
-                      onClick={() => setSelectedBlockIndex(idx)}
+                      title={file.path}
+                      onClick={() => setSelectedAndroidFileIdx(idx)}
                       className={`px-2.5 py-1 rounded text-xs font-mono whitespace-nowrap shrink-0 transition-colors ${
-                        selectedBlockIndex === idx
-                          ? 'bg-slate-800 text-white font-semibold'
+                        selectedAndroidFileIdx === idx
+                          ? 'bg-slate-800 text-emerald-300 font-semibold'
                           : 'text-slate-400 hover:text-slate-200'
                       }`}
                     >
-                      {blk.label}
+                      {shortName}
                     </button>
-                  ))}
-                </div>
-                <span className="text-[11px] font-mono text-slate-400 tabular-nums whitespace-nowrap shrink-0">
-                  {displayedCode.split('\n').length} lines
-                </span>
-              </div>
+                  );
+                })
+              : extracted.blocks.map((blk, idx) => (
+                  <button
+                    key={blk.id}
+                    type="button"
+                    onClick={() => setSelectedBlockIndex(idx)}
+                    className={`px-2.5 py-1 rounded text-xs font-mono whitespace-nowrap shrink-0 transition-colors ${
+                      selectedBlockIndex === idx
+                        ? 'bg-slate-800 text-white font-semibold'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {blk.label}
+                  </button>
+                ))}
+          </div>
 
-              {(activeBlock?.lang === 'html' || livePreviewHtml) && !isGenerating ? (
-                <textarea
-                  value={displayedCode}
-                  onChange={(e) => handleCodeChange(e.target.value)}
-                  spellCheck={false}
-                  aria-label="Editable application HTML source code"
-                  className="flex-1 w-full p-4 bg-slate-950 text-slate-100 font-mono text-xs leading-relaxed resize-none focus:outline-none"
-                />
-              ) : (
-                <pre className="flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed text-slate-100">
-                  <code>{displayedCode}</code>
-                </pre>
-              )}
-            </>
+          {effectiveCodeMode === 'generated' &&
+          (activeBlock?.lang === 'html' || livePreviewHtml) &&
+          !isGenerating ? (
+            <textarea
+              value={displayedCode}
+              onChange={(e) => handleCodeChange(e.target.value)}
+              spellCheck={false}
+              aria-label="Editable application HTML source code"
+              className="flex-1 w-full p-4 bg-slate-950 text-slate-100 font-mono text-xs leading-relaxed resize-none focus:outline-none"
+            />
           ) : (
-            <div className="flex-1 flex items-center justify-center p-6 text-xs text-slate-400">
-              Generated code files will appear here as soon as you send a prompt.
-            </div>
+            <pre className="flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed text-slate-100">
+              <code>{displayedCode}</code>
+            </pre>
           )}
         </div>
       )}

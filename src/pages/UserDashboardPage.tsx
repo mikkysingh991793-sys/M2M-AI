@@ -11,6 +11,7 @@ import {
   type UsageLogRecord,
 } from '../lib/firestoreService';
 import type { AppRoute } from '../components/Navbar';
+import { DeveloperApiKeysSection } from '../components/DeveloperApiKeysSection';
 
 interface UserDashboardPageProps {
   onNavigate: (route: AppRoute, conversationId?: string) => void;
@@ -31,15 +32,17 @@ export function UserDashboardPage({ onNavigate, onOpenAuth }: UserDashboardPageP
     }
   }, [userProfile]);
 
+  const dashboardUid = firebaseUser?.uid || '';
+
   useEffect(() => {
-    if (!firebaseUser || !isVerified) return;
-    const unsubConv = subscribeToUserConversations(firebaseUser.uid, null, setConversations);
-    const unsubLogs = subscribeToUserUsageLogs(firebaseUser.uid, setUsageLogs);
+    if (!dashboardUid || !isVerified) return;
+    const unsubConv = subscribeToUserConversations(dashboardUid, null, setConversations);
+    const unsubLogs = subscribeToUserUsageLogs(dashboardUid, setUsageLogs);
     return () => {
       unsubConv();
       unsubLogs();
     };
-  }, [firebaseUser, isVerified]);
+  }, [dashboardUid, isVerified]);
 
   if (!firebaseUser || !isVerified || !userProfile) {
     return (
@@ -270,6 +273,9 @@ export function UserDashboardPage({ onNavigate, onOpenAuth }: UserDashboardPageP
           )}
         </div>
       </div>
+
+      {/* Developer API Keys Connected to Plan & Autopay */}
+      <DeveloperApiKeysSection onNavigate={onNavigate} onOpenAuth={onOpenAuth} />
 
       {/* Usage Audit Table */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
