@@ -30,18 +30,22 @@ import {
   type PluginId,
 } from './MultimodalControls';
 import type { AiToolDefinition } from '../data/tools';
+import { extractRateLimitWaitSeconds } from '../lib/aiRetryHelper';
 
 export type ImageStudioMode = 'image' | 'sticker' | 'write_edit';
+export type ImageEngineChoice = 'auto' | 'gemini_hd' | 'xai_grok' | 'svg_free';
 
 export interface GeneratedArtworkItem {
   id: string;
   mode: ImageStudioMode;
+  engineUsed?: string;
   prompt: string;
   title: string;
   refinedPrompt: string;
   writtenContent?: string;
   palette: string[];
-  svgMarkup: string;
+  svgMarkup?: string;
+  imageDataUri?: string;
   aspectRatio: string;
   style: string;
   width: number;
@@ -111,6 +115,7 @@ export function ImageStudioPanel({
   const { firebaseUser, userProfile, isVerified, getIdToken } = useAuth();
 
   const [studioMode, setStudioMode] = useState<ImageStudioMode>('image');
+  const [imageEngine, setImageEngine] = useState<ImageEngineChoice>('auto');
   const [writeCopyOnly, setWriteCopyOnly] = useState(false);
   const [prompt, setPrompt] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -121,9 +126,16 @@ export function ImageStudioPanel({
   const [preservePhoto, setPreservePhoto] = useState(true);
   const [plugins, setPlugins] = useState<PluginId[]>(['sticker_studio']);
   const [thinkHarder, setThinkHarder] = useState(false);
+  const [loadingRefPhoto, setLoadingRefPhoto] = useState(false);
 
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [autoRetryState, setAutoRetryState] = useState<{
+    secondsLeft: number;
+    refineOnly: boolean;
+    explicitMode?: ImageStudioMode;
+    explicitCopyOnly?: boolean;
+  } | null>(null);
   const [gallery, setGallery] = useState<GeneratedArtworkItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [blueprintResult, setBlueprintResult] = useState<string | null>(null);
@@ -158,7 +170,57 @@ export function ImageStudioPanel({
       ? STICKER_STARTERS
       : studioMode === 'write_edit'
         ? WRITE_EDIT_STARTERS
-        : tool.starterPrompts;
+        : [
+            'Two superheroes climbing the exterior glass facade of a dark skyscraper beneath a bright full moon and blue night clouds, ultra-detailed photorealistic cinema wallpaper',
+            'Futuristic neon-lit cyberpunk rooftop overlooking rain-slicked metropolis skyscrapers with holographic billboards, ultra-detailed cinema wallpaper',
+            ...tool.starterPrompts,
+          ];
+
+  const handleLoadReferenceWallpaper = async () => {
+    setLoadingRefPhoto(true);
+    setError(null);
+    try {
+      const img = new window.Image();
+      img.crossOrigin = 'anonymous';
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error('Could not load reference photo.'));
+        img.src = '/assets/aistudio/marvels-spider-man-4096x1738-13276_0b24d4e3.jpeg';
+      });
+      const targetW = Math.min(1280, img.naturalWidth || 1280);
+      const targetH = Math.round((targetW / (img.naturalWidth || 16)) * (img.naturalHeight || 9));
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas unavailable.');
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+      const base64 = dataUrl.split(',')[1] || '';
+      setAttachments((prev) => [
+        {
+          id: `ref_${Date.now()}`,
+          name: 'spiderman-night-skyscraper.jpg',
+          kind: 'photo',
+          mimeType: 'image/jpeg',
+          sizeBytes: Math.round((base64.length * 3) / 4),
+          dataBase64: base64,
+          previewUrl: dataUrl,
+        },
+        ...prev.slice(0, 3),
+      ]);
+      setPreservePhoto(true);
+      if (!prompt.trim()) {
+        setPrompt(
+          'Re-imagine this moonlit skyscraper hero scene in ultra-cinematic 4K lighting with dramatic blue moonbeams and electric rain reflections'
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to attach reference photo.');
+    } finally {
+      setLoadingRefPhoto(false);
+    }
+  };
 
   const handleVisualSearch = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -189,7 +251,8 @@ export function ImageStudioPanel({
   const runGeneration = async (
     refineOnly: boolean,
     explicitMode?: ImageStudioMode,
-    explicitCopyOnly?: boolean
+    explicitCopyOnly?: boolean,
+    isAutoRetry = false
   ) => {
     if (!firebaseUser || !userProfile || !isVerified) {
       onOpenAuth('login');
@@ -224,6 +287,7 @@ export function ImageStudioPanel({
       return;
     }
     inFlightRef.current = true;
+    setAutoRetryState(null);
     setError(null);
     setIsGenerating(true);
     onReportGenerating?.(true);
@@ -239,6 +303,7 @@ export function ImageStudioPanel({
         body: JSON.stringify({
           prompt: trimmed,
           mode: refineOnly ? 'blueprint' : effectiveMode,
+          engine: effectiveMode === 'sticker' ? 'svg_free' : imageEngine,
           aspectRatio: effectiveMode === 'sticker' ? '1:1' : aspectRatio,
           style,
           refinePromptOnly: refineOnly,
@@ -246,7 +311,7 @@ export function ImageStudioPanel({
           thinkHarder,
           preservePhoto,
           sourceSvg:
-            effectiveMode === 'write_edit' && !isCopyOnly && activeArtwork
+            effectiveMode === 'write_edit' && !isCopyOnly && activeArtwork?.svgMarkup
               ? activeArtwork.svgMarkup
               : undefined,
           attachments: attachments.map((att) => ({
@@ -263,11 +328,14 @@ export function ImageStudioPanel({
       const data = (await resp.json()) as {
         error?: string;
         mode?: ImageStudioMode | 'blueprint';
+        engineUsed?: string;
+        targetModel?: string;
         title?: string;
         refinedPrompt?: string;
         writtenContent?: string;
         palette?: string[];
         svgMarkup?: string;
+        imageDataUri?: string;
         aspectRatio?: string;
         style?: string;
         width?: number;
@@ -280,18 +348,20 @@ export function ImageStudioPanel({
 
       if (refineOnly) {
         setBlueprintResult(data.refinedPrompt || '');
-      } else if (isCopyOnly || !data.svgMarkup) {
+      } else if (isCopyOnly || (!data.svgMarkup && !data.imageDataUri)) {
         setWrittenOutput(data.writtenContent || data.refinedPrompt || '');
-      } else if (data.svgMarkup) {
+      } else if (data.imageDataUri || data.svgMarkup) {
         const nextItem: GeneratedArtworkItem = {
           id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           mode: effectiveMode,
+          engineUsed: data.engineUsed || data.targetModel,
           prompt: trimmed,
           title: data.title || trimmed.slice(0, 48),
           refinedPrompt: data.refinedPrompt || trimmed,
           writtenContent: data.writtenContent,
           palette: Array.isArray(data.palette) ? data.palette : [],
           svgMarkup: data.svgMarkup,
+          imageDataUri: data.imageDataUri,
           aspectRatio: data.aspectRatio || aspectRatio,
           style: data.style || style,
           width: data.width || 1024,
@@ -309,10 +379,11 @@ export function ImageStudioPanel({
       await createUsageLog({
         userId: firebaseUser.uid,
         toolId: 'image',
-        model: 'gemini-4-hydrogen',
+        model: data.targetModel || 'gemini-3.1-flash-lite-image',
         status: 'success',
         promptChars: trimmed.length,
         responseChars: (
+          data.imageDataUri ||
           data.svgMarkup ||
           data.writtenContent ||
           data.refinedPrompt ||
@@ -320,7 +391,17 @@ export function ImageStudioPanel({
         ).length,
       }).catch(() => {});
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to process image studio request.');
+      const msg = err instanceof Error ? err.message : 'Unable to process image studio request.';
+      setError(msg);
+      const waitSecs = !isAutoRetry && !isQuotaExhausted ? extractRateLimitWaitSeconds(msg) : null;
+      if (waitSecs !== null) {
+        setAutoRetryState({
+          secondsLeft: waitSecs,
+          refineOnly,
+          explicitMode,
+          explicitCopyOnly,
+        });
+      }
     } finally {
       inFlightRef.current = false;
       setIsGenerating(false);
@@ -328,7 +409,30 @@ export function ImageStudioPanel({
     }
   };
 
+  useEffect(() => {
+    if (!autoRetryState || isGenerating) return;
+    if (autoRetryState.secondsLeft <= 0) {
+      const pending = autoRetryState;
+      setAutoRetryState(null);
+      void runGeneration(
+        pending.refineOnly,
+        pending.explicitMode,
+        pending.explicitCopyOnly,
+        true
+      );
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setAutoRetryState((prev) =>
+        prev ? { ...prev, secondsLeft: prev.secondsLeft - 1 } : null
+      );
+    }, 1000);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoRetryState, isGenerating]);
+
   const handleDownloadSvg = (item: GeneratedArtworkItem) => {
+    if (!item.svgMarkup) return;
     const blob = new Blob([item.svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -343,6 +447,20 @@ export function ImageStudioPanel({
   const handleDownloadPng = async (item: GeneratedArtworkItem) => {
     setExportingPng(true);
     try {
+      if (item.imageDataUri) {
+        const a = document.createElement('a');
+        a.href = item.imageDataUri;
+        a.download = `${item.title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'm2m-photo'}.png`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        return;
+      }
+
+      if (!item.svgMarkup) {
+        throw new Error('No image data available to download.');
+      }
+
       const svgBlob = new Blob([item.svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
       const svgUrl = URL.createObjectURL(svgBlob);
 
@@ -412,7 +530,7 @@ export function ImageStudioPanel({
     return () => URL.revokeObjectURL(url);
   }, [activeArtwork]);
 
-  const svgDataUri = activeBlobUrl;
+  const displayArtworkUri = activeArtwork?.imageDataUri || activeBlobUrl;
 
   return (
     <div className="flex-1 overflow-y-auto p-4 sm:p-6">
@@ -581,9 +699,9 @@ export function ImageStudioPanel({
               )}
               {searchResults.videos.length > 0 && (
                 <div className="flex flex-wrap gap-2">
-                  {searchResults.videos.slice(0, 3).map((vid) => (
+                  {searchResults.videos.slice(0, 3).map((vid, idx) => (
                     <a
-                      key={vid.videoId}
+                      key={`${vid.videoId}-${idx}`}
                       href={vid.canonicalUrl}
                       target="_blank"
                       rel="noopener noreferrer"
@@ -650,6 +768,52 @@ export function ImageStudioPanel({
               <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
                 Daily: {effectiveRequestsToday}/{userProfile?.dailyLimit || 25}
               </span>
+            </div>
+          </div>
+
+          {/* Engine Selector + Cinematic Reference Photo Card */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mr-1">
+                Image Engine:
+              </span>
+              {(
+                [
+                  { id: 'auto', label: 'Auto (HD + Free)' },
+                  { id: 'gemini_hd', label: 'Gemini HD Photo' },
+                  { id: 'xai_grok', label: 'xAI Grok Image' },
+                  { id: 'svg_free', label: 'Free Vector / Sticker' },
+                ] as Array<{ id: ImageEngineChoice; label: string }>
+              ).map((eng) => (
+                <button
+                  key={eng.id}
+                  type="button"
+                  onClick={() => setImageEngine(eng.id)}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                    imageEngine === eng.id
+                      ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
+                      : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  {eng.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <img
+                src="/assets/aistudio/marvels-spider-man-4096x1738-13276_0b24d4e3.jpeg"
+                alt="Cinematic superhero reference"
+                className="w-16 h-8 object-cover rounded border border-slate-300 dark:border-slate-700 shrink-0"
+              />
+              <button
+                type="button"
+                disabled={loadingRefPhoto}
+                onClick={() => void handleLoadReferenceWallpaper()}
+                className="px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 text-[11px] font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 disabled:opacity-50"
+              >
+                {loadingRefPhoto ? 'Loading...' : 'Use Hero Reference Photo'}
+              </button>
             </div>
           </div>
 
@@ -725,9 +889,9 @@ export function ImageStudioPanel({
           />
 
           <div className="flex flex-wrap gap-2">
-            {activeStarters.map((starter) => (
+            {activeStarters.map((starter, idx) => (
               <button
-                key={starter}
+                key={`img-starter-${idx}`}
                 type="button"
                 onClick={() => setPrompt(starter)}
                 className="text-left text-xs px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors"
@@ -741,17 +905,35 @@ export function ImageStudioPanel({
             <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
               <div className="flex items-start gap-2 min-w-0 flex-1">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{error}</span>
+                <span>
+                  {autoRetryState
+                    ? `Busy right now — automatically retrying in ${autoRetryState.secondsLeft}s... (${error})`
+                    : error}
+                </span>
               </div>
-              <button
-                type="button"
-                disabled={isGenerating}
-                onClick={() => void runGeneration(false)}
-                className="inline-flex items-center gap-1 px-3 py-1 rounded-md bg-red-700 hover:bg-red-800 text-white text-[11px] font-semibold shrink-0 disabled:opacity-50"
-              >
-                <RefreshCw className="w-3 h-3" />
-                <span>Retry</span>
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                {autoRetryState && (
+                  <button
+                    type="button"
+                    onClick={() => setAutoRetryState(null)}
+                    className="font-medium underline opacity-80 hover:opacity-100"
+                  >
+                    Cancel
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={isGenerating}
+                  onClick={() => {
+                    setAutoRetryState(null);
+                    void runGeneration(false);
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-md bg-red-700 hover:bg-red-800 text-white text-[11px] font-semibold shrink-0 disabled:opacity-50"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Retry Now</span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -819,7 +1001,7 @@ export function ImageStudioPanel({
         )}
 
         {/* Active Generated Artwork / Sticker Canvas + Exports */}
-        {activeArtwork && svgDataUri && (
+        {activeArtwork && displayArtworkUri && (
           <div className="p-5 sm:p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -828,6 +1010,7 @@ export function ImageStudioPanel({
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   {activeArtwork.mode === 'sticker' ? 'Transparent Die-Cut Sticker · ' : ''}
+                  {activeArtwork.engineUsed ? `${activeArtwork.engineUsed} · ` : ''}
                   {activeArtwork.aspectRatio} · {activeArtwork.width}x{activeArtwork.height}px · {activeArtwork.style}
                 </p>
               </div>
@@ -848,14 +1031,16 @@ export function ImageStudioPanel({
                     {activeArtwork.mode === 'sticker' ? 'Download Transparent PNG' : 'Download PNG'}
                   </span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => handleDownloadSvg(activeArtwork)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>SVG</span>
-                </button>
+                {activeArtwork.svgMarkup && (
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadSvg(activeArtwork)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>SVG</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -907,7 +1092,7 @@ export function ImageStudioPanel({
                 } flex items-center justify-center`}
               >
                 <img
-                  src={svgDataUri}
+                  src={displayArtworkUri}
                   alt={activeArtwork.title}
                   className="w-full h-full object-contain"
                 />
@@ -962,9 +1147,9 @@ export function ImageStudioPanel({
             </h3>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               {gallery.map((item) => {
-                const thumbUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
-                  item.svgMarkup
-                )}`;
+                const thumbUri =
+                  item.imageDataUri ||
+                  `data:image/svg+xml;charset=utf-8,${encodeURIComponent(item.svgMarkup || '')}`;
                 const isSelected = activeArtwork?.id === item.id;
                 return (
                   <button

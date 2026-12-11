@@ -27,6 +27,14 @@ import {
   type ActiveUltronPlayback,
   type UltronVoiceTimbre,
 } from '../utils/ultronAudioFx';
+import {
+  describeMicrophoneError,
+  ensureMicrophoneAccess,
+} from '../lib/microphonePermission';
+import {
+  cleanTextForSpeech,
+  extractRateLimitWaitSeconds,
+} from '../lib/aiRetryHelper';
 
 export type UltronSpeechLocale =
   | 'en-IN'
@@ -111,6 +119,14 @@ export interface ConnectedBridgeDevice {
   deviceName: string;
   capabilities: string[];
   connectedAt: string;
+}
+
+export interface AdbBridgeState {
+  adbAvailable: boolean;
+  devicesRaw: string;
+  lastOutput: string;
+  lastOk: boolean | null;
+  updatedAt: string | null;
 }
 
 const VOICE_PROFILE_KEY = 'm2m_ultron_voice_profile_v2';
@@ -232,6 +248,10 @@ interface UltronContextValue {
   dismissSuggestion: () => void;
   error: string | null;
   setError: (err: string | null) => void;
+  autoRetrySeconds: number | null;
+  cancelAutoRetry: () => void;
+  hasLastCommand: boolean;
+  retryLastCommand: () => Promise<void>;
   logs: CommandLogEntry[];
   clearLogs: () => void;
   // Security, Confirmations, Docs, Reminders & Audit Log
@@ -251,7 +271,7 @@ interface UltronContextValue {
   auditTrail: UltronAuditEntry[];
   clearAuditTrail: () => void;
   // Voice & Command API
-  executeUltronCommand: (rawCommand: string) => Promise<void>;
+  executeUltronCommand: (rawCommand: string, options?: { isRetry?: boolean }) => Promise<void>;
   toggleVoiceListening: () => void;
   stopSpeaking: () => void;
   testUltronVoice: () => Promise<void>;
@@ -271,13 +291,21 @@ interface UltronContextValue {
   selfDeviceId: string | null;
   pairingCode: string | null;
   pairingExpiresAt: string | null;
-  generatePairingCode: () => Promise<void>;
-  connectCloudBridge: () => Promise<void>;
+  joinedPairingCode: string | null;
+  adbBridgeState: AdbBridgeState;
+  generatePairingCode: (fresh?: boolean) => Promise<void>;
+  joinBridgeWithCode: (code: string) => Promise<void>;
+  leavePairingCodeBridge: () => void;
+  connectCloudBridge: (overrideCode?: string) => Promise<void>;
   disconnectCloudBridge: () => void;
   sendBridgeCommand: (
     targetScope: 'phone' | 'desktop' | 'all',
     payload: Record<string, unknown>
   ) => boolean;
+  runWirelessAdbAction: (payload: Record<string, unknown>) => {
+    dispatched: boolean;
+    via: 'local' | 'bridge' | 'none';
+  };
   // Smart Home
   haUrl: string;
   setHaUrl: (url: string) => void;
@@ -324,6 +352,12 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
     'Say "Hey ULTRON, open YouTube and play music" or connect your Phone & Laptop under Devices.'
   );
   const [error, setError] = useState<string | null>(null);
+  const [autoRetryInfo, setAutoRetryInfo] = useState<{
+    command: string;
+    secondsLeft: number;
+  } | null>(null);
+  const lastCommandRef = useRef<string>('');
+  const [hasLastCommand, setHasLastCommand] = useState(false);
   const [hudMinimized, setHudMinimized] = useState(false);
 
   const [logs, setLogs] = useState<CommandLogEntry[]>([
@@ -440,12 +474,21 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
   const [selfDeviceId, setSelfDeviceId] = useState<string | null>(null);
   const [pairingCode, setPairingCode] = useState<string | null>(null);
   const [pairingExpiresAt, setPairingExpiresAt] = useState<string | null>(null);
+  const [joinedPairingCode, setJoinedPairingCode] = useState<string | null>(null);
+  const [adbBridgeState, setAdbBridgeState] = useState<AdbBridgeState>({
+    adbAvailable: false,
+    devicesRaw: '',
+    lastOutput: '',
+    lastOk: null,
+    updatedAt: null,
+  });
 
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const shouldKeepListeningRef = useRef(false);
   const restartTimerRef = useRef<number | null>(null);
   const desktopSocketRef = useRef<WebSocket | null>(null);
   const bridgeSocketRef = useRef<WebSocket | null>(null);
+  const joinedPairingCodeRef = useRef<string | null>(null);
   const activePlaybackRef = useRef<ActiveUltronPlayback | null>(null);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
 
@@ -710,12 +753,7 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
   const speakUltronReply = useCallback(
     async (text: string) => {
       if (!voiceOutputEnabled) return;
-      const clean = text
-        .replace(/```[\s\S]*?```/g, ' Document block ready on screen. ')
-        .replace(/[#*_`>\[\]]/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 650);
+      const clean = cleanTextForSpeech(text, 650);
       if (!clean) return;
 
       stopSpeaking();
@@ -911,89 +949,146 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
     [playVideo, appendLog, speakUltronReply]
   );
 
-  const connectCloudBridge = useCallback(async () => {
-    if (!firebaseUser || !isVerified) return;
-    if (
-      bridgeSocketRef.current &&
-      (bridgeSocketRef.current.readyState === WebSocket.OPEN ||
-        bridgeSocketRef.current.readyState === WebSocket.CONNECTING)
-    ) {
-      return;
-    }
+  const connectCloudBridge = useCallback(
+    async (overrideCode?: string) => {
+      const pairingToken = (overrideCode ?? joinedPairingCodeRef.current ?? '').trim().toUpperCase();
+      const canUseFirebase = Boolean(firebaseUser && isVerified);
+      if (!pairingToken && !canUseFirebase) return;
 
-    try {
-      setBridgeStatus('connecting');
-      const token = await getIdToken();
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${proto}//${window.location.host}/ws/ultron-bridge`);
-      bridgeSocketRef.current = ws;
+      if (
+        bridgeSocketRef.current &&
+        (bridgeSocketRef.current.readyState === WebSocket.OPEN ||
+          bridgeSocketRef.current.readyState === WebSocket.CONNECTING)
+      ) {
+        if (!overrideCode) return;
+        bridgeSocketRef.current.close();
+        bridgeSocketRef.current = null;
+      }
 
-      ws.onopen = () => {
-        ws.send(
-          JSON.stringify({
+      try {
+        setBridgeStatus('connecting');
+        const idToken = !pairingToken && canUseFirebase ? await getIdToken() : '';
+        const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const ws = new WebSocket(`${proto}//${window.location.host}/ws/ultron-bridge`);
+        bridgeSocketRef.current = ws;
+
+        ws.onopen = () => {
+          const registerPayload: Record<string, unknown> = {
             type: 'register',
-            token,
             role: bridgeRole,
             deviceName:
               bridgeRole === 'phone-browser'
                 ? 'My Phone M2M Browser'
                 : 'My Laptop M2M Console',
-            capabilities: ['voice', 'youtube', 'navigate', 'suggestions'],
-          })
-        );
-      };
-
-      ws.onmessage = (evt) => {
-        try {
-          const msg = JSON.parse(String(evt.data)) as Record<string, unknown>;
-          if (msg.type === 'registered') {
-            setBridgeStatus('connected');
-            setSelfDeviceId(typeof msg.deviceId === 'string' ? msg.deviceId : null);
-          } else if (msg.type === 'devices' && Array.isArray(msg.devices)) {
-            setConnectedDevices(msg.devices as ConnectedBridgeDevice[]);
-          } else if (msg.type === 'command' && msg.payload && typeof msg.payload === 'object') {
-            handleIncomingBridgeCommand(
-              typeof msg.fromDeviceName === 'string' ? msg.fromDeviceName : 'Paired Device',
-              msg.payload as Record<string, unknown>
-            );
-          } else if (msg.type === 'command_result') {
-            const summary = typeof msg.summary === 'string' ? msg.summary : 'Remote action finished.';
-            const from = typeof msg.fromDeviceName === 'string' ? msg.fromDeviceName : 'Remote Agent';
-            appendLog({
-              role: 'ultron',
-              text: summary,
-              actionBadge: `${from}`,
-            });
-            setStatusLabel('Ready');
-            if (summary.length < 220) {
-              void speakUltronReply(summary);
-            }
-          } else if (msg.type === 'error' && typeof msg.error === 'string') {
-            setError(msg.error);
+            capabilities: ['voice', 'youtube', 'navigate', 'suggestions', 'adb_control'],
+          };
+          if (pairingToken) {
+            registerPayload.pairingCode = pairingToken;
+          } else {
+            registerPayload.token = idToken;
           }
-        } catch {
-          // ignore malformed bridge message
-        }
-      };
+          ws.send(JSON.stringify(registerPayload));
+        };
 
-      ws.onerror = () => setBridgeStatus('disconnected');
-      ws.onclose = () => {
+        ws.onmessage = (evt) => {
+          try {
+            const msg = JSON.parse(String(evt.data)) as Record<string, unknown>;
+            if (msg.type === 'registered') {
+              setBridgeStatus('connected');
+              setSelfDeviceId(typeof msg.deviceId === 'string' ? msg.deviceId : null);
+            } else if (msg.type === 'devices' && Array.isArray(msg.devices)) {
+              setConnectedDevices(msg.devices as ConnectedBridgeDevice[]);
+            } else if (msg.type === 'adb_status') {
+              setAdbBridgeState((prev) => ({
+                ...prev,
+                adbAvailable: Boolean(msg.adbAvailable),
+                devicesRaw:
+                  typeof msg.devicesRaw === 'string' ? msg.devicesRaw : prev.devicesRaw,
+                updatedAt:
+                  typeof msg.updatedAt === 'string'
+                    ? msg.updatedAt
+                    : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              }));
+            } else if (msg.type === 'command' && msg.payload && typeof msg.payload === 'object') {
+              handleIncomingBridgeCommand(
+                typeof msg.fromDeviceName === 'string' ? msg.fromDeviceName : 'Paired Device',
+                msg.payload as Record<string, unknown>
+              );
+            } else if (msg.type === 'command_result') {
+              const summary =
+                typeof msg.summary === 'string' ? msg.summary : 'Remote action finished.';
+              const from =
+                typeof msg.fromDeviceName === 'string' ? msg.fromDeviceName : 'Remote Agent';
+              const actionName = typeof msg.action === 'string' ? msg.action : '';
+              const resultData =
+                typeof msg.data === 'object' && msg.data !== null
+                  ? (msg.data as Record<string, unknown>)
+                  : null;
+
+              if (
+                actionName.startsWith('adb_') ||
+                actionName.startsWith('phone_') ||
+                (resultData && typeof resultData.devicesRaw === 'string')
+              ) {
+                setAdbBridgeState((prev) => ({
+                  adbAvailable:
+                    typeof resultData?.adbAvailable === 'boolean'
+                      ? resultData.adbAvailable
+                      : prev.adbAvailable,
+                  devicesRaw:
+                    typeof resultData?.devicesRaw === 'string'
+                      ? resultData.devicesRaw
+                      : prev.devicesRaw,
+                  lastOutput: summary,
+                  lastOk: typeof msg.ok === 'boolean' ? msg.ok : null,
+                  updatedAt: new Date().toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  }),
+                }));
+              }
+
+              appendLog({
+                role: 'ultron',
+                text: summary,
+                actionBadge: `${from}`,
+              });
+              setStatusLabel('Ready');
+              if (summary.length < 220 && !actionName.startsWith('adb_devices')) {
+                void speakUltronReply(summary);
+              }
+            } else if (msg.type === 'error' && typeof msg.error === 'string') {
+              setError(msg.error);
+              if (/pairing code/i.test(msg.error)) {
+                joinedPairingCodeRef.current = null;
+                setJoinedPairingCode(null);
+              }
+            }
+          } catch {
+            // ignore malformed bridge message
+          }
+        };
+
+        ws.onerror = () => setBridgeStatus('disconnected');
+        ws.onclose = () => {
+          setBridgeStatus('disconnected');
+          setConnectedDevices([]);
+          setSelfDeviceId(null);
+        };
+      } catch {
         setBridgeStatus('disconnected');
-        setConnectedDevices([]);
-        setSelfDeviceId(null);
-      };
-    } catch {
-      setBridgeStatus('disconnected');
-    }
-  }, [
-    firebaseUser,
-    isVerified,
-    getIdToken,
-    bridgeRole,
-    handleIncomingBridgeCommand,
-    appendLog,
-    speakUltronReply,
-  ]);
+      }
+    },
+    [
+      firebaseUser,
+      isVerified,
+      getIdToken,
+      bridgeRole,
+      handleIncomingBridgeCommand,
+      appendLog,
+      speakUltronReply,
+    ]
+  );
 
   const disconnectCloudBridge = useCallback(() => {
     bridgeSocketRef.current?.close();
@@ -1003,42 +1098,89 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
     setSelfDeviceId(null);
   }, []);
 
-  // Auto-connect Cloud Bridge when signed in & verified
+  const joinBridgeWithCode = useCallback(
+    async (rawCode: string) => {
+      const normalized = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (normalized.length < 6) {
+        setError('Enter a valid ULTRON pairing code.');
+        return;
+      }
+      setError(null);
+      joinedPairingCodeRef.current = normalized;
+      setJoinedPairingCode(normalized);
+      await connectCloudBridge(normalized);
+    },
+    [connectCloudBridge]
+  );
+
+  const leavePairingCodeBridge = useCallback(() => {
+    joinedPairingCodeRef.current = null;
+    setJoinedPairingCode(null);
+    disconnectCloudBridge();
+  }, [disconnectCloudBridge]);
+
+  // Auto-read ?ultron_pair=CODE from QR links on Phone/Laptop & auto-connect Cloud Bridge
   useEffect(() => {
-    if (firebaseUser && isVerified) {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const pairParam = params.get('ultron_pair');
+    if (pairParam) {
+      const cleanCode = pairParam.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (cleanCode.length >= 6) {
+        joinedPairingCodeRef.current = cleanCode;
+        setJoinedPairingCode(cleanCode);
+        if (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '')) {
+          setBridgeRole('phone-browser');
+        }
+      }
+      params.delete('ultron_pair');
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', nextUrl);
+    }
+  }, [setBridgeRole]);
+
+  // Auto-connect Cloud Bridge when signed in & verified OR when paired via Pairing Code
+  useEffect(() => {
+    if ((firebaseUser && isVerified) || joinedPairingCode) {
       void connectCloudBridge();
     } else {
       disconnectCloudBridge();
     }
-  }, [firebaseUser, isVerified, bridgeRole, connectCloudBridge, disconnectCloudBridge]);
+  }, [firebaseUser, isVerified, joinedPairingCode, bridgeRole, connectCloudBridge, disconnectCloudBridge]);
 
-  const generatePairingCode = useCallback(async () => {
-    if (!firebaseUser || !isVerified) {
-      openAuthHandlerRef.current('login');
-      return;
-    }
-    try {
-      const token = await getIdToken();
-      const resp = await fetch('/api/ultron/pairing-code', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
-      const data = (await resp.json()) as {
-        pairingCode?: string;
-        expiresAt?: string;
-        error?: string;
-      };
-      if (!resp.ok || !data.pairingCode) {
-        throw new Error(data.error || 'Could not generate pairing code.');
+  const generatePairingCode = useCallback(
+    async (fresh = false) => {
+      if (!firebaseUser || !isVerified) {
+        openAuthHandlerRef.current('login');
+        return;
       }
-      setPairingCode(data.pairingCode);
-      setPairingExpiresAt(data.expiresAt || null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to generate pairing code.');
-    }
-  }, [firebaseUser, isVerified, getIdToken]);
+      try {
+        const token = await getIdToken();
+        const resp = await fetch('/api/ultron/pairing-code', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ fresh }),
+        });
+        const data = (await resp.json()) as {
+          pairingCode?: string;
+          expiresAt?: string;
+          error?: string;
+        };
+        if (!resp.ok || !data.pairingCode) {
+          throw new Error(data.error || 'Could not generate pairing code.');
+        }
+        setPairingCode(data.pairingCode);
+        setPairingExpiresAt(data.expiresAt || null);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to generate pairing code.');
+      }
+    },
+    [firebaseUser, isVerified, getIdToken]
+  );
 
   const connectDesktopAgent = useCallback(() => {
     if (desktopStatus === 'connected') {
@@ -1053,13 +1195,47 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
       setDesktopStatus('connecting');
       const ws = new WebSocket(desktopWsUrl.trim());
       desktopSocketRef.current = ws;
-      ws.onopen = () => setDesktopStatus('connected');
+      ws.onopen = () => {
+        setDesktopStatus('connected');
+        ws.send(JSON.stringify({ action: 'adb_devices' }));
+      };
       ws.onmessage = (evt) => {
         try {
           const msg = JSON.parse(String(evt.data)) as {
             type?: string;
+            ok?: boolean;
+            action?: string;
             summary?: string;
+            data?: Record<string, unknown> | null;
           };
+          if (msg.data && typeof msg.data === 'object') {
+            setAdbBridgeState((prev) => ({
+              adbAvailable:
+                typeof msg.data?.adbAvailable === 'boolean'
+                  ? msg.data.adbAvailable
+                  : prev.adbAvailable,
+              devicesRaw:
+                typeof msg.data?.devicesRaw === 'string'
+                  ? msg.data.devicesRaw
+                  : prev.devicesRaw,
+              lastOutput: msg.summary || prev.lastOutput,
+              lastOk: typeof msg.ok === 'boolean' ? msg.ok : prev.lastOk,
+              updatedAt: new Date().toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+              }),
+            }));
+          } else if (msg.summary) {
+            setAdbBridgeState((prev) => ({
+              ...prev,
+              lastOutput: msg.summary || prev.lastOutput,
+              lastOk: typeof msg.ok === 'boolean' ? msg.ok : prev.lastOk,
+              updatedAt: new Date().toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+              }),
+            }));
+          }
           if (msg.summary) {
             appendLog({
               role: 'ultron',
@@ -1077,6 +1253,21 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
       setDesktopStatus('disconnected');
     }
   }, [desktopStatus, desktopWsUrl, appendLog]);
+
+  const runWirelessAdbAction = useCallback(
+    (payload: Record<string, unknown>): { dispatched: boolean; via: 'local' | 'bridge' | 'none' } => {
+      const localSent = sendDesktopPayload(payload);
+      if (localSent) {
+        return { dispatched: true, via: 'local' };
+      }
+      const hasDesktopAgent = connectedDevices.some((d) => d.role === 'desktop-agent');
+      if (hasDesktopAgent && sendBridgeCommand('desktop', payload)) {
+        return { dispatched: true, via: 'bridge' };
+      }
+      return { dispatched: false, via: 'none' };
+    },
+    [sendDesktopPayload, connectedDevices, sendBridgeCommand]
+  );
 
   const cancelPendingAction = useCallback(() => {
     if (!pendingAction) return;
@@ -1149,9 +1340,12 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
   );
 
   const executeUltronCommand = useCallback(
-    async (rawCommand: string) => {
+    async (rawCommand: string, cmdOptions?: { isRetry?: boolean }) => {
       const trimmed = rawCommand.trim();
       if (!trimmed) return;
+      lastCommandRef.current = trimmed;
+      setHasLastCommand(true);
+      setAutoRetryInfo(null);
 
       if (voiceProfile.strictMode && !voiceUnlocked) {
         const rejection =
@@ -1181,7 +1375,9 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
         });
       }
 
-      appendLog({ role: 'boss', text: sanitized });
+      if (!cmdOptions?.isRetry) {
+        appendLog({ role: 'boss', text: sanitized });
+      }
       const lower = sanitized.toLowerCase();
 
       // 0B. Handle pending two-step message draft reply ("What message should I send?")
@@ -1492,7 +1688,7 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
 
         // 6. Open Specific M2M AI Workspace Tools
         if (
-          /(open|launch|go to|switch to)\s+(browser|web browser|coding|website builder|study|education|translate|image|video|excel|business|chat|billing|plans|google workspace|drive|gmail|tasks|sheets|slides)/i.test(
+          /(open|launch|go to|switch to)\s+(browser|web browser|music|beats|beat maker|daw|song|study|education|translate|image|video|excel|business|chat|billing|plans|google workspace|drive|gmail|tasks|sheets|slides)/i.test(
             lower
           )
         ) {
@@ -1502,9 +1698,9 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
           if (/browser/.test(lower)) {
             targetRoute = { view: 'tool', toolId: 'browser' };
             targetLabel = 'Web Browser';
-          } else if (/coding|website builder/.test(lower)) {
-            targetRoute = { view: 'tool', toolId: 'coding' };
-            targetLabel = 'AI Coding Assistant';
+          } else if (/music|beats|beat maker|daw|song/.test(lower)) {
+            targetRoute = { view: 'tool', toolId: 'music' };
+            targetLabel = 'AI Music & Beats Assistant';
           } else if (/study|education/.test(lower)) {
             targetRoute = { view: 'tool', toolId: 'study' };
             targetLabel = 'AI Educating Assistant';
@@ -1770,6 +1966,10 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
         const msg = err instanceof Error ? err.message : 'Unable to execute command.';
         setError(msg);
         setStatusLabel('Listening mode');
+        const waitSecs = !cmdOptions?.isRetry ? extractRateLimitWaitSeconds(msg) : null;
+        if (waitSecs !== null) {
+          setAutoRetryInfo({ command: trimmed, secondsLeft: waitSecs });
+        }
       } finally {
         setIsProcessing(false);
       }
@@ -1802,6 +2002,33 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
       triggerHomeAssistant,
     ]
   );
+
+  const cancelAutoRetry = useCallback(() => {
+    setAutoRetryInfo(null);
+  }, []);
+
+  const retryLastCommand = useCallback(async () => {
+    setAutoRetryInfo(null);
+    if (lastCommandRef.current) {
+      await executeUltronCommand(lastCommandRef.current, { isRetry: true });
+    }
+  }, [executeUltronCommand]);
+
+  useEffect(() => {
+    if (!autoRetryInfo || isProcessing) return;
+    if (autoRetryInfo.secondsLeft <= 0) {
+      const cmd = autoRetryInfo.command;
+      setAutoRetryInfo(null);
+      void executeUltronCommand(cmd, { isRetry: true });
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setAutoRetryInfo((prev) =>
+        prev ? { ...prev, secondsLeft: prev.secondsLeft - 1 } : null
+      );
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [autoRetryInfo, isProcessing, executeUltronCommand]);
 
   // Latest command executor ref so continuous SpeechRecognition never holds stale closure
   const executeRef = useRef(executeUltronCommand);
@@ -1849,7 +2076,11 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
       if (evt?.error === 'not-allowed' || evt?.error === 'service-not-allowed') {
         shouldKeepListeningRef.current = false;
         setIsListening(false);
-        setError('Microphone permission denied. Allow microphone access for touchless commands.');
+        setError(
+          describeMicrophoneError(
+            new Error('Microphone permission denied. Allow microphone access for touchless commands.')
+          )
+        );
         setStatusLabel('Permission needed');
       }
     };
@@ -1884,7 +2115,7 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
     }
   }, [voiceProfile.speechLocale, voiceProfile.wakeWord, voiceProfile.alwaysOnBackground, wakeWordOnly]);
 
-  const toggleVoiceListening = useCallback(() => {
+  const toggleVoiceListening = useCallback(async () => {
     if (isListening || shouldKeepListeningRef.current) {
       shouldKeepListeningRef.current = false;
       if (restartTimerRef.current) {
@@ -1903,6 +2134,19 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
     }
 
     setError(null);
+    setStatusLabel('Checking microphone...');
+    const micPerm = await ensureMicrophoneAccess();
+    if (!micPerm.ok) {
+      shouldKeepListeningRef.current = false;
+      setIsListening(false);
+      setStatusLabel('Permission needed');
+      setError(
+        micPerm.error ||
+          'Microphone permission denied. Allow microphone access for touchless commands.'
+      );
+      return;
+    }
+
     shouldKeepListeningRef.current = true;
     startRecognitionInstance();
 
@@ -1984,8 +2228,8 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
         avgPitchHz: Math.round(peakBinSum / samples),
         energySignature: Math.round(energySum / samples),
       });
-    } catch {
-      setError('Microphone permission is required to record your personal voiceprint.');
+    } catch (err) {
+      setError(describeMicrophoneError(err));
     } finally {
       setEnrollingVoice(false);
     }
@@ -1994,9 +2238,9 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
   const notifyRouteChange = useCallback(
     (route: AppRoute) => {
       if (!voiceProfile.proactiveSuggestions) return;
-      if (route.view === 'tool' && route.toolId === 'coding') {
+      if (route.view === 'tool' && route.toolId === 'music') {
         setSmartSuggestion(
-          'ULTRON Suggestion: Tell me "Hey ULTRON, build a dashboard" or keep coding while YouTube plays.'
+          'ULTRON Suggestion: Describe any beat, genre, or BPM to generate multi-track drums, bass & synths and export lossless WAV.'
         );
       } else if (route.view === 'tool' && route.toolId === 'video') {
         setSmartSuggestion(
@@ -2047,6 +2291,10 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
       dismissSuggestion: () => setSmartSuggestion(null),
       error,
       setError,
+      autoRetrySeconds: autoRetryInfo?.secondsLeft ?? null,
+      cancelAutoRetry,
+      hasLastCommand,
+      retryLastCommand,
       logs,
       clearLogs,
       pendingAction,
@@ -2082,10 +2330,15 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
       selfDeviceId,
       pairingCode,
       pairingExpiresAt,
+      joinedPairingCode,
+      adbBridgeState,
       generatePairingCode,
+      joinBridgeWithCode,
+      leavePairingCodeBridge,
       connectCloudBridge,
       disconnectCloudBridge,
       sendBridgeCommand,
+      runWirelessAdbAction,
       haUrl,
       setHaUrl,
       haToken,
@@ -2108,6 +2361,10 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
       streamingReply,
       smartSuggestion,
       error,
+      autoRetryInfo,
+      cancelAutoRetry,
+      hasLastCommand,
+      retryLastCommand,
       logs,
       clearLogs,
       pendingAction,
@@ -2143,10 +2400,15 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
       selfDeviceId,
       pairingCode,
       pairingExpiresAt,
+      joinedPairingCode,
+      adbBridgeState,
       generatePairingCode,
+      joinBridgeWithCode,
+      leavePairingCodeBridge,
       connectCloudBridge,
       disconnectCloudBridge,
       sendBridgeCommand,
+      runWirelessAdbAction,
       haUrl,
       setHaUrl,
       haToken,

@@ -24,12 +24,14 @@ import {
   ShieldCheck,
   Smartphone,
   Sparkles,
+  Terminal,
   Trash2,
   Tv,
   Volume2,
   VolumeX,
   Wifi,
 } from 'lucide-react';
+import QRCode from 'qrcode';
 import { useUltron, type UltronSpeechLocale } from '../context/UltronContext';
 import { MarkdownMessage } from './MarkdownMessage';
 import { PWAInstallButton } from './PWAInstallBanner';
@@ -67,24 +69,30 @@ const LANGUAGE_PRESETS: Array<{ label: string; locale: UltronSpeechLocale }> = [
 ];
 
 const PYTHON_WINDOWS_DAEMON_SCRIPT = `"""
-ULTRON Windows 11 Always-On Background Companion Service
-Architecture: Python + FastAPI + SQLite + WebSocket Bridge + Offline Wake-Word Listener
-Keeps running in Windows background even AFTER closing or removing M2M AI in the browser!
+ULTRON Windows/Laptop Always-On Background & Wireless ADB Bridge Service
+Architecture: Python + FastAPI + SQLite + WebSocket Bridge + Android ADB Wireless + Wake-Word Listener
+Keeps running in the background even AFTER closing M2M AI in the browser!
 
 Install dependencies:
-  pip install fastapi uvicorn websockets pyautogui SpeechRecognition pyaudio pyttsx3
+  pip install fastapi uvicorn websockets pyautogui SpeechRecognition pyaudio pyttsx3 pydantic
 
-Run standalone (stays listening in background on Windows 11):
+Install Android Platform Tools (ADB):
+  Windows: winget install Google.PlatformTools  (or extract platform-tools to PATH)
+  macOS:   brew install android-platform-tools
+  Linux:   sudo apt install adb
+
+Run standalone (local WS ws://127.0.0.1:8765 + FastAPI http://127.0.0.1:8766):
   python ultron_windows_daemon.py
 
 Run & connect remotely with M2M AI Cloud Bridge:
   python ultron_windows_daemon.py --bridge wss://YOUR_M2M_HOST/ws/ultron-bridge --code YOUR_CODE
 """
-import argparse, asyncio, json, os, re, shutil, sqlite3, subprocess, threading, time, webbrowser
+import argparse, asyncio, ipaddress, json, os, re, shutil, sqlite3, subprocess, threading, time, webbrowser
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
 from fastapi import FastAPI
+from pydantic import BaseModel
 import uvicorn
 import websockets
 
@@ -129,17 +137,48 @@ ANDROID_PACKAGES = {
     "telegram": "org.telegram.messenger",
     "gmail": "com.google.android.gm",
     "phone": "com.google.android.dialer",
+    "dialer": "com.google.android.dialer",
     "messages": "com.google.android.apps.messaging",
+    "play store": "com.android.vending",
+    "calculator": "com.google.android.calculator",
+    "photos": "com.google.android.apps.photos",
+}
+
+ANDROID_KEYEVENTS = {
+    "home": "3",
+    "back": "4",
+    "call": "5",
+    "endcall": "6",
+    "volume_up": "24",
+    "volume_down": "25",
+    "power": "26",
+    "play_pause": "85",
+    "recents": "187",
+    "wakeup": "224",
 }
 
 DESKTOP_APPS = {
-    "notepad": "notepad.exe" if os.name == "nt" else "gedit",
-    "calculator": "calc.exe" if os.name == "nt" else "gnome-calculator",
-    "chrome": "chrome" if os.name == "nt" else "google-chrome",
-    "vscode": "code",
-    "explorer": "explorer.exe" if os.name == "nt" else "xdg-open .",
-    "cmd": "cmd.exe",
+    "notepad": ["notepad.exe"] if os.name == "nt" else ["gedit"],
+    "calculator": ["calc.exe"] if os.name == "nt" else ["gnome-calculator"],
+    "chrome": ["chrome"] if os.name == "nt" else ["google-chrome"],
+    "vscode": ["code"],
+    "explorer": ["explorer.exe"] if os.name == "nt" else ["xdg-open", "."],
+    "cmd": ["cmd.exe"] if os.name == "nt" else ["x-terminal-emulator"],
 }
+
+def is_valid_ipv4(ip: str) -> bool:
+    try:
+        ipaddress.IPv4Address(str(ip).strip())
+        return True
+    except Exception:
+        return False
+
+def parse_port(val) -> int:
+    try:
+        p = int(str(val).strip())
+        return p if 1 <= p <= 65535 else 0
+    except Exception:
+        return 0
 
 def search_authorized_files(query):
     q = (query or "").lower().strip()
@@ -156,29 +195,87 @@ def search_authorized_files(query):
                         return matches
     return matches
 
-def run_adb(args):
+def run_adb(args, timeout=20):
     if not shutil.which("adb"):
-        return False, "ADB is not installed or not in PATH."
-    proc = subprocess.run(["adb"] + args, capture_output=True, text=True, timeout=15)
-    return proc.returncode == 0, (proc.stdout or proc.stderr or "").strip()
+        return False, "ADB (Android Platform Tools) is not installed or not in PATH. Install via: winget install Google.PlatformTools"
+    try:
+        proc = subprocess.run(["adb"] + args, capture_output=True, text=True, timeout=timeout, shell=False)
+        out = ((proc.stdout or "") + ("\\n" + proc.stderr if proc.stderr else "")).strip()
+        return proc.returncode == 0, out or ("OK" if proc.returncode == 0 else "ADB command failed.")
+    except Exception as exc:
+        return False, str(exc)
+
+def get_adb_devices_snapshot():
+    available = bool(shutil.which("adb"))
+    if not available:
+        return {
+            "adbAvailable": False,
+            "devicesRaw": "ADB binary not found in PATH. Install Android Platform Tools.",
+        }
+    ok, out = run_adb(["devices", "-l"], timeout=10)
+    return {
+        "adbAvailable": True,
+        "devicesRaw": out if ok else f"Error querying adb devices: {out}",
+    }
 
 def execute_action(payload):
-    action = payload.get("action", "")
+    action = str(payload.get("action", "")).strip()
+
+    if action == "adb_devices":
+        snap = get_adb_devices_snapshot()
+        log_activity("adb_devices", "ok" if snap["adbAvailable"] else "missing_adb", snap["devicesRaw"][:200])
+        return snap["adbAvailable"], snap["devicesRaw"], snap
+
+    if action == "adb_pair":
+        ip = str(payload.get("ip", "")).strip()
+        pair_port = parse_port(payload.get("pairPort", ""))
+        pair_code = re.sub(r"\\D", "", str(payload.get("pairCode", "")).strip())
+        if not is_valid_ipv4(ip) or not pair_port or not re.fullmatch(r"\\d{6}", pair_code):
+            return False, "Provide valid Phone IPv4, Pairing Port (1-65535), and 6-digit Wireless Pairing Code.", get_adb_devices_snapshot()
+        ok, out = run_adb(["pair", f"{ip}:{pair_port}", pair_code], timeout=25)
+        snap = get_adb_devices_snapshot()
+        log_activity("adb_pair", "paired" if ok else "failed", f"{ip}:{pair_port} -> {out[:160]}")
+        return ok, f"ADB Pair ({ip}:{pair_port}): {out}", snap
+
+    if action == "adb_connect":
+        ip = str(payload.get("ip", "")).strip()
+        conn_port = parse_port(payload.get("connectPort", 5555))
+        if not is_valid_ipv4(ip) or not conn_port:
+            return False, "Provide valid Phone IPv4 and Wireless Debugging Connect Port (1-65535).", get_adb_devices_snapshot()
+        ok, out = run_adb(["connect", f"{ip}:{conn_port}"], timeout=15)
+        snap = get_adb_devices_snapshot()
+        connected_ok = ok and ("connected" in out.lower() or "already" in out.lower())
+        log_activity("adb_connect", "connected" if connected_ok else "failed", f"{ip}:{conn_port} -> {out[:160]}")
+        return connected_ok, f"ADB Connect ({ip}:{conn_port}): {out}\\n\\n{snap['devicesRaw']}", snap
+
+    if action == "adb_disconnect":
+        ip = str(payload.get("ip", "")).strip()
+        conn_port = parse_port(payload.get("connectPort", ""))
+        args = ["disconnect", f"{ip}:{conn_port}"] if (is_valid_ipv4(ip) and conn_port) else ["disconnect"]
+        ok, out = run_adb(args, timeout=10)
+        snap = get_adb_devices_snapshot()
+        return ok, f"{out}\\n\\n{snap['devicesRaw']}", snap
+
+    if action == "adb_tcpip":
+        port = parse_port(payload.get("connectPort", 5555)) or 5555
+        ok, out = run_adb(["tcpip", str(port)], timeout=15)
+        snap = get_adb_devices_snapshot()
+        return ok, f"ADB TCP/IP port {port}: {out}", snap
 
     if action == "system_shutdown":
         if not payload.get("confirmed"):
             PENDING_CONFIRMATIONS["shutdown"] = time.time()
             log_activity("shutdown", "awaiting_confirm", "Requires explicit user confirmation")
-            return False, "Please confirm shutdown before powering off."
+            return False, "Please confirm shutdown before powering off.", None
         log_activity("shutdown", "executed", "User confirmed shutdown")
         if os.name == "nt":
             subprocess.Popen(["shutdown", "/s", "/t", "5"])
-        return True, "Shutting down in 5 seconds..."
+        return True, "Shutting down in 5 seconds...", None
 
     if action == "search_authorized_docs":
         files = search_authorized_files(payload.get("query", ""))
         log_activity("search_authorized_docs", "completed", f"Found {len(files)} file(s)")
-        return True, "Authorized files: " + (", ".join(files[:5]) if files else "no match found")
+        return True, "Authorized files: " + (", ".join(files[:5]) if files else "no match found"), None
 
     if action == "add_reminder":
         conn = sqlite3.connect(DB_PATH)
@@ -187,41 +284,151 @@ def execute_action(payload):
         conn.commit()
         conn.close()
         log_activity("add_reminder", "saved", payload.get("title", ""))
-        return True, f"Saved reminder to SQLite: {payload.get('title')}"
+        return True, f"Saved reminder to SQLite: {payload.get('title')}", None
 
     if action == "open_url" and payload.get("url"):
-        webbrowser.open(payload["url"])
-        log_activity("open_url", "executed", payload["url"])
-        return True, f"Opened URL on desktop: {payload['url']}"
+        url = str(payload["url"]).strip()
+        if not re.match(r"^https?://", url, re.I):
+            return False, "Only http:// or https:// URLs are permitted.", None
+        webbrowser.open(url)
+        log_activity("open_url", "executed", url)
+        return True, f"Opened URL on desktop: {url}", None
 
     if action == "open_app" and payload.get("appName"):
-        key = payload["appName"].lower().strip()
-        cmd = DESKTOP_APPS.get(key, key)
-        subprocess.Popen(cmd, shell=True)
-        log_activity("open_app", "executed", cmd)
-        return True, f"Launched Windows app: {cmd}"
+        key = str(payload["appName"]).lower().strip()
+        cmd_args = DESKTOP_APPS.get(key)
+        if not cmd_args:
+            return False, f"App '{key}' is not in the safe Windows launch allowlist.", None
+        subprocess.Popen(cmd_args, shell=False)
+        log_activity("open_app", "executed", " ".join(cmd_args))
+        return True, f"Launched app: {' '.join(cmd_args)}", None
 
     if action == "type_text" and payload.get("text"):
         if pyautogui is None:
-            return False, "Install pyautogui to type text on Windows."
-        pyautogui.write(payload["text"], interval=0.01)
-        return True, "Typed text on desktop."
+            return False, "Install pyautogui to type text on Windows.", None
+        pyautogui.write(str(payload["text"]), interval=0.01)
+        return True, "Typed text on desktop.", None
 
     if action == "phone_open_app":
         app = str(payload.get("appName", "")).lower().strip()
         pkg = ANDROID_PACKAGES.get(app)
         if not pkg:
-            return False, f"Unknown package for {app}"
+            return False, f"Unknown package for {app}", None
         ok, out = run_adb(["shell", "monkey", "-p", pkg, "-c", "android.intent.category.LAUNCHER", "1"])
-        return ok, f"Launched {pkg} on Android phone." if ok else out
+        return ok, f"Launched {pkg} on Android phone." if ok else out, None
 
-    return False, f"Unknown action: {action}"
+    if action == "phone_open_url" and payload.get("url"):
+        url = str(payload["url"]).strip()
+        if not re.match(r"^https?://", url, re.I):
+            return False, "Only http:// or https:// URLs are allowed.", None
+        ok, out = run_adb(["shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url])
+        return ok, f"Opened URL on Android phone: {url}" if ok else out, None
 
-app = FastAPI(title="ULTRON Background Daemon")
+    if action == "phone_call" and payload.get("number"):
+        num = re.sub(r"[^\\d+]", "", str(payload["number"]))
+        if not re.fullmatch(r"\\+?\\d{6,16}", num):
+            return False, "Invalid phone number format.", None
+        ok, out = run_adb(["shell", "am", "start", "-a", "android.intent.action.DIAL", "-d", f"tel:{num}"])
+        return ok, f"Opened dialer for {num} on Android phone." if ok else out, None
+
+    if action == "phone_keyevent":
+        key = str(payload.get("key", "")).lower().strip()
+        code = ANDROID_KEYEVENTS.get(key)
+        if not code:
+            return False, f"Unsupported Android keyevent: {key}", None
+        ok, out = run_adb(["shell", "input", "keyevent", code])
+        return ok, f"Sent '{key}' keyevent to Android phone." if ok else out, None
+
+    if action == "phone_swipe":
+        direction = str(payload.get("direction", "up")).lower().strip()
+        coords = {
+            "up": ["540", "1600", "540", "600", "280"],
+            "down": ["540", "600", "540", "1600", "280"],
+            "left": ["900", "1100", "180", "1100", "260"],
+            "right": ["180", "1100", "900", "1100", "260"],
+        }.get(direction)
+        if not coords:
+            return False, f"Invalid swipe direction: {direction}", None
+        ok, out = run_adb(["shell", "input", "swipe"] + coords)
+        return ok, f"Swiped {direction} on Android screen." if ok else out, None
+
+    if action == "phone_tap":
+        try:
+            x = int(payload.get("x", 0))
+            y = int(payload.get("y", 0))
+        except Exception:
+            return False, "Invalid tap coordinates.", None
+        ok, out = run_adb(["shell", "input", "tap", str(x), str(y)])
+        return ok, f"Tapped ({x}, {y}) on Android screen." if ok else out, None
+
+    if action == "phone_type_text" and payload.get("text"):
+        safe_txt = str(payload["text"]).replace(" ", "%s")
+        ok, out = run_adb(["shell", "input", "text", safe_txt])
+        return ok, "Typed text on Android phone." if ok else out, None
+
+    if action == "phone_read_screen" or action == "phone_smart_tap":
+        ok, _ = run_adb(["shell", "uiautomator", "dump", "/sdcard/ultron_ui.xml"], timeout=15)
+        if not ok:
+            return False, "Could not capture Android UI tree (connect phone via ADB first).", None
+        ok_cat, xml_raw = run_adb(["exec-out", "cat", "/sdcard/ultron_ui.xml"], timeout=15)
+        if not ok_cat or "<hierarchy" not in xml_raw:
+            return False, "UI XML empty or unreadable.", None
+        try:
+            root = ET.fromstring(xml_raw[xml_raw.index("<hierarchy"):])
+        except Exception as exc:
+            return False, f"Failed to parse UI XML: {exc}", None
+
+        labels = []
+        target = str(payload.get("targetText", "")).lower().strip()
+        for node in root.iter("node"):
+            txt = (node.attrib.get("text") or "").strip()
+            desc = (node.attrib.get("content-desc") or "").strip()
+            label = txt or desc
+            if label and label not in labels:
+                labels.append(label)
+            if action == "phone_smart_tap" and target and target in label.lower():
+                m = re.findall(r"\\d+", node.attrib.get("bounds", ""))
+                if len(m) == 4:
+                    cx = (int(m[0]) + int(m[2])) // 2
+                    cy = (int(m[1]) + int(m[3])) // 2
+                    tap_ok, tap_out = run_adb(["shell", "input", "tap", str(cx), str(cy)])
+                    return tap_ok, f"Tapped '{label}' at ({cx}, {cy})." if tap_ok else tap_out, None
+        if action == "phone_smart_tap":
+            return False, f"Could not find '{target}' on current phone screen.", None
+        preview = " · ".join(labels[:18]) if labels else "No readable text nodes on screen."
+        return True, f"Phone Screen Elements: {preview}", None
+
+    return False, f"Unknown action: {action}", None
+
+app = FastAPI(title="ULTRON Background & ADB Wireless Daemon")
+
+class AdbPairBody(BaseModel):
+    ip: str
+    pairPort: int
+    pairCode: str
+
+class AdbConnectBody(BaseModel):
+    ip: str
+    connectPort: int = 5555
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service": "ULTRON Windows 11 Daemon", "db": str(DB_PATH)}
+    return {"ok": True, "service": "ULTRON Daemon", "adbAvailable": bool(shutil.which("adb")), "db": str(DB_PATH)}
+
+@app.get("/adb/devices")
+def http_adb_devices():
+    ok, summary, data = execute_action({"action": "adb_devices"})
+    return {"ok": ok, "summary": summary, "data": data}
+
+@app.post("/adb/pair")
+def http_adb_pair(body: AdbPairBody):
+    ok, summary, data = execute_action({"action": "adb_pair", "ip": body.ip, "pairPort": body.pairPort, "pairCode": body.pairCode})
+    return {"ok": ok, "summary": summary, "data": data}
+
+@app.post("/adb/connect")
+def http_adb_connect(body: AdbConnectBody):
+    ok, summary, data = execute_action({"action": "adb_connect", "ip": body.ip, "connectPort": body.connectPort})
+    return {"ok": ok, "summary": summary, "data": data}
 
 @app.get("/reminders")
 def list_reminders():
@@ -261,8 +468,14 @@ async def local_ws_handler(ws):
         data = json.loads(msg)
         if data.get("action") in ("system_shutdown", "system_restart"):
             data["confirmed"] = True
-        ok, summary = execute_action(data)
-        await ws.send(json.dumps({"type": "command_result", "ok": ok, "summary": summary}))
+        ok, summary, result_data = execute_action(data)
+        await ws.send(json.dumps({
+            "type": "command_result",
+            "action": data.get("action", ""),
+            "ok": ok,
+            "summary": summary,
+            "data": result_data,
+        }))
 
 async def bridge_client_loop(bridge_url, pairing_code):
     if not bridge_url or not pairing_code:
@@ -274,15 +487,28 @@ async def bridge_client_loop(bridge_url, pairing_code):
                     "type": "register",
                     "pairingCode": pairing_code,
                     "role": "desktop-agent",
-                    "deviceName": "Windows 11 ULTRON Daemon",
-                    "capabilities": ["desktop_apps", "sqlite_docs", "adb_phone_touch"],
+                    "deviceName": "Laptop + Wireless ADB Daemon",
+                    "capabilities": ["desktop_apps", "sqlite_docs", "adb_wireless", "adb_phone_touch"],
                 }))
                 print("[BRIDGE] Connected to M2M AI Cloud Bridge!")
+                snap = get_adb_devices_snapshot()
+                await ws.send(json.dumps({
+                    "type": "adb_status",
+                    "adbAvailable": snap["adbAvailable"],
+                    "devicesRaw": snap["devicesRaw"],
+                }))
                 async for raw in ws:
                     msg = json.loads(raw)
                     if msg.get("type") == "command" and isinstance(msg.get("payload"), dict):
-                        ok, summary = execute_action(msg["payload"])
-                        await ws.send(json.dumps({"type": "command_result", "ok": ok, "summary": summary}))
+                        payload = msg["payload"]
+                        ok, summary, result_data = execute_action(payload)
+                        await ws.send(json.dumps({
+                            "type": "command_result",
+                            "action": payload.get("action", ""),
+                            "ok": ok,
+                            "summary": summary,
+                            "data": result_data,
+                        }))
         except Exception as exc:
             print("[BRIDGE] Reconnecting in 5s:", exc)
             await asyncio.sleep(5)
@@ -424,6 +650,10 @@ export function UltronAssistantWorkspace() {
     smartSuggestion,
     dismissSuggestion,
     error,
+    autoRetrySeconds,
+    cancelAutoRetry,
+    hasLastCommand,
+    retryLastCommand,
     logs,
     clearLogs,
     pendingAction,
@@ -458,23 +688,40 @@ export function UltronAssistantWorkspace() {
     connectedDevices,
     selfDeviceId,
     pairingCode,
+    joinedPairingCode,
+    adbBridgeState,
     generatePairingCode,
+    joinBridgeWithCode,
+    leavePairingCodeBridge,
     connectCloudBridge,
     sendBridgeCommand,
+    runWirelessAdbAction,
     haUrl,
     setHaUrl,
     haToken,
     setHaToken,
   } = useUltron();
 
-  const [activeTab, setActiveTab] = useState<UltronTab>('console');
+  const [activeTab, setActiveTab] = useState<UltronTab>(() =>
+    joinedPairingCode ? 'devices' : 'console'
+  );
   const [commandInput, setCommandInput] = useState('');
   const [pinEntry, setPinEntry] = useState('');
   const [confirmPinInput, setConfirmPinInput] = useState('');
   const [copiedScript, setCopiedScript] = useState(false);
   const [copiedAndroid, setCopiedAndroid] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedAdbCmds, setCopiedAdbCmds] = useState(false);
   const [copiedDocId, setCopiedDocId] = useState<string | null>(null);
+
+  const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [bridgeQrDataUrl, setBridgeQrDataUrl] = useState<string | null>(null);
+
+  const [adbPhoneIp, setAdbPhoneIp] = useState('192.168.1.25');
+  const [adbPairPort, setAdbPairPort] = useState('37123');
+  const [adbPairCode, setAdbPairCode] = useState('');
+  const [adbConnectPort, setAdbConnectPort] = useState('5555');
+  const [adbNotice, setAdbNotice] = useState<string | null>(null);
 
   const [newFolderInput, setNewFolderInput] = useState('');
   const [newDocTitle, setNewDocTitle] = useState('');
@@ -498,6 +745,21 @@ export function UltronAssistantWorkspace() {
     logsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [logs, streamingReply]);
 
+  useEffect(() => {
+    if (!pairingCode || typeof window === 'undefined') {
+      setBridgeQrDataUrl(null);
+      return;
+    }
+    const pairLink = `${window.location.origin}/?ultron_pair=${encodeURIComponent(pairingCode)}`;
+    void QRCode.toDataURL(pairLink, {
+      width: 180,
+      margin: 1,
+      color: { dark: '#0f172a', light: '#ffffff' },
+    })
+      .then((url) => setBridgeQrDataUrl(url))
+      .catch(() => setBridgeQrDataUrl(null));
+  }, [pairingCode]);
+
   const handleCopyDoc = async (id: string, text: string) => {
     await navigator.clipboard.writeText(text);
     setCopiedDocId(id);
@@ -520,6 +782,76 @@ export function UltronAssistantWorkspace() {
     typeof window !== 'undefined'
       ? `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws/ultron-bridge`
       : 'wss://YOUR_APP_HOST/ws/ultron-bridge';
+
+  const cleanPhoneIp = adbPhoneIp.trim() || '192.168.1.25';
+  const cleanPairPort = adbPairPort.replace(/\D/g, '') || '37123';
+  const cleanPairCode = adbPairCode.replace(/\D/g, '').slice(0, 6) || '123456';
+  const cleanConnectPort = adbConnectPort.replace(/\D/g, '') || '5555';
+
+  const isIpv4Valid = /^(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(cleanPhoneIp);
+  const isPairPortValid = Number(cleanPairPort) >= 1 && Number(cleanPairPort) <= 65535;
+  const isPairCodeValid = /^\d{6}$/.test(adbPairCode.replace(/\D/g, ''));
+  const isConnectPortValid = Number(cleanConnectPort) >= 1 && Number(cleanConnectPort) <= 65535;
+
+  const generatedAdbCommands = [
+    `adb pair ${cleanPhoneIp}:${cleanPairPort} ${cleanPairCode}`,
+    `adb connect ${cleanPhoneIp}:${cleanConnectPort}`,
+    `adb devices -l`,
+  ].join('\n');
+
+  const windowsAdbBatchScript = `@echo off
+title ULTRON Wireless ADB Pair & Connect
+echo Checking Android Platform Tools (adb)...
+where adb >nul 2>&1
+if errorlevel 1 (
+  echo ADB not found. Installing via winget...
+  winget install -e --id Google.PlatformTools
+  pause
+  exit /b 1
+)
+echo.
+echo Step 1: Pairing with phone at ${cleanPhoneIp}:${cleanPairPort} ...
+adb pair ${cleanPhoneIp}:${cleanPairPort} ${cleanPairCode}
+echo.
+echo Step 2: Connecting wireless debugging at ${cleanPhoneIp}:${cleanConnectPort} ...
+adb connect ${cleanPhoneIp}:${cleanConnectPort}
+echo.
+echo Step 3: Connected ADB Devices:
+adb devices -l
+echo.
+${pairingCode ? `echo Step 4: Starting ULTRON Bridge Daemon...\npython "%~dp0ultron_windows_daemon.py" --bridge ${bridgeWsFullUrl} --code ${pairingCode}` : 'pause'}
+`;
+
+  const unixAdbShellScript = `#!/usr/bin/env bash
+set -e
+if ! command -v adb >/dev/null 2>&1; then
+  echo "ADB not found. Install android-platform-tools (brew install android-platform-tools / sudo apt install adb)."
+  exit 1
+fi
+echo "Pairing with ${cleanPhoneIp}:${cleanPairPort}..."
+adb pair "${cleanPhoneIp}:${cleanPairPort}" "${cleanPairCode}"
+echo "Connecting to ${cleanPhoneIp}:${cleanConnectPort}..."
+adb connect "${cleanPhoneIp}:${cleanConnectPort}"
+echo "Connected ADB devices:"
+adb devices -l
+${pairingCode ? `python3 "$(dirname "$0")/ultron_windows_daemon.py" --bridge "${bridgeWsFullUrl}" --code "${pairingCode}"` : ''}
+`;
+
+  const triggerAdbAction = (
+    payload: Record<string, unknown>,
+    successMsg: string
+  ) => {
+    const res = runWirelessAdbAction(payload);
+    if (res.dispatched) {
+      setAdbNotice(
+        `${successMsg} (sent via ${res.via === 'local' ? 'Local Daemon ws://127.0.0.1:8765' : 'Cloud Bridge'}).`
+      );
+    } else {
+      setAdbNotice(
+        'No Python + ADB Desktop Agent is connected yet. Copy the ADB commands below or run ultron_windows_daemon.py on your laptop first.'
+      );
+    }
+  };
 
   const triggerPhoneAction = (payload: Record<string, unknown>, label: string) => {
     const localOk = sendDesktopPayload(payload);
@@ -920,9 +1252,48 @@ export function UltronAssistantWorkspace() {
           <div className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 sm:px-6 py-4">
             <div className="max-w-4xl mx-auto space-y-2">
               {error && (
-                <div className="flex items-start gap-2 p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{error}</span>
+                <div className="flex flex-wrap items-start justify-between gap-2 p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+                  <div className="flex items-start gap-2 min-w-0 flex-1">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>
+                      {autoRetrySeconds !== null
+                        ? `Busy right now — automatically retrying in ${autoRetrySeconds}s... (${error})`
+                        : error}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {autoRetrySeconds !== null && (
+                      <button
+                        type="button"
+                        onClick={cancelAutoRetry}
+                        className="font-medium underline opacity-80 hover:opacity-100"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                    {/mic|microphone|permission/i.test(error) ? (
+                      <button
+                        type="button"
+                        onClick={() => void toggleVoiceListening()}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-red-700 hover:bg-red-800 text-white font-semibold shrink-0"
+                      >
+                        <Mic className="w-3.5 h-3.5" />
+                        <span>Allow &amp; Retry Mic</span>
+                      </button>
+                    ) : (
+                      hasLastCommand && (
+                        <button
+                          type="button"
+                          disabled={isProcessing}
+                          onClick={() => void retryLastCommand()}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-red-700 hover:bg-red-800 text-white font-semibold shrink-0 disabled:opacity-50"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>Retry Now</span>
+                        </button>
+                      )
+                    )}
+                  </div>
                 </div>
               )}
               <form
@@ -1508,38 +1879,41 @@ export function UltronAssistantWorkspace() {
             </div>
 
             {/* Live Cross-Device Cloud Bridge (Laptop <-> Phone) */}
-            <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+            <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <Smartphone className="w-5 h-5 text-blue-600" />
                   <div>
                     <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                      Laptop &lt;-&gt; Phone Live Cloud Bridge (/ws/ultron-bridge)
+                      Laptop &lt;-&gt; Phone Live Cloud Bridge
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Link M2M AI Browser, Windows 11 FastAPI Daemon, and Android Background Service with a Pairing Code.
+                      Connect Laptop Browser, Phone Browser, and Desktop + ADB Agent over a single Pairing Code.
                     </p>
                   </div>
                 </div>
                 <span
-                  className={`text-xs font-semibold capitalize ${
-                    bridgeStatus === 'connected' ? 'text-emerald-600' : 'text-slate-500'
+                  className={`text-xs font-mono font-semibold capitalize ${
+                    bridgeStatus === 'connected'
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-slate-500 dark:text-slate-400'
                   }`}
                 >
                   {bridgeStatus}
+                  {joinedPairingCode ? ` · Paired (${joinedPairingCode})` : ''}
                 </span>
               </div>
 
               <div className="grid sm:grid-cols-2 gap-4">
-                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2.5">
-                  <div className="flex items-center justify-between">
+                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
                       This Device Role
                     </span>
                     <button
                       type="button"
                       onClick={() => void connectCloudBridge()}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:underline"
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
                     >
                       <RefreshCw className="w-3 h-3" />
                       <span>Reconnect</span>
@@ -1549,7 +1923,7 @@ export function UltronAssistantWorkspace() {
                     <button
                       type="button"
                       onClick={() => setBridgeRole('laptop-browser')}
-                      className={`px-3 py-2 rounded-lg border text-xs font-semibold ${
+                      className={`px-3 py-2 rounded-lg border text-xs font-semibold whitespace-nowrap ${
                         bridgeRole === 'laptop-browser'
                           ? 'border-blue-600 bg-blue-600 text-white'
                           : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
@@ -1560,7 +1934,7 @@ export function UltronAssistantWorkspace() {
                     <button
                       type="button"
                       onClick={() => setBridgeRole('phone-browser')}
-                      className={`px-3 py-2 rounded-lg border text-xs font-semibold ${
+                      className={`px-3 py-2 rounded-lg border text-xs font-semibold whitespace-nowrap ${
                         bridgeRole === 'phone-browser'
                           ? 'border-blue-600 bg-blue-600 text-white'
                           : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
@@ -1570,23 +1944,60 @@ export function UltronAssistantWorkspace() {
                     </button>
                   </div>
 
+                  {/* Enter Pairing Code to Join from Phone or Secondary Laptop */}
+                  <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                      Pair This Device Using Code
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={joinCodeInput}
+                        onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                        placeholder="e.g. A1B2C3D4"
+                        maxLength={12}
+                        className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono tracking-wider uppercase text-slate-900 dark:text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void joinBridgeWithCode(joinCodeInput)}
+                        disabled={!joinCodeInput.trim()}
+                        className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold disabled:opacity-40 whitespace-nowrap shrink-0"
+                      >
+                        Pair Now
+                      </button>
+                      {joinedPairingCode && (
+                        <button
+                          type="button"
+                          onClick={leavePairingCodeBridge}
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap shrink-0"
+                        >
+                          Unpair
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
                   <div className="pt-1 space-y-1">
-                    <p className="text-[11px] font-semibold text-slate-500">
-                      Connected Devices ({connectedDevices.length}):
+                    <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      Connected Devices ({connectedDevices.length})
                     </p>
                     {connectedDevices.length === 0 ? (
-                      <p className="text-xs text-slate-500">Sign in to auto-link your devices.</p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Sign in or enter a pairing code to link Laptop &amp; Phone.
+                      </p>
                     ) : (
                       <div className="space-y-1">
                         {connectedDevices.map((d) => (
                           <div
                             key={d.deviceId}
-                            className="flex items-center justify-between text-xs px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
+                            className="flex items-center justify-between gap-2 text-xs px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
                           >
                             <span className="font-medium text-slate-800 dark:text-slate-200 truncate">
-                              {d.deviceName} {d.deviceId === selfDeviceId ? '(This device)' : ''}
+                              {d.deviceName}
+                              {d.deviceId === selfDeviceId ? ' (This device)' : ''}
                             </span>
-                            <span className="text-[10px] font-mono text-blue-600 dark:text-blue-400">
+                            <span className="text-[10px] font-mono text-blue-600 dark:text-blue-400 whitespace-nowrap shrink-0">
                               {d.role}
                             </span>
                           </div>
@@ -1596,54 +2007,78 @@ export function UltronAssistantWorkspace() {
                   </div>
                 </div>
 
-                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2.5">
-                  <div className="flex items-center justify-between">
+                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5">
                       <KeyRound className="w-3.5 h-3.5 text-blue-600" />
-                      <span>Agent Pairing Code</span>
+                      <span>Bridge Pairing Code &amp; Phone QR</span>
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => void generatePairingCode()}
-                      className="px-3 py-1 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-[11px] font-semibold"
-                    >
-                      Generate Code
-                    </button>
-                  </div>
-                  {pairingCode ? (
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-900 text-white font-mono text-sm font-bold tracking-widest">
-                        <span>{pairingCode}</span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {pairingCode && (
                         <button
                           type="button"
-                          onClick={() => {
-                            void navigator.clipboard.writeText(
-                              `python ultron_windows_daemon.py --bridge ${bridgeWsFullUrl} --code ${pairingCode}`
-                            );
-                            setCopiedCode(true);
-                            setTimeout(() => setCopiedCode(false), 1600);
-                          }}
-                          className="text-[11px] font-sans font-semibold text-blue-400 hover:underline"
+                          onClick={() => void generatePairingCode(true)}
+                          className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold whitespace-nowrap"
                         >
-                          {copiedCode ? 'Copied Command' : 'Copy Run Command'}
+                          Rotate
                         </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void generatePairingCode(false)}
+                        className="px-3 py-1 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-[11px] font-semibold whitespace-nowrap"
+                      >
+                        {pairingCode ? 'Active Code' : 'Generate Code'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {pairingCode ? (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center gap-3">
+                        {bridgeQrDataUrl && (
+                          <img
+                            src={bridgeQrDataUrl}
+                            alt={`QR link for pairing code ${pairingCode}`}
+                            className="w-20 h-20 rounded-lg border border-slate-200 dark:border-slate-700 bg-white p-1 shrink-0"
+                          />
+                        )}
+                        <div className="flex-1 min-w-0 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-900 text-white font-mono tabular-nums text-sm font-bold tracking-widest">
+                            <span>{pairingCode}</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void navigator.clipboard.writeText(pairingCode);
+                                setCopiedCode(true);
+                                setTimeout(() => setCopiedCode(false), 1600);
+                              }}
+                              className="text-[11px] font-sans font-semibold text-blue-400 hover:underline whitespace-nowrap"
+                            >
+                              {copiedCode ? 'Copied' : 'Copy Code'}
+                            </button>
+                          </div>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                            Scan QR with your Phone camera to open M2M paired, or run the daemon below:
+                          </p>
+                        </div>
                       </div>
-                      <p className="text-[11px] text-slate-500 font-mono break-all">
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 font-mono break-all px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                         python ultron_windows_daemon.py --bridge {bridgeWsFullUrl} --code {pairingCode}
                       </p>
                     </div>
                   ) : (
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Generate a code to pair your Always-On Windows Daemon or Android Foreground Service.
+                      Generate a 24h pairing code to link your Android phone browser, Python + ADB laptop agent, or Android companion service.
                     </p>
                   )}
 
                   {/* Quick Remote Phone Controls */}
                   <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
                     <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1.5">
-                      Quick Phone Touch &amp; App Actions (via ADB / Bridge):
+                      Quick Phone Touch &amp; Navigation (ADB / Bridge)
                     </p>
-                    <div className="grid grid-cols-2 gap-1.5">
+                    <div className="grid grid-cols-3 gap-1.5">
                       {[
                         {
                           label: 'Open WhatsApp',
@@ -1651,18 +2086,31 @@ export function UltronAssistantWorkspace() {
                           cmd: 'Hey ULTRON, open WhatsApp on my phone',
                         },
                         {
-                          label: 'Read Phone Screen',
+                          label: 'Read Screen',
                           payload: { action: 'phone_read_screen' },
                           cmd: 'Hey ULTRON, read my phone screen',
                         },
                         {
-                          label: 'Swipe Up Phone',
+                          label: 'Swipe Up',
                           payload: { action: 'phone_swipe', direction: 'up' },
                           cmd: 'Hey ULTRON, swipe up on my phone',
                         },
                         {
-                          label: 'Ping Paired Phone',
-                          payload: { action: 'speak', text: 'Boss, your Laptop and Phone are connected via ULTRON Bridge.' },
+                          label: 'Home Key',
+                          payload: { action: 'phone_keyevent', key: 'home' },
+                          cmd: 'Hey ULTRON, press home on my phone',
+                        },
+                        {
+                          label: 'Back Key',
+                          payload: { action: 'phone_keyevent', key: 'back' },
+                          cmd: 'Hey ULTRON, press back on my phone',
+                        },
+                        {
+                          label: 'Ping Phone',
+                          payload: {
+                            action: 'speak',
+                            text: 'Boss, your Laptop and Phone are connected via ULTRON Bridge.',
+                          },
                           cmd: 'Hey ULTRON, test my phone connection',
                         },
                       ].map((btn) => (
@@ -1670,13 +2118,225 @@ export function UltronAssistantWorkspace() {
                           key={btn.label}
                           type="button"
                           onClick={() => triggerPhoneAction(btn.payload, btn.cmd)}
-                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-medium hover:border-blue-500 text-left truncate"
+                          className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-medium hover:border-blue-500 text-left truncate text-slate-800 dark:text-slate-200"
                         >
                           {btn.label}
                         </button>
                       ))}
                     </div>
                   </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Android Wireless Debugging (ADB Pair Code + Wi-Fi Connect) Studio */}
+            <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <Terminal className="w-5 h-5 text-blue-600" />
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Android Wireless Debugging (ADB Pair Code &amp; Wi-Fi Bridge)
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Pair your Android phone (Android 11+) and laptop over the same Wi-Fi without a USB cable.
+                    </p>
+                  </div>
+                </div>
+                <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                  {desktopStatus === 'connected'
+                    ? 'Local Agent Linked'
+                    : connectedDevices.some((d) => d.role === 'desktop-agent')
+                      ? 'Cloud ADB Agent Linked'
+                      : 'Command & Script Ready'}
+                </span>
+              </div>
+
+              <div className="grid sm:grid-cols-4 gap-3">
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                    Phone Wi-Fi IP
+                  </label>
+                  <input
+                    type="text"
+                    value={adbPhoneIp}
+                    onChange={(e) => setAdbPhoneIp(e.target.value)}
+                    placeholder="192.168.1.25"
+                    className={`w-full px-3 py-2 rounded-lg border bg-slate-50 dark:bg-slate-950 text-xs font-mono tabular-nums text-slate-900 dark:text-white ${
+                      isIpv4Valid
+                        ? 'border-slate-300 dark:border-slate-700'
+                        : 'border-amber-500'
+                    }`}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                    Pairing Port
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={adbPairPort}
+                    onChange={(e) => setAdbPairPort(e.target.value.replace(/\D/g, '').slice(0, 5))}
+                    placeholder="37123"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                    6-Digit Pairing Code
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={adbPairCode}
+                    onChange={(e) => setAdbPairCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="482910"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-mono tabular-nums tracking-widest text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                    Debug Connect Port
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={adbConnectPort}
+                    onChange={(e) => setAdbConnectPort(e.target.value.replace(/\D/g, '').slice(0, 5))}
+                    placeholder="5555"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!isIpv4Valid || !isPairPortValid || !isPairCodeValid}
+                  onClick={() =>
+                    triggerAdbAction(
+                      {
+                        action: 'adb_pair',
+                        ip: cleanPhoneIp,
+                        pairPort: Number(cleanPairPort),
+                        pairCode: adbPairCode.replace(/\D/g, ''),
+                      },
+                      `Sent ADB wireless pair for ${cleanPhoneIp}:${cleanPairPort}`
+                    )
+                  }
+                  className="px-3.5 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold disabled:opacity-40 whitespace-nowrap"
+                >
+                  Pair via Agent
+                </button>
+                <button
+                  type="button"
+                  disabled={!isIpv4Valid || !isConnectPortValid}
+                  onClick={() =>
+                    triggerAdbAction(
+                      {
+                        action: 'adb_connect',
+                        ip: cleanPhoneIp,
+                        connectPort: Number(cleanConnectPort),
+                      },
+                      `Sent ADB wireless connect for ${cleanPhoneIp}:${cleanConnectPort}`
+                    )
+                  }
+                  className="px-3.5 py-2 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold disabled:opacity-40 whitespace-nowrap"
+                >
+                  Connect via Agent
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerAdbAction({ action: 'adb_devices' }, 'Requested live ADB device list')
+                  }
+                  className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  Check ADB Devices
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerAdbAction(
+                      { action: 'adb_tcpip', connectPort: Number(cleanConnectPort) || 5555 },
+                      'Enabled USB-to-Wi-Fi ADB port'
+                    )
+                  }
+                  className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  Enable USB TCP/IP :5555
+                </button>
+              </div>
+
+              {adbNotice && (
+                <p className="text-xs text-blue-700 dark:text-blue-300 bg-blue-50/60 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900/60 rounded-lg px-3 py-2">
+                  {adbNotice}
+                </p>
+              )}
+
+              <div className="grid md:grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                      Generated ADB Wireless Commands
+                    </span>
+                    <div className="flex items-center gap-2.5 text-[11px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(generatedAdbCommands);
+                          setCopiedAdbCmds(true);
+                          setTimeout(() => setCopiedAdbCmds(false), 1600);
+                        }}
+                        className="text-blue-700 dark:text-blue-400 hover:underline whitespace-nowrap"
+                      >
+                        {copiedAdbCmds ? 'Copied' : 'Copy Commands'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          downloadTextFile('ultron_adb_wireless_pair.bat', windowsAdbBatchScript)
+                        }
+                        className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-300 hover:underline whitespace-nowrap"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>Windows .bat</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          downloadTextFile('ultron_adb_wireless_pair.sh', unixAdbShellScript)
+                        }
+                        className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-300 hover:underline whitespace-nowrap"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>Mac/Linux .sh</span>
+                      </button>
+                    </div>
+                  </div>
+                  <pre className="p-3 rounded-lg bg-slate-950 text-slate-100 text-[11px] font-mono tabular-nums overflow-x-auto leading-relaxed">
+                    {generatedAdbCommands}
+                  </pre>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                    On Phone: Settings -&gt; Developer options -&gt; Wireless debugging -&gt; tap &quot;Pair device with pairing code&quot; for Pairing Port &amp; 6-digit code, then use the main IP &amp; Port to connect.
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">
+                      Live ADB Output &amp; Devices
+                    </span>
+                    <span className="font-mono text-slate-500">
+                      {adbBridgeState.updatedAt ? `Updated ${adbBridgeState.updatedAt}` : 'Waiting for agent'}
+                    </span>
+                  </div>
+                  <pre className="p-3 rounded-lg bg-slate-950 text-emerald-300 text-[11px] font-mono overflow-x-auto min-h-[112px] max-h-40 whitespace-pre-wrap">
+                    {adbBridgeState.lastOutput ||
+                      adbBridgeState.devicesRaw ||
+                      'No live ADB output yet. Start ultron_windows_daemon.py on your laptop and click "Check ADB Devices" or run the .bat/.sh script.'}
+                  </pre>
                 </div>
               </div>
             </div>

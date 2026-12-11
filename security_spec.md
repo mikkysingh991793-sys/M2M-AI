@@ -9,6 +9,7 @@
 6. **PII & Admin Isolation**: `/contactMessages` is write-only for visitors (with strict field/length validation) and readable only by verified admins.
 7. **API Key Metadata Isolation & Plan Parity**: `/apiKeys/{keyId}` stores only key hashes (`keyHash`) and prefixes (`keyPrefix`) — never raw secrets — and users can only create keys matching their verified `/users/{uid}` `plan` and `dailyLimit`, and can only transition `status` from `'active'` to `'revoked'`.
 8. **Autopay Integrity**: Subscription owners may pause/resume Autopay (`autopayEnabled`, `autopayStatus` in `['active', 'paused']`) only on `'active'` paid subscriptions, and cannot modify `amount`, `plan`, or `status` outside cancelation.
+9. **PCI-Safe Receiving Card Metadata**: `/merchantSettings/public` may store only masked card settlement metadata (`receivingCardLast4` matching `^$|^[0-9]{4}$`, holder, bank, type, network, optional expiry, settlement alias) managed solely by verified admins; full card numbers (PAN) and CVV fields are forbidden.
 
 ## 2. The "Dirty Dozen" Malicious Payloads
 1. **Self-Admin Registration**: `setDoc('/users/attacker1', { ..., role: 'admin', plan: 'enterprise' })` -> **DENIED**
@@ -27,4 +28,5 @@
 14. **Revoked API Key Reactivation**: User updates `/apiKeys/k1` from `status: 'revoked'` back to `'active'` -> **DENIED**
 15. **Blanket API Key Scraping**: User calls `getDocs('/apiKeys')` without `where('userId', '==', uid)` -> **DENIED**
 16. **Autopay Amount Tampering**: User pauses Autopay while simultaneously mutating `amount` from `299` to `1` -> **DENIED**
-
+17. **Full Card PAN / CVV Injection**: Admin or attacker writes undocumented `fullCardNumber` or `receivingCardLast4: '4111111111111111'` to `/merchantSettings/public` -> **DENIED**
+18. **Non-Admin Merchant Payout Hijack**: Non-admin user writes `/merchantSettings/public` to redirect UPI/card settlement handles -> **DENIED**

@@ -12,7 +12,7 @@ export interface AiToolDefinition {
     | 'writing'
     | 'image'
     | 'video'
-    | 'coding'
+    | 'music'
     | 'business'
     | 'excel'
     | 'study'
@@ -104,14 +104,14 @@ export const AI_TOOLS: AiToolDefinition[] = [
     category: 'creative',
     categoryLabel: 'Creative & Media',
     engineStatus: 'active',
-    engineLabel: 'Free Image Studio Active',
+    engineLabel: 'HD Photo, xAI & Free Vector Active',
     description:
-      'Free AI image studio to generate custom multi-layered illustrations, posters, scenes, and icons with instant high-res PNG and SVG downloads plus visual prompt blueprints.',
-    placeholder: 'Describe the visual scene, subject, colors, lighting, and style you want to create...',
+      'Generate photorealistic scenes, cinematic wallpapers, watercolor paintings, die-cut transparent stickers, and editable SVG illustrations via Gemini Image, xAI Grok Image, and M2M Free Vector Studio.',
+    placeholder: 'Describe the photo, wallpaper, character scene, or sticker you want to generate...',
     starterPrompts: [
+      'Two superheroes climbing the exterior glass facade of a dark skyscraper beneath a bright full moon and blue night clouds, ultra-detailed photorealistic cinema wallpaper',
+      'Astronaut standing on a red Martian ridge gazing at a luminous orbital station rising above dramatic canyons, cinematic 8K concept art.',
       'Futuristic glass architectural studio at golden sunset with warm amber reflections and pine mountains.',
-      'Minimalist matte ceramics product showcase on warm travertine stone with soft sunlight shadows.',
-      'Isometric glowing AI command center desk with holographic globe and sleek dark hardware.',
     ],
     options: [
       {
@@ -123,7 +123,8 @@ export const AI_TOOLS: AiToolDefinition[] = [
         key: 'style',
         label: 'Visual Style',
         choices: [
-          'Photorealistic Vector',
+          'Photorealistic Cinema',
+          'Watercolor & Ink Wash',
           'Editorial Illustration',
           'Architectural Blueprint',
           'Minimalist Poster',
@@ -136,15 +137,15 @@ export const AI_TOOLS: AiToolDefinition[] = [
     id: 'video',
     index: '04',
     name: 'AI Video & YouTube Player',
-    shortName: 'YouTube AI',
+    shortName: 'YouTube & Video AI',
     category: 'creative',
     categoryLabel: 'Video & YouTube',
     engineStatus: 'active',
-    engineLabel: 'YouTube Player & AI Active',
+    engineLabel: 'Free Motion Video & YouTube AI',
     description:
-      'Watch YouTube videos directly inside M2M AI while extracting all video data: full summaries, timestamped chapters, captions, Q&A, MCQs, multilingual audio, and topic search.',
+      'Generate 8–15 second AI videos for free (Free Motion Video Engine + optional Omni 1.2 Flash) OR watch YouTube inside M2M AI with full summaries, chapters, captions, Q&A & MCQs.',
     placeholder:
-      'Paste a YouTube link, ask about the playing video, or search YouTube for any topic...',
+      'Describe an 8–15s AI video scene, paste a YouTube link, or search YouTube...',
     starterPrompts: [
       'Search YouTube for clear beginner-to-advanced Machine Learning full courses with direct watch links.',
       'Summarize the loaded YouTube video with timestamped [MM:SS] chapters, key facts, and final conclusion.',
@@ -187,46 +188,69 @@ export const AI_TOOLS: AiToolDefinition[] = [
     ],
   },
   {
-    id: 'coding',
+    id: 'music',
     index: '05',
-    name: 'AI Coding Assistant',
-    shortName: 'Coding',
-    category: 'engineering',
-    categoryLabel: 'Engineering & Data',
+    name: 'AI Music & Beats Assistant',
+    shortName: 'Music & Beats',
+    category: 'creative',
+    categoryLabel: 'Orchestra, Beats & DJ DAW',
     engineStatus: 'active',
-    engineLabel: 'App Builder & Code Active',
+    engineLabel: 'Full Orchestra & DAW Active',
     description:
-      'Advanced AI coding studio for building complete websites and interactive web applications with live preview & inspectable code, plus debugging, refactoring, and tests.',
+      'Royalty-free full orchestral scores, multi-track synthesizers, drum machines, dual-deck DJ mixing, mix & mastering rack, vocal overdubs, infinite playback & 10-minute WAV song exports inspired by BandLab, Soundtrap, Waveform, Serato Studio, Audacity, Cakewalk Sonar, and n-Track Studio.',
     placeholder:
-      'Describe the website, dashboard, or app you want to build (or paste code to debug/upgrade)...',
+      'Describe the orchestral score, beat, DJ mix, genre, instruments, BPM, or 10-minute song arrangement you want to produce...',
     starterPrompts: [
-      'Build a modern SaaS landing website with hero showcase, interactive monthly/annual pricing cards, FAQ accordion, and dark/light theme toggle.',
-      'Build an interactive personal finance & budget tracker web app with add/delete transactions, category breakdown chart, and live balance summary.',
-      'Build a responsive agency portfolio website with category filtering, project detail modal, and validated contact inquiry form.',
+      'Compose a 10-minute Epic Cinematic Orchestral & Trap Hybrid suite with soaring strings, brass horns, grand piano, choir, timpani, and heavy 808 drops at 110 BPM in D minor.',
+      'Produce an energetic 132 BPM Warehouse Techno & DJ Festival Mix with crisp 909 drums, acid sub bass, supersaw arps, and seamless drop transitions in A minor.',
+      'Build a warm 10-minute Acoustic Jazz & Lo-Fi Neo-Soul song with grand piano chords, electric guitar plucks, mellow upright bass, and dusty boom-bap groove at 84 BPM.',
     ],
     options: [
       {
-        key: 'mode',
-        label: 'Method',
+        key: 'style',
+        label: 'Style / Genre',
         choices: [
-          'Build Website & App (Live Preview)',
-          'Build Android App (APK + Live Preview)',
-          'Advanced Architecture & Code',
-          'Debug & Fix Issue',
-          'Refactor & Optimize',
-          'Write Unit Tests',
+          'Epic Orchestral & Cinematic Score',
+          'Trap / Hip-Hop (Serato 808 Style)',
+          'EDM / House / DJ Festival Mix',
+          'Techno / Acid 909 Rave',
+          'Drum & Bass / Liquid Jungle (174 BPM)',
+          'Lo-Fi Chill & Jazz Neo-Soul',
+          'Punjabi / Bollywood & Dhol Pop',
+          'Afrobeats & Amapiano Log-Drum',
+          'Synthwave 1984 Retrowave',
+          'Rock / Pop Ballad & Acoustic Guitar',
+          'Reggaeton & Latin Percussion',
+          'Classical & Ambient Piano Suite',
         ],
       },
       {
-        key: 'language',
-        label: 'Stack',
+        key: 'key',
+        label: 'Key',
         choices: [
-          'Full Web App (HTML/CSS/JS)',
-          'Android App (APK Project + Mobile UI)',
-          'TypeScript / React',
-          'Node.js / Express',
-          'Python',
-          'SQL',
+          'D minor',
+          'F minor',
+          'A minor',
+          'C minor',
+          'E minor',
+          'G minor',
+          'C major',
+          'G major',
+        ],
+      },
+      {
+        key: 'bpm',
+        label: 'BPM',
+        choices: ['76', '84', '96', '108', '114', '120', '128', '132', '140', '155', '174'],
+      },
+      {
+        key: 'duration',
+        label: 'Arrangement',
+        choices: [
+          '10:00 Full Orchestral / Song Suite',
+          '∞ Infinite Endless DJ / Producer Loop',
+          '05:00 Extended Club / Remix Track',
+          '03:30 Radio Full Song Arrangement',
         ],
       },
     ],
@@ -535,10 +559,10 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlanSpec[] = [
     dailyLimit: 500,
     summary: 'High-volume daily throughput for creators, engineers, and consultants.',
     specs: [
-      '500 AI requests per day (App + Developer API)',
-      'Developer API Keys connected to plan quota',
+      '500 AI requests per day across all tools',
+      'Full AI Music & Beats DAW Studio + WAV export',
       '₹299/mo or ₹2,999/yr (Save ₹589) · Autopay ready',
-      'Priority streaming throughput & Web App Builder',
+      'Priority streaming throughput & Live Research',
       'Exportable transcripts · Cancel anytime',
     ],
     cta: 'Upgrade to Pro',
@@ -552,8 +576,8 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlanSpec[] = [
     dailyLimit: 5000,
     summary: 'Dedicated organizational quotas, role governance, and audit logs.',
     specs: [
-      '5,000 AI requests per day (App + Developer API)',
-      'Multi-key Developer API access & quota telemetry',
+      '5,000 AI requests per day across all tools',
+      'Full AI Music & Beats DAW Studio, Voice & ULTRON',
       'Role-based access & admin console',
       'Detailed usage audit logs & SLA support',
       'Autopay or custom invoice billing',

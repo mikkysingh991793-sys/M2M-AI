@@ -1,6 +1,5 @@
 import {
   Briefcase,
-  Code2,
   Cpu,
   FileSpreadsheet,
   Film,
@@ -10,6 +9,7 @@ import {
   Languages,
   MessageSquare,
   Mic,
+  Music,
   PenTool,
   Share2,
 } from 'lucide-react';
@@ -66,8 +66,8 @@ export function ToolIcon({
       return <ImageIcon className={className} />;
     case 'video':
       return <Film className={className} />;
-    case 'coding':
-      return <Code2 className={className} />;
+    case 'music':
+      return <Music className={className} />;
     case 'business':
       return <Briefcase className={className} />;
     case 'excel':

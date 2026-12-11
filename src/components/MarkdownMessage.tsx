@@ -357,9 +357,9 @@ function MediaShowcaseBlock({ rawJson }: { rawJson: string }) {
             <span>Visual Images &amp; Reference Gallery</span>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-            {images.map((img) => (
+            {images.map((img, idx) => (
               <a
-                key={img.imageUrl}
+                key={`${img.imageUrl}-${idx}`}
                 href={img.sourceUrl || img.imageUrl}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -395,9 +395,9 @@ function MediaShowcaseBlock({ rawJson }: { rawJson: string }) {
             <span>Playable Videos</span>
           </div>
           <div className="grid sm:grid-cols-2 gap-2.5">
-            {videos.map((vid) => (
+            {videos.map((vid, idx) => (
               <div
-                key={vid.videoId}
+                key={`${vid.videoId}-${idx}`}
                 className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden flex flex-col"
               >
                 <button

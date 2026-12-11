@@ -8,6 +8,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -103,20 +104,6 @@ export interface SubscriptionRecord {
   updatedAt?: Timestamp;
 }
 
-export interface ApiKeyRecord {
-  id: string;
-  userId: string;
-  name: string;
-  keyPrefix: string;
-  keyHash: string;
-  plan: PlanTier;
-  dailyLimit: number;
-  status: 'active' | 'revoked';
-  autopayConnected: boolean;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
-}
-
 export interface ContactMessageRecord {
   id: string;
   name: string;
@@ -160,6 +147,13 @@ export interface MerchantSettings {
   bankDetails: string;
   customQrUrl: string;
   autoActivatePayments: boolean;
+  receivingCardHolder?: string;
+  receivingCardBank?: string;
+  receivingCardType?: 'debit' | 'credit' | 'both' | '';
+  receivingCardNetwork?: 'Visa' | 'Mastercard' | 'RuPay' | 'Amex' | 'Other' | '';
+  receivingCardLast4?: string;
+  receivingCardExpiry?: string;
+  receivingCardSettlementAlias?: string;
   updatedAt?: Timestamp;
 }
 
@@ -173,6 +167,13 @@ export const DEFAULT_MERCHANT_SETTINGS: MerchantSettings = {
   bankDetails: '',
   customQrUrl: '',
   autoActivatePayments: true,
+  receivingCardHolder: '',
+  receivingCardBank: '',
+  receivingCardType: '',
+  receivingCardNetwork: '',
+  receivingCardLast4: '',
+  receivingCardExpiry: '',
+  receivingCardSettlementAlias: '',
 };
 
 export const BOOTSTRAP_ADMIN_EMAIL = 'mikkysingh991793@gmail.com';
@@ -267,24 +268,55 @@ export async function updateDisplayName(uid: string, displayName: string): Promi
   }
 }
 
+class QuotaLimitReachedError extends Error {
+  constructor(message = 'Daily usage limit reached for your current plan.') {
+    super(message);
+    this.name = 'QuotaLimitReachedError';
+  }
+}
+
 export async function recordUserUsageIncrement(profile: UserProfile): Promise<void> {
   const path = `users/${profile.uid}`;
+  const ref = doc(db, 'users', profile.uid);
   const today = getTodayUtcDate();
-  const nextRequestsToday =
-    profile.lastRequestDate === today ? profile.requestsToday + 1 : 1;
-
-  if (nextRequestsToday > profile.dailyLimit) {
-    throw new Error('Daily usage limit reached for your current plan.');
-  }
 
   try {
-    await updateDoc(doc(db, 'users', profile.uid), {
-      requestsToday: nextRequestsToday,
-      totalRequests: profile.totalRequests + 1,
-      lastRequestDate: today,
-      updatedAt: serverTimestamp(),
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) {
+        throw new QuotaLimitReachedError('User profile not initialized yet.');
+      }
+      const data = snap.data() as Partial<UserProfile>;
+      const dailyLimit =
+        typeof data.dailyLimit === 'number' && Number.isFinite(data.dailyLimit) && data.dailyLimit >= 1
+          ? Math.trunc(data.dailyLimit)
+          : Math.max(1, Math.trunc(profile.dailyLimit || 25));
+      const currentTotal =
+        typeof data.totalRequests === 'number' && Number.isFinite(data.totalRequests) && data.totalRequests >= 0
+          ? Math.trunc(data.totalRequests)
+          : 0;
+      const currentToday =
+        typeof data.requestsToday === 'number' && Number.isFinite(data.requestsToday) && data.requestsToday >= 0
+          ? Math.trunc(data.requestsToday)
+          : 0;
+      const lastDate = typeof data.lastRequestDate === 'string' ? data.lastRequestDate : '';
+      const nextRequestsToday = lastDate === today ? currentToday + 1 : 1;
+
+      if (nextRequestsToday > dailyLimit) {
+        throw new QuotaLimitReachedError('Daily usage limit reached for your current plan.');
+      }
+
+      tx.update(ref, {
+        requestsToday: nextRequestsToday,
+        totalRequests: Math.min(10000000, currentTotal + 1),
+        lastRequestDate: today,
+        updatedAt: serverTimestamp(),
+      });
     });
   } catch (error) {
+    if (error instanceof QuotaLimitReachedError) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
@@ -448,7 +480,7 @@ const VALID_USAGE_TOOL_IDS = new Set([
   'writing',
   'image',
   'video',
-  'coding',
+  'music',
   'business',
   'excel',
   'study',
@@ -456,6 +488,7 @@ const VALID_USAGE_TOOL_IDS = new Set([
   'social',
   'voice',
   'ultron',
+  'browser',
 ]);
 
 const VALID_USAGE_STATUSES = new Set([
@@ -686,10 +719,27 @@ export function subscribeToMerchantSettings(
   );
 }
 
+const VALID_RECEIVING_CARD_TYPES = new Set(['debit', 'credit', 'both', '']);
+const VALID_RECEIVING_CARD_NETWORKS = new Set(['Visa', 'Mastercard', 'RuPay', 'Amex', 'Other', '']);
+
 export async function adminSaveMerchantSettings(
   input: Omit<MerchantSettings, 'updatedAt'>
 ): Promise<void> {
   const path = 'merchantSettings/public';
+  const rawLast4Digits = (input.receivingCardLast4 || '').replace(/\D/g, '');
+  const cleanLast4 = rawLast4Digits.length >= 4 ? rawLast4Digits.slice(-4) : '';
+  const cleanCardType = VALID_RECEIVING_CARD_TYPES.has(input.receivingCardType || '')
+    ? input.receivingCardType || ''
+    : '';
+  const cleanNetwork = VALID_RECEIVING_CARD_NETWORKS.has(input.receivingCardNetwork || '')
+    ? input.receivingCardNetwork || ''
+    : '';
+  const cleanExpiryDigits = (input.receivingCardExpiry || '').replace(/\D/g, '').slice(0, 4);
+  const cleanExpiry =
+    cleanExpiryDigits.length === 4
+      ? `${cleanExpiryDigits.slice(0, 2)}/${cleanExpiryDigits.slice(2)}`
+      : (input.receivingCardExpiry || '').trim().slice(0, 5);
+
   const payload = {
     merchantName: input.merchantName.trim().slice(0, 120) || 'M2M AI',
     upiId: input.upiId.trim().slice(0, 120),
@@ -700,6 +750,13 @@ export async function adminSaveMerchantSettings(
     bankDetails: input.bankDetails.trim().slice(0, 1000),
     customQrUrl: input.customQrUrl.trim().slice(0, 500),
     autoActivatePayments: Boolean(input.autoActivatePayments),
+    receivingCardHolder: (input.receivingCardHolder || '').trim().slice(0, 120),
+    receivingCardBank: (input.receivingCardBank || '').trim().slice(0, 120),
+    receivingCardType: cleanCardType,
+    receivingCardNetwork: cleanNetwork,
+    receivingCardLast4: cleanLast4,
+    receivingCardExpiry: cleanExpiry,
+    receivingCardSettlementAlias: (input.receivingCardSettlementAlias || '').trim().slice(0, 200),
     updatedAt: serverTimestamp(),
   };
 
@@ -1259,83 +1316,6 @@ export async function clearYoutubeWatchHistory(userId: string): Promise<void> {
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
-  }
-}
-
-// --- Developer API Key Metadata ---
-
-export async function saveApiKeyMetadata(params: {
-  id: string;
-  userId: string;
-  name: string;
-  keyPrefix: string;
-  keyHash: string;
-  plan: PlanTier;
-  dailyLimit: number;
-  autopayConnected: boolean;
-}): Promise<void> {
-  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(params.id) || !params.userId) {
-    throw new Error('Invalid API key metadata identifier.');
-  }
-  const path = `apiKeys/${params.id}`;
-  const cleanName = params.name.replace(/\s+/g, ' ').trim().slice(0, 80) || 'Default API Key';
-  const cleanPrefix = params.keyPrefix.trim().slice(0, 48);
-  const cleanHash = params.keyHash.trim().slice(0, 128);
-  const safeLimit = Math.max(1, Math.min(100000, Math.trunc(params.dailyLimit || 25)));
-
-  try {
-    await setDoc(doc(db, 'apiKeys', params.id), {
-      id: params.id,
-      userId: params.userId,
-      name: cleanName,
-      keyPrefix: cleanPrefix,
-      keyHash: cleanHash,
-      plan: params.plan,
-      dailyLimit: safeLimit,
-      status: 'active',
-      autopayConnected: Boolean(params.autopayConnected),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
-  }
-}
-
-export function subscribeToUserApiKeys(
-  userId: string,
-  onData: (keys: ApiKeyRecord[]) => void
-): Unsubscribe {
-  const path = 'apiKeys';
-  const q = query(
-    collection(db, 'apiKeys'),
-    where('userId', '==', userId),
-    orderBy('createdAt', 'desc'),
-    limit(25)
-  );
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      onData(snapshot.docs.map((d) => d.data() as ApiKeyRecord));
-    },
-    (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
-    }
-  );
-}
-
-export async function revokeApiKeyMetadata(keyId: string): Promise<void> {
-  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(keyId)) {
-    throw new Error('Invalid API key ID.');
-  }
-  const path = `apiKeys/${keyId}`;
-  try {
-    await updateDoc(doc(db, 'apiKeys', keyId), {
-      status: 'revoked',
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 

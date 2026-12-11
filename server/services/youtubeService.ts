@@ -66,7 +66,7 @@ export interface YouTubeHomeCategory {
 export const YOUTUBE_HOME_CATEGORIES: YouTubeHomeCategory[] = [
   { id: 'home', label: 'Home', query: '' },
   { id: 'music', label: 'Music', query: 'official music video trending hits' },
-  { id: 'coding', label: 'Coding & AI', query: 'programming AI software engineering full course' },
+  { id: 'tech', label: 'Tech & AI', query: 'artificial intelligence technology science breakthroughs explained' },
   { id: 'education', label: 'Education', query: 'educational lecture science explained clearly' },
   { id: 'movies', label: 'Movies & Trailers', query: 'official movie trailer 4K' },
   { id: 'gaming', label: 'Gaming', query: 'gaming gameplay highlights walkthrough' },

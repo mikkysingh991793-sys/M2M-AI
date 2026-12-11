@@ -41,8 +41,8 @@ service cloud.firestore {
 
     function isValidToolId(toolId) {
       return toolId in [
-        'chat', 'writing', 'image', 'video', 'coding',
-        'business', 'excel', 'study', 'translation', 'social', 'voice', 'ultron'
+        'chat', 'writing', 'image', 'video', 'music',
+        'business', 'excel', 'study', 'translation', 'social', 'voice', 'ultron', 'browser'
       ];
     }
 
@@ -206,29 +206,6 @@ service cloud.firestore {
       && data.updatedAt is timestamp;
     }
 
-    function isValidApiKeyRecord(data, keyId) {
-      return data.keys().hasAll([
-        'id', 'userId', 'name', 'keyPrefix', 'keyHash', 'plan',
-        'dailyLimit', 'status', 'autopayConnected', 'createdAt', 'updatedAt'
-      ])
-      && data.keys().hasOnly([
-        'id', 'userId', 'name', 'keyPrefix', 'keyHash', 'plan',
-        'dailyLimit', 'status', 'autopayConnected', 'createdAt', 'updatedAt'
-      ])
-      && isValidId(data.id)
-      && data.id == keyId
-      && isValidId(data.userId)
-      && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
-      && data.keyPrefix is string && data.keyPrefix.size() >= 8 && data.keyPrefix.size() <= 48
-      && data.keyHash is string && data.keyHash.size() == 64 && data.keyHash.matches('^[a-fA-F0-9]{64}$')
-      && data.plan in ['free', 'pro', 'enterprise']
-      && data.dailyLimit is int && data.dailyLimit >= 1 && data.dailyLimit <= 100000
-      && data.status in ['active', 'revoked']
-      && data.autopayConnected is bool
-      && data.createdAt is timestamp
-      && data.updatedAt is timestamp;
-    }
-
     function isValidContactMessage(data) {
       return data.keys().hasAll(['name', 'email', 'subject', 'message', 'createdAt'])
       && data.keys().hasOnly(['name', 'email', 'subject', 'message', 'createdAt'])
@@ -254,7 +231,10 @@ service cloud.firestore {
       ])
       && data.keys().hasOnly([
         'merchantName', 'upiId', 'paypalLink', 'wiseLink', 'payoneerHandle',
-        'amazonPayId', 'bankDetails', 'customQrUrl', 'autoActivatePayments', 'updatedAt'
+        'amazonPayId', 'bankDetails', 'customQrUrl', 'autoActivatePayments',
+        'receivingCardHolder', 'receivingCardBank', 'receivingCardType',
+        'receivingCardNetwork', 'receivingCardLast4', 'receivingCardExpiry',
+        'receivingCardSettlementAlias', 'updatedAt'
       ])
       && data.merchantName is string && data.merchantName.size() >= 1 && data.merchantName.size() <= 120
       && data.upiId is string && data.upiId.size() <= 120
@@ -265,6 +245,13 @@ service cloud.firestore {
       && data.bankDetails is string && data.bankDetails.size() <= 1000
       && data.customQrUrl is string && data.customQrUrl.size() <= 500
       && data.autoActivatePayments is bool
+      && (!('receivingCardHolder' in data) || (data.receivingCardHolder is string && data.receivingCardHolder.size() <= 120))
+      && (!('receivingCardBank' in data) || (data.receivingCardBank is string && data.receivingCardBank.size() <= 120))
+      && (!('receivingCardType' in data) || data.receivingCardType in ['', 'debit', 'credit', 'both'])
+      && (!('receivingCardNetwork' in data) || data.receivingCardNetwork in ['', 'Visa', 'Mastercard', 'RuPay', 'Amex', 'Other'])
+      && (!('receivingCardLast4' in data) || (data.receivingCardLast4 is string && data.receivingCardLast4.size() <= 4 && data.receivingCardLast4.matches('^$|^[0-9]{4}$')))
+      && (!('receivingCardExpiry' in data) || (data.receivingCardExpiry is string && data.receivingCardExpiry.size() <= 5))
+      && (!('receivingCardSettlementAlias' in data) || (data.receivingCardSettlementAlias is string && data.receivingCardSettlementAlias.size() <= 200))
       && data.updatedAt is timestamp;
     }
 
@@ -320,7 +307,10 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'plan', 'dailyLimit', 'requestsToday', 'displayName', 'activeSubscriptionId', 'updatedAt'])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'role', 'plan', 'dailyLimit', 'requestsToday', 'totalRequests',
+            'lastRequestDate', 'displayName', 'activeSubscriptionId', 'updatedAt'
+          ])) ||
           (isOwner(userId)
             && incoming().role == existing().role
             && incoming().plan == existing().plan
@@ -336,7 +326,6 @@ service cloud.firestore {
               (incoming().lastRequestDate != existing().lastRequestDate && incoming().requestsToday == 1)
             )
             && incoming().diff(existing()).affectedKeys().hasOnly(['requestsToday', 'totalRequests', 'lastRequestDate', 'updatedAt'])) ||
-          // Self-service atomic plan activation when Admin enabled autoActivatePayments + valid subscription in same batch
           (isOwner(userId)
             && incoming().role == existing().role
             && incoming().plan in ['pro', 'enterprise']
@@ -348,7 +337,6 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/subscriptions/$(incoming().activeSubscriptionId)).data.userId == userId
             && getAfter(/databases/$(database)/documents/subscriptions/$(incoming().activeSubscriptionId)).data.plan == incoming().plan
             && getAfter(/databases/$(database)/documents/subscriptions/$(incoming().activeSubscriptionId)).data.status == 'active') ||
-          // Self-service Cancel Anytime (revert back to Free tier)
           (isOwner(userId)
             && incoming().role == existing().role
             && incoming().plan == 'free'
@@ -361,7 +349,6 @@ service cloud.firestore {
         );
       allow delete: if isValidId(userId) && isAdmin();
 
-      // YouTube Search History Subcollection (Master Gate: owner verified user)
       match /youtubeSearchHistory/{searchId} {
         allow get: if isValidId(userId) && isValidId(searchId) && (isOwner(userId) || isAdmin());
         allow list: if isAdmin() || (isOwner(userId) && existing().userId == request.auth.uid);
@@ -384,7 +371,6 @@ service cloud.firestore {
         allow delete: if isValidId(userId) && isValidId(searchId) && (isOwner(userId) || isAdmin());
       }
 
-      // YouTube Watch History Subcollection (Master Gate: owner verified user)
       match /youtubeWatchHistory/{videoId} {
         allow get: if isValidId(userId) && isValidId(videoId) && (isOwner(userId) || isAdmin());
         allow list: if isAdmin() || (isOwner(userId) && existing().userId == request.auth.uid);
@@ -440,7 +426,6 @@ service cloud.firestore {
         );
       allow delete: if isValidId(conversationId) && (isAdmin() || (isVerifiedUser() && existing().userId == request.auth.uid));
 
-      // Messages subcollection (Master Gate via parent conversation)
       match /messages/{messageId} {
         allow get: if isValidId(conversationId) && isValidId(messageId) && (
           isAdmin() ||
@@ -515,7 +500,6 @@ service cloud.firestore {
             'autopayEnabled', 'autopayStatus', 'autopayMandateRef', 'nextBillingDate',
             'updatedAt'
           ])) ||
-          // Owner Pause / Resume Autopay on active paid plan
           (existing().userId == request.auth.uid
             && existing().status == 'active'
             && existing().plan in ['pro', 'enterprise']
@@ -523,7 +507,6 @@ service cloud.firestore {
             && incoming().autopayEnabled is bool
             && incoming().autopayStatus in ['active', 'paused']
             && incoming().diff(existing()).affectedKeys().hasOnly(['autopayEnabled', 'autopayStatus', 'updatedAt'])) ||
-          // Owner Cancel Anytime action (cannot modify canceled records)
           (existing().userId == request.auth.uid
             && existing().status in ['active', 'pending_payment', 'payment_submitted']
             && incoming().status == 'canceled'
@@ -535,42 +518,6 @@ service cloud.firestore {
             ))
         );
       allow delete: if isValidId(subscriptionId) && isAdmin();
-    }
-
-    // Developer API Key Metadata (hash + prefix only; verified owner & plan-bound)
-    match /apiKeys/{keyId} {
-      allow get: if isValidId(keyId) && (isAdmin() || (isVerifiedUser() && existing().userId == request.auth.uid));
-      allow list: if isAdmin() || (isVerifiedUser() && existing().userId == request.auth.uid);
-      allow create: if isValidId(keyId)
-        && isVerifiedUser()
-        && isValidApiKeyRecord(incoming(), keyId)
-        && incoming().userId == request.auth.uid
-        && incoming().status == 'active'
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && (
-          isAdmin() ||
-          (exists(/databases/$(database)/documents/users/$(request.auth.uid))
-            && incoming().plan == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.plan
-            && incoming().dailyLimit <= get(/databases/$(database)/documents/users/$(request.auth.uid)).data.dailyLimit)
-        );
-      allow update: if isValidId(keyId)
-        && isVerifiedUser()
-        && isValidApiKeyRecord(incoming(), keyId)
-        && incoming().id == existing().id
-        && incoming().userId == existing().userId
-        && incoming().keyPrefix == existing().keyPrefix
-        && incoming().keyHash == existing().keyHash
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (
-          isAdmin() ||
-          (existing().userId == request.auth.uid
-            && existing().status == 'active'
-            && incoming().status == 'revoked'
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
-        );
-      allow delete: if isValidId(keyId) && (isAdmin() || (isVerifiedUser() && existing().userId == request.auth.uid));
     }
 
     // Contact Messages (Write-only for visitors, read-only for admins)

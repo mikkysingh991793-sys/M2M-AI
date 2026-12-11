@@ -1,5 +1,9 @@
 import { ThinkingLevel } from '@google/genai';
-import { getClient, isModelInCooldown } from './geminiService.ts';
+import {
+  getClient,
+  isModelInCooldown,
+  reportModelTransientError,
+} from './geminiService.ts';
 import { fetchTopicVisualMedia } from './mediaSearchService.ts';
 
 export type SearchEngineId = 'google' | 'bing' | 'baidu' | 'yahoo' | 'yandex' | 'naver';
@@ -26,6 +30,14 @@ export interface WikipediaKnowledgePayload {
   }>;
 }
 
+export interface AiOverviewSourceCard {
+  title: string;
+  host: string;
+  url: string;
+  snippet: string;
+  imageUrl?: string;
+}
+
 export interface SearchResponsePayload {
   query: string;
   engine: SearchEngineId;
@@ -33,7 +45,12 @@ export interface SearchResponsePayload {
   directEngineUrl: string;
   aiOverview: {
     summary: string;
+    headlineHighlight?: string;
+    secondaryHeading?: string;
+    secondaryPoints?: string[];
+    expandedDetails?: string;
     sources: Array<{ title: string; uri: string }>;
+    sourceCards?: AiOverviewSourceCard[];
     modeLabel: string;
   } | null;
   wikipedia: WikipediaKnowledgePayload | null;
@@ -54,6 +71,14 @@ export interface SearchResponsePayload {
   }>;
   fetchedAt: string;
 }
+
+export interface LiveWebAiGrounding {
+  contextBlock: string;
+  sources: Array<{ title: string; uri: string }>;
+}
+
+const LIVE_GROUNDING_CACHE = new Map<string, { expiresAt: number; data: LiveWebAiGrounding | null }>();
+const LIVE_GROUNDING_TTL_MS = 90_000;
 
 const ENGINE_META: Record<
   SearchEngineId,
@@ -149,9 +174,13 @@ function unwrapSearchResultUrl(rawUrl: string): string {
   return rawUrl;
 }
 
-async function fetchBingRss(url: string, limit = 12): Promise<SearchWebResultItem[]> {
+async function fetchBingRss(
+  url: string,
+  limit = 12,
+  timeoutMs = 4500
+): Promise<SearchWebResultItem[]> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const resp = await fetch(url, {
       signal: controller.signal,
@@ -195,6 +224,156 @@ async function fetchBingRss(url: string, limit = 12): Promise<SearchWebResultIte
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function fetchWikipediaSummaryLite(query: string): Promise<{
+  title: string;
+  description: string;
+  extract: string;
+  url: string;
+} | null> {
+  const headers = {
+    'User-Agent': 'M2MAI-Browser/1.0 (+https://en.wikipedia.org)',
+    Accept: 'application/json',
+  };
+  try {
+    const searchUrl =
+      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}` +
+      `&srlimit=2&format=json&utf8=1`;
+    const searchResp = await fetch(searchUrl, {
+      signal: AbortSignal.timeout(2000),
+      headers,
+    });
+    if (!searchResp.ok) return null;
+    const searchJson = (await searchResp.json()) as {
+      query?: { search?: Array<{ title?: string; snippet?: string }> };
+    };
+    const topTitle = searchJson.query?.search?.[0]?.title;
+    if (!topTitle) return null;
+
+    const encodedSlug = encodeURIComponent(topTitle.replace(/\s+/g, '_'));
+    const sumResp = await fetch(
+      `https://en.wikipedia.org/api/rest_v1/page/summary/${encodedSlug}`,
+      { signal: AbortSignal.timeout(1800), headers }
+    );
+    if (!sumResp.ok) {
+      return {
+        title: topTitle,
+        description: '',
+        extract: decodeXmlEntities(searchJson.query?.search?.[0]?.snippet || ''),
+        url: `https://en.wikipedia.org/wiki/${encodedSlug}`,
+      };
+    }
+    const sj = (await sumResp.json()) as {
+      title?: string;
+      description?: string;
+      extract?: string;
+      content_urls?: { desktop?: { page?: string } };
+    };
+    return {
+      title: sj.title || topTitle,
+      description: sj.description || '',
+      extract: (sj.extract || '').slice(0, 700),
+      url:
+        sj.content_urls?.desktop?.page && isSafeHttpUrl(sj.content_urls.desktop.page)
+          ? sj.content_urls.desktop.page
+          : `https://en.wikipedia.org/wiki/${encodedSlug}`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function cleanQueryForLiveSearch(rawPrompt: string): string {
+  return rawPrompt
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 140);
+}
+
+export async function fetchLiveWebContextForAi(
+  rawQuery: string
+): Promise<LiveWebAiGrounding | null> {
+  const query = cleanQueryForLiveSearch(rawQuery);
+  if (query.length < 3) return null;
+
+  const cacheKey = query.toLowerCase();
+  const cached = LIVE_GROUNDING_CACHE.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+
+  const [wiki, webRss, newsRss] = await Promise.all([
+    fetchWikipediaSummaryLite(query),
+    fetchBingRss(`https://www.bing.com/search?format=rss&q=${encodeURIComponent(query)}`, 8, 2400),
+    fetchBingRss(
+      `https://www.bing.com/news/search?format=rss&q=${encodeURIComponent(query)}`,
+      5,
+      2400
+    ),
+  ]);
+
+  const lines: string[] = [];
+  const sourcesMap = new Map<string, { title: string; uri: string }>();
+
+  if (newsRss.length > 0) {
+    lines.push('Latest Live News:');
+    for (const item of newsRss.slice(0, 4)) {
+      lines.push(
+        `- ${item.title} (${item.displayHost}${item.publishedAt ? `, ${item.publishedAt}` : ''}): ${item.snippet.slice(0, 220)}`
+      );
+      if (!sourcesMap.has(item.url) && sourcesMap.size < 8) {
+        sourcesMap.set(item.url, {
+          title: `${item.title.slice(0, 64)} (${item.displayHost})`,
+          uri: item.url,
+        });
+      }
+    }
+  }
+
+  if (webRss.length > 0) {
+    lines.push('Live Web Results:');
+    for (const item of webRss.slice(0, 6)) {
+      lines.push(
+        `- ${item.title} (${item.displayHost}): ${item.snippet.slice(0, 240)} [${item.url}]`
+      );
+      if (!sourcesMap.has(item.url) && sourcesMap.size < 8) {
+        sourcesMap.set(item.url, {
+          title: `${item.title.slice(0, 64)} (${item.displayHost})`,
+          uri: item.url,
+        });
+      }
+    }
+  }
+
+  if (wiki?.extract) {
+    lines.push(
+      `Wikipedia Reference (${wiki.title}${wiki.description ? ` — ${wiki.description}` : ''}): ${wiki.extract}`
+    );
+    if (!sourcesMap.has(wiki.url) && sourcesMap.size < 8) {
+      sourcesMap.set(wiki.url, { title: `Wikipedia · ${wiki.title}`, uri: wiki.url });
+    }
+  }
+
+  const data: LiveWebAiGrounding | null =
+    lines.length > 0
+      ? {
+          contextBlock: lines.join('\n'),
+          sources: Array.from(sourcesMap.values()),
+        }
+      : null;
+
+  if (LIVE_GROUNDING_CACHE.size > 60) {
+    const firstKey = LIVE_GROUNDING_CACHE.keys().next().value;
+    if (firstKey) LIVE_GROUNDING_CACHE.delete(firstKey);
+  }
+  LIVE_GROUNDING_CACHE.set(cacheKey, {
+    expiresAt: Date.now() + LIVE_GROUNDING_TTL_MS,
+    data,
+  });
+
+  return data;
 }
 
 async function fetchWikipediaKnowledge(query: string): Promise<WikipediaKnowledgePayload | null> {
@@ -321,46 +500,200 @@ async function fetchWikipediaKnowledge(query: string): Promise<WikipediaKnowledg
   }
 }
 
+function buildOverviewSourceCards(params: {
+  wikipedia: WikipediaKnowledgePayload | null;
+  webResults: SearchWebResultItem[];
+  newsResults: SearchWebResultItem[];
+  images: Array<{ title: string; imageUrl: string; sourceUrl: string; sourceName: string }>;
+  extraSources?: Array<{ title: string; uri: string }>;
+}): AiOverviewSourceCard[] {
+  const { wikipedia, webResults, newsResults, images, extraSources = [] } = params;
+  const seen = new Set<string>();
+  const cards: AiOverviewSourceCard[] = [];
+  const candidates: Array<{ title: string; url: string; host: string; snippet: string; imageUrl?: string }> = [];
+
+  for (const news of newsResults.slice(0, 3)) {
+    candidates.push({
+      title: news.title,
+      url: news.url,
+      host: news.displayHost || safeDisplayHost(news.url),
+      snippet: news.snippet || `${news.title} (${news.displayHost})`,
+    });
+  }
+  for (const web of webResults.slice(0, 5)) {
+    candidates.push({
+      title: web.title,
+      url: web.url,
+      host: web.displayHost || safeDisplayHost(web.url),
+      snippet: web.snippet || `${web.title} — ${web.displayHost}`,
+    });
+  }
+  if (wikipedia) {
+    candidates.push({
+      title: `${wikipedia.title} — Wikipedia`,
+      url: wikipedia.url,
+      host: 'en.wikipedia.org',
+      snippet: wikipedia.extract,
+      imageUrl: wikipedia.thumbnailUrl || images[0]?.imageUrl,
+    });
+  }
+  for (const src of extraSources) {
+    if (isSafeHttpUrl(src.uri)) {
+      candidates.push({
+        title: src.title,
+        url: src.uri,
+        host: safeDisplayHost(src.uri),
+        snippet: `Verified web source from ${safeDisplayHost(src.uri)}`,
+      });
+    }
+  }
+
+  const usedImages = new Set<string>();
+  let imgCursor = 0;
+  for (let i = 0; i < candidates.length && cards.length < 4; i++) {
+    const c = candidates[i];
+    if (!c.url || seen.has(c.url)) continue;
+    seen.add(c.url);
+    let pickedImg = c.imageUrl;
+    if (!pickedImg && imgCursor < images.length) {
+      while (imgCursor < images.length && usedImages.has(images[imgCursor].imageUrl)) {
+        imgCursor += 1;
+      }
+      if (imgCursor < images.length) {
+        pickedImg = images[imgCursor].imageUrl;
+        imgCursor += 1;
+      }
+    }
+    if (pickedImg) usedImages.add(pickedImg);
+    cards.push({
+      title: c.title.slice(0, 120),
+      host: c.host || safeDisplayHost(c.url) || 'web',
+      url: c.url,
+      snippet: c.snippet.slice(0, 220),
+      imageUrl: pickedImg,
+    });
+  }
+
+  return cards;
+}
+
+function parseStructuredAiOverviewText(rawText: string, query: string): {
+  headlineHighlight?: string;
+  summary: string;
+  secondaryHeading?: string;
+  secondaryPoints?: string[];
+  expandedDetails?: string;
+} {
+  const normalized = rawText.replace(/\r\n/g, '\n').trim();
+  const extractBlock = (tag: string): string => {
+    const regex = new RegExp(`\\[${tag}\\]\\s*([\\s\\S]*?)(?=\\n\\[[A-Z0-9_]+\\]|$)`, 'i');
+    const match = normalized.match(regex);
+    return match ? match[1].trim() : '';
+  };
+
+  const taggedEntity = extractBlock('ENTITY');
+  const taggedSummary = extractBlock('SUMMARY');
+  const taggedSecondTitle = extractBlock('SECOND_HEADING');
+  const taggedSecondBody = extractBlock('SECOND_POINTS');
+  const taggedMore = extractBlock('MORE_DETAILS');
+
+  if (taggedSummary) {
+    const secondaryPoints = taggedSecondBody
+      ? taggedSecondBody
+          .split('\n')
+          .map((line) => line.replace(/^[-•*]\s*/, '').trim())
+          .filter(Boolean)
+          .slice(0, 4)
+      : undefined;
+
+    return {
+      headlineHighlight: taggedEntity || undefined,
+      summary: taggedSummary,
+      secondaryHeading: taggedSecondTitle || undefined,
+      secondaryPoints: secondaryPoints && secondaryPoints.length > 0 ? secondaryPoints : undefined,
+      expandedDetails: taggedMore || undefined,
+    };
+  }
+
+  // Graceful prose fallback if model omitted section tags
+  const paragraphs = normalized.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+  const firstBold = normalized.match(/\*\*([^*]{2,60})\*\*/)?.[1];
+  const summary = paragraphs.slice(0, 2).join('\n\n') || normalized;
+  const rest = paragraphs.slice(2);
+  return {
+    headlineHighlight: firstBold || (query.length <= 40 ? undefined : undefined),
+    summary,
+    secondaryHeading: rest.length > 0 ? 'Key Details & 2026–2027 Context' : undefined,
+    secondaryPoints: rest.length > 0 ? [rest[0].replace(/^[-•*]\s*/, '')] : undefined,
+    expandedDetails: rest.length > 1 ? rest.slice(1).join('\n\n') : undefined,
+  };
+}
+
+function isTimeSensitiveOrLiveQuery(query: string): boolean {
+  return /\b(2025|2026|2027|latest|current|today|now|richest|worth|net worth|price|stock|rate|winner|score|champion|president|prime minister|ceo|news|weather|election|world cup|ipl|release|upcoming|ranking|top 10|who is|kaun)\b/i.test(
+    query
+  );
+}
+
 function buildLiveGroundedFallbackSummary(params: {
   query: string;
   wikipedia: WikipediaKnowledgePayload | null;
   webResults: SearchWebResultItem[];
   newsResults: SearchWebResultItem[];
-}): { summary: string; sources: Array<{ title: string; uri: string }>; modeLabel: string } | null {
-  const { query, wikipedia, webResults, newsResults } = params;
+  images: Array<{ title: string; imageUrl: string; sourceUrl: string; sourceName: string }>;
+}): SearchResponsePayload['aiOverview'] {
+  const { query, wikipedia, webResults, newsResults, images } = params;
   const bullets: string[] = [];
   const sourcesMap = new Map<string, { title: string; uri: string }>();
 
-  if (wikipedia?.extract) {
-    bullets.push(
-      `Wikipedia (${wikipedia.title}${wikipedia.description ? ` — ${wikipedia.description}` : ''}): ${wikipedia.extract}`
-    );
-    sourcesMap.set(wikipedia.url, { title: `Wikipedia · ${wikipedia.title}`, uri: wikipedia.url });
-  }
-
   for (const news of newsResults.slice(0, 3)) {
     const line = news.snippet ? `${news.title} — ${news.snippet}` : news.title;
-    bullets.push(`Latest News (${news.displayHost}): ${line}`);
+    bullets.push(`${line} (${news.displayHost})`);
     if (!sourcesMap.has(news.url)) {
       sourcesMap.set(news.url, { title: news.displayHost || news.title, uri: news.url });
     }
   }
 
-  for (const web of webResults.slice(0, 3)) {
+  if (wikipedia?.extract) {
+    bullets.unshift(
+      `${wikipedia.title}${wikipedia.description ? ` (${wikipedia.description})` : ''}: ${wikipedia.extract}`
+    );
+    sourcesMap.set(wikipedia.url, { title: `Wikipedia · ${wikipedia.title}`, uri: wikipedia.url });
+  }
+
+  for (const web of webResults.slice(0, 4)) {
     if (!sourcesMap.has(web.url)) {
       sourcesMap.set(web.url, { title: web.displayHost || web.title, uri: web.url });
     }
     if (bullets.length < 4 && web.snippet) {
-      bullets.push(`${web.title} (${web.displayHost}): ${web.snippet}`);
+      bullets.push(`${web.title}: ${web.snippet}`);
     }
   }
 
   if (bullets.length === 0) return null;
 
+  const sources = Array.from(sourcesMap.values()).slice(0, 8);
+  const sourceCards = buildOverviewSourceCards({
+    wikipedia,
+    webResults,
+    newsResults,
+    images,
+    extraSources: sources,
+  });
+
   return {
-    summary: `Live grounded results for "${query}":\n\n• ${bullets.join('\n\n• ')}`,
-    sources: Array.from(sourcesMap.values()).slice(0, 8),
-    modeLabel: 'Live Web + Wikipedia Synthesis',
+    headlineHighlight: wikipedia?.title || undefined,
+    summary: bullets.slice(0, 2).join('\n\n'),
+    secondaryHeading: bullets.length > 2 ? 'Additional Live Findings' : undefined,
+    secondaryPoints: bullets.length > 2 ? bullets.slice(2, 4) : undefined,
+    expandedDetails:
+      webResults
+        .slice(0, 4)
+        .map((w) => `• ${w.title} (${w.displayHost}): ${w.snippet}`)
+        .join('\n') || undefined,
+    sources,
+    sourceCards,
+    modeLabel: 'Live Web + Wikipedia Synthesis (2026–2027)',
   };
 }
 
@@ -370,12 +703,9 @@ async function fetchAiSearchOverview(params: {
   wikipedia: WikipediaKnowledgePayload | null;
   webResults: SearchWebResultItem[];
   newsResults: SearchWebResultItem[];
-}): Promise<{
-  summary: string;
-  sources: Array<{ title: string; uri: string }>;
-  modeLabel: string;
-} | null> {
-  const { query, includeSummary, wikipedia, webResults, newsResults } = params;
+  images: Array<{ title: string; imageUrl: string; sourceUrl: string; sourceName: string }>;
+}): Promise<SearchResponsePayload['aiOverview']> {
+  const { query, includeSummary, wikipedia, webResults, newsResults, images } = params;
   if (!includeSummary) return null;
 
   const todayUtc = new Date().toISOString().slice(0, 10);
@@ -385,56 +715,75 @@ async function fetchAiSearchOverview(params: {
       `Wikipedia (${wikipedia.title}): ${wikipedia.extract.slice(0, 900)}`
     );
   }
-  newsResults.slice(0, 4).forEach((n, idx) => {
+  newsResults.slice(0, 5).forEach((n, idx) => {
     contextLines.push(
       `News ${idx + 1} (${n.displayHost}${n.publishedAt ? `, ${n.publishedAt}` : ''}): ${n.title} — ${n.snippet}`
     );
   });
-  webResults.slice(0, 5).forEach((w, idx) => {
+  webResults.slice(0, 6).forEach((w, idx) => {
     contextLines.push(`Web ${idx + 1} (${w.displayHost}): ${w.title} — ${w.snippet}`);
   });
 
-  const groundedContextBlock = contextLines.length > 0
-    ? `\n\nVerified live web & Wikipedia context:\n${contextLines.join('\n')}`
-    : '';
+  const groundedContextBlock =
+    contextLines.length > 0
+      ? `\n\nLive retrieved web, news & Wikipedia snippets (${todayUtc}):\n${contextLines.join('\n')}`
+      : '';
 
-  const attemptConfigs: Array<{ model: string; useGoogleSearchTool: boolean }> = [
-    { model: 'gemini-4-hydrogen', useGoogleSearchTool: true },
-    { model: 'gemini-3.1-flash-lite', useGoogleSearchTool: false },
-  ];
+  const prioritizeGoogleGrounding =
+    isTimeSensitiveOrLiveQuery(query) || contextLines.length < 2;
+
+  const attemptConfigs: Array<{ model: string; useGoogleSearchTool: boolean }> =
+    prioritizeGoogleGrounding
+      ? [
+          { model: 'gemini-4-hydrogen', useGoogleSearchTool: true },
+          { model: 'gemini-3.5-flash-lite', useGoogleSearchTool: false },
+          { model: 'gemini-3.1-flash-lite', useGoogleSearchTool: false },
+        ]
+      : [
+          { model: 'gemini-3.5-flash-lite', useGoogleSearchTool: false },
+          { model: 'gemini-4-hydrogen', useGoogleSearchTool: true },
+          { model: 'gemini-3.1-flash-lite', useGoogleSearchTool: false },
+        ];
+
+  const promptText =
+    `Today's date is ${todayUtc} (late 2026). You are powering the Google-style AI Overview for a live web browser.\n` +
+    `Ensure knowledge is completely current through 2026 and accurately covers confirmed 2027 schedules, elections, sports calendars, technology roadmaps, rankings, and economic figures.\n` +
+    `Query: "${query}"\n\n` +
+    `Return your answer using these exact clean section tags (plain text / simple bold markdown allowed, no JSON):\n` +
+    `[ENTITY]\nShort primary name or key figure/subject (e.g. "Elon Musk" or "ICC Cricket World Cup 2027", 1 line)\n` +
+    `[SUMMARY]\n2 concise, accurate paragraphs with exact current figures/dates from live sources (no hype).\n` +
+    `[SECOND_HEADING]\nShort 2-4 word subheading like "Right Behind Him", "Key Highlights", or "2026–2027 Outlook"\n` +
+    `[SECOND_POINTS]\n- 1 to 3 concise bullet facts comparing runner-ups, next steps, or 2027 milestones\n` +
+    `[MORE_DETAILS]\n2-3 deeper factual points or context when the user clicks "Show more".` +
+    groundedContextBlock;
 
   for (const cfg of attemptConfigs) {
     if (isModelInCooldown(cfg.model)) {
       continue;
     }
+    const abortController = new AbortController();
+    const abortTimer = setTimeout(
+      () => abortController.abort(),
+      cfg.useGoogleSearchTool ? 8500 : 5000
+    );
     try {
       const ai = getClient();
-      const response = await Promise.race([
-        ai.models.generateContent({
-          model: cfg.model,
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text:
-                    `Today's date is ${todayUtc}. Answer this user search query clearly, accurately, and up-to-date with concise key facts and bullet points (no fluff, cite concrete dates/stats where verified): "${query}"` +
-                    groundedContextBlock,
-                },
-              ],
-            },
-          ],
-          config: {
-            ...(cfg.useGoogleSearchTool ? { tools: [{ googleSearch: {} }] } : {}),
-            ...(cfg.model === 'gemini-4-hydrogen'
-              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-              : {}),
+      const response = await ai.models.generateContent({
+        model: cfg.model,
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: promptText }],
           },
-        }),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 4500)),
-      ]);
-
-      if (!response) continue;
+        ],
+        config: {
+          abortSignal: abortController.signal,
+          ...(cfg.useGoogleSearchTool ? { tools: [{ googleSearch: {} }] } : {}),
+          ...(cfg.model === 'gemini-4-hydrogen'
+            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+            : {}),
+        },
+      });
 
       const parts = response.candidates?.[0]?.content?.parts;
       const partText = Array.isArray(parts)
@@ -444,9 +793,10 @@ async function fetchAiSearchOverview(params: {
             .join('')
             .trim()
         : '';
-      const summary = partText || (response.text || '').trim();
-      if (!summary) continue;
+      const rawOutput = partText || (response.text || '').trim();
+      if (!rawOutput) continue;
 
+      const parsed = parseStructuredAiOverviewText(rawOutput, query);
       const sourcesMap = new Map<string, { title: string; uri: string }>();
       const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks;
       if (Array.isArray(chunks)) {
@@ -468,7 +818,7 @@ async function fetchAiSearchOverview(params: {
           uri: wikipedia.url,
         });
       }
-      for (const item of [...newsResults.slice(0, 2), ...webResults.slice(0, 3)]) {
+      for (const item of [...newsResults.slice(0, 3), ...webResults.slice(0, 4)]) {
         if (!sourcesMap.has(item.url) && sourcesMap.size < 8) {
           sourcesMap.set(item.url, {
             title: item.displayHost || item.title,
@@ -477,24 +827,43 @@ async function fetchAiSearchOverview(params: {
         }
       }
 
+      const sources = Array.from(sourcesMap.values()).slice(0, 8);
+      const sourceCards = buildOverviewSourceCards({
+        wikipedia,
+        webResults,
+        newsResults,
+        images,
+        extraSources: sources,
+      });
+
       return {
-        summary,
-        sources: Array.from(sourcesMap.values()).slice(0, 8),
+        summary: parsed.summary,
+        headlineHighlight: parsed.headlineHighlight,
+        secondaryHeading: parsed.secondaryHeading,
+        secondaryPoints: parsed.secondaryPoints,
+        expandedDetails: parsed.expandedDetails,
+        sources,
+        sourceCards,
         modeLabel: cfg.useGoogleSearchTool
-          ? 'Live Gemini Web Grounded'
-          : 'AI + Live Web & Wikipedia',
+          ? 'Live Google Grounded · 2026–2027'
+          : 'AI Overview · Live Web Grounded',
       };
-    } catch {
-      // Fall through cleanly to next model or deterministic live web overview
+    } catch (err) {
+      if (!abortController.signal.aborted) {
+        reportModelTransientError(cfg.model, err);
+      }
+    } finally {
+      clearTimeout(abortTimer);
     }
   }
 
-  // Deterministic live web + Wikipedia fallback so AI Mode always shows accurate live data
+  // Deterministic live web + Wikipedia fallback so AI Overview always shows verified live data
   return buildLiveGroundedFallbackSummary({
     query,
     wikipedia,
     webResults,
     newsResults,
+    images,
   });
 }
 
@@ -506,7 +875,7 @@ export async function runAdvancedBrowserSearch(params: {
   const query = params.query.trim().slice(0, 200);
   const engine = normalizeSearchEngineId(params.engine || 'google');
   const engineInfo = ENGINE_META[engine];
-  const wantAiOverview = Boolean(params.aiMode);
+  const wantAiOverview = params.aiMode !== false;
 
   // Fetch Wikipedia, Bing Web, Bing News, and Visual Media in parallel first
   const [wikipedia, webRss, newsRss, visualMedia] = await Promise.all([
@@ -520,12 +889,25 @@ export async function runAdvancedBrowserSearch(params: {
     }).catch(() => ({ images: [], videos: [] })),
   ]);
 
+  const rawImages = visualMedia.images || [];
+  const images = wikipedia?.thumbnailUrl
+    ? [
+        {
+          title: wikipedia.title,
+          imageUrl: wikipedia.thumbnailUrl,
+          sourceUrl: wikipedia.url,
+          sourceName: 'Wikipedia',
+        },
+        ...rawImages.filter((img) => img.imageUrl !== wikipedia.thumbnailUrl),
+      ].slice(0, 6)
+    : rawImages;
   const aiOverview = await fetchAiSearchOverview({
     query,
     includeSummary: wantAiOverview,
     wikipedia,
     webResults: webRss,
     newsResults: newsRss,
+    images,
   });
 
   const seenUrls = new Set<string>();
@@ -585,7 +967,7 @@ export async function runAdvancedBrowserSearch(params: {
     wikipedia,
     webResults: mergedWeb.slice(0, 16),
     newsResults: newsRss.slice(0, 8),
-    images: visualMedia.images || [],
+    images,
     videos: visualMedia.videos || [],
     fetchedAt: new Date().toISOString(),
   };

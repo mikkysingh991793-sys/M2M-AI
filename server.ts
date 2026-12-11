@@ -6,17 +6,10 @@ import fs from 'node:fs';
 import { createServer as createViteServer } from 'vite';
 import {
   requireAiAccess,
-  requireAiAccessReadOnly,
   requireAuth,
   type AuthenticatedRequest,
 } from './server/middleware/auth.ts';
 import { createRateLimiter } from './server/middleware/rateLimit.ts';
-import {
-  fetchUserPlanFromFirestoreWithIdToken,
-  getApiKeyUsageStatus,
-  mintUserApiKey,
-  revokeUserApiKey,
-} from './server/services/apiKeyService.ts';
 import {
   generateSpeechAudio,
   generateTextResponse,
@@ -55,9 +48,7 @@ import {
   validateAiRequest,
   validateAttachmentsInput,
   validateCheckoutRequest,
-  validateCreateApiKeyRequest,
   validatePluginsInput,
-  validateRevokeApiKeyRequest,
   validateStripeSessionVerificationRequest,
   validateTtsRequest,
 } from './server/validation.ts';
@@ -106,8 +97,8 @@ async function bootstrap() {
     }
   );
 
-  // JSON body limit allowing compressed camera/photo/PDF uploads while staying bounded
-  app.use(express.json({ limit: '6mb' }));
+  // JSON body limit allowing high-res compressed camera/photo/PDF uploads while staying bounded
+  app.use(express.json({ limit: '25mb' }));
 
   const aiRateLimiter = createRateLimiter({
     windowMs: 60 * 1000,
@@ -127,6 +118,7 @@ async function bootstrap() {
       ok: true,
       service: 'M2M AI',
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'),
+      xaiImageConfigured: Boolean(process.env.XAI_API_KEY && process.env.XAI_API_KEY.trim().length > 0),
       timestamp: new Date().toISOString(),
     });
   });
@@ -159,11 +151,13 @@ async function bootstrap() {
           plugins,
           attachments,
         }),
-        fetchTopicVisualMedia({
-          toolId,
-          prompt,
-          forceEnrich: plugins.includes('youtube_media'),
-        }).catch(() => ({ images: [], videos: [] })),
+        toolId === 'music'
+          ? Promise.resolve({ images: [], videos: [] })
+          : fetchTopicVisualMedia({
+              toolId,
+              prompt,
+              forceEnrich: plugins.includes('youtube_media'),
+            }).catch(() => ({ images: [], videos: [] })),
       ]);
       res.json({
         text: result.text,
@@ -214,14 +208,17 @@ async function bootstrap() {
     res.on('close', handleResponseClose);
 
     try {
-      const mediaPromise = fetchTopicVisualMedia({
-        toolId,
-        prompt,
-        forceEnrich: plugins.includes('youtube_media'),
-      }).catch(() => ({
-        images: [],
-        videos: [],
-      }));
+      const mediaPromise =
+        toolId === 'music'
+          ? Promise.resolve({ images: [], videos: [] })
+          : fetchTopicVisualMedia({
+              toolId,
+              prompt,
+              forceEnrich: plugins.includes('youtube_media'),
+            }).catch(() => ({
+              images: [],
+              videos: [],
+            }));
 
       const result = await streamTextResponse({
         toolId,
@@ -328,6 +325,7 @@ async function bootstrap() {
     const body = req.body as {
       prompt?: unknown;
       mode?: unknown;
+      engine?: unknown;
       aspectRatio?: unknown;
       style?: unknown;
       refinePromptOnly?: unknown;
@@ -356,11 +354,19 @@ async function bootstrap() {
       body.mode === 'image'
         ? body.mode
         : 'image';
+    const engine =
+      body.engine === 'gemini_hd' ||
+      body.engine === 'xai_grok' ||
+      body.engine === 'svg_free' ||
+      body.engine === 'auto'
+        ? body.engine
+        : 'auto';
 
     try {
       const status = await handleImageIntegrationRequest({
         prompt: body.prompt.trim(),
         mode,
+        engine,
         aspectRatio: typeof body.aspectRatio === 'string' ? body.aspectRatio : undefined,
         style: typeof body.style === 'string' ? body.style : undefined,
         refinePromptOnly: Boolean(body.refinePromptOnly),
@@ -382,25 +388,42 @@ async function bootstrap() {
     }
   });
 
-  // Separate Video Generation Integration route
-  app.post('/api/ai/video', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
+  // Dedicated AI Video Generation route (Free AI Motion Video + optional gemini-omni-1.2-flash)
+  app.post('/api/ai/video', requireAiAccess, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
     const body = req.body as {
       prompt?: unknown;
       duration?: unknown;
       aspectRatio?: unknown;
+      resolution?: unknown;
+      engine?: unknown;
       generateStoryboardOnly?: unknown;
+      attachments?: unknown;
     };
     if (typeof body?.prompt !== 'string' || body.prompt.trim().length === 0 || body.prompt.length > 2000) {
       res.status(400).json({ error: 'Please provide a video concept (1 to 2,000 characters).' });
       return;
     }
 
+    const attachResult = validateAttachmentsInput(body.attachments);
+    if (!attachResult.ok) {
+      res.status(400).json({ error: attachResult.error });
+      return;
+    }
+
+    const engine =
+      body.engine === 'free_motion' || body.engine === 'gemini_omni' || body.engine === 'auto'
+        ? body.engine
+        : 'auto';
+
     try {
       const status = await handleVideoIntegrationRequest({
         prompt: body.prompt.trim(),
-        duration: typeof body.duration === 'string' ? body.duration : '15s',
+        duration: typeof body.duration === 'string' ? body.duration : '10s',
         aspectRatio: typeof body.aspectRatio === 'string' ? body.aspectRatio : '16:9',
+        resolution: typeof body.resolution === 'string' ? body.resolution : '720p',
+        engine,
         generateStoryboardOnly: Boolean(body.generateStoryboardOnly),
+        attachments: attachResult.attachments,
       });
       res.json(status);
     } catch (error) {
@@ -530,7 +553,10 @@ async function bootstrap() {
 
   // Issue authenticated pairing code for connecting Python Desktop + ADB Phone Agent or mobile devices
   app.post('/api/ultron/pairing-code', requireAuth, aiRateLimiter, (req: AuthenticatedRequest, res) => {
-    const issued = issueUltronPairingCode(req.user!.uid, req.user!.email);
+    const forceNew = Boolean(
+      req.body && typeof req.body === 'object' && (req.body as { fresh?: unknown }).fresh === true
+    );
+    const issued = issueUltronPairingCode(req.user!.uid, req.user!.email, forceNew);
     res.json(issued);
   });
 
@@ -609,125 +635,10 @@ async function bootstrap() {
     }
   );
 
-  // Create signed M2M API Key connected to the caller's verified plan & billing status
-  app.post('/api/keys', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
-    const validation = validateCreateApiKeyRequest(req.body);
-    if (!validation.ok) {
-      res.status(400).json({ error: validation.error });
-      return;
-    }
 
-    try {
-      const userPlan = await fetchUserPlanFromFirestoreWithIdToken(
-        req.rawIdToken || '',
-        req.user!.uid
-      );
-      const minted = mintUserApiKey({
-        uid: req.user!.uid,
-        plan: userPlan.plan,
-        dailyLimit: userPlan.dailyLimit,
-      });
-
-      res.json({
-        keyId: minted.keyId,
-        name: validation.name,
-        apiKey: minted.apiKey,
-        keyPrefix: minted.keyPrefix,
-        keyHash: minted.keyHash,
-        plan: minted.plan,
-        dailyLimit: minted.dailyLimit,
-        autopayConnected:
-          validation.autopayConnected ||
-          (userPlan.plan !== 'free' && Boolean(userPlan.activeSubscriptionId)),
-        issuedAt: minted.issuedAt,
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unable to generate API key.';
-      res.status(500).json({ error: message });
-    }
-  });
-
-  // Revoke an active M2M API Key on server
-  app.post('/api/keys/revoke', requireAuth, aiRateLimiter, (req: AuthenticatedRequest, res) => {
-    const validation = validateRevokeApiKeyRequest(req.body);
-    if (!validation.ok) {
-      res.status(400).json({ error: validation.error });
-      return;
-    }
-    revokeUserApiKey(validation.keyId);
-    res.json({ ok: true, keyId: validation.keyId });
-  });
-
-  // Check API Key plan & quota status without consuming a generation credit
-  app.get('/api/v1/status', requireAiAccessReadOnly, (req: AuthenticatedRequest, res) => {
-    if (req.user?.authType === 'api_key' && req.user.apiKey) {
-      const quota = getApiKeyUsageStatus(req.user.apiKey);
-      res.json({
-        ok: true,
-        authType: 'api_key',
-        keyId: req.user.apiKey.keyId,
-        uid: req.user.uid,
-        plan: req.user.apiKey.plan,
-        quota,
-      });
-      return;
-    }
-
-    res.json({
-      ok: true,
-      authType: 'firebase',
-      uid: req.user?.uid || '',
-      email: req.user?.email || '',
-    });
-  });
-
-  // Developer API REST completion endpoint (supports Authorization: Bearer m2m_live_... or x-api-key)
-  app.post('/api/v1/generate', requireAiAccess, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
-    const rawBody =
-      req.body && typeof req.body === 'object' && !Array.isArray(req.body)
-        ? { toolId: 'coding', ...(req.body as Record<string, unknown>) }
-        : req.body;
-
-    const validation = validateAiRequest(rawBody);
-    if (!validation.ok) {
-      res.status(400).json({ error: validation.error });
-      return;
-    }
-
-    const { toolId, prompt, history, options, researchMode, plugins, attachments } =
-      validation.data;
-    if (toolId === 'image') {
-      res.status(400).json({ error: 'Use /api/ai/image for image generation requests.' });
-      return;
-    }
-
-    try {
-      const result = await generateTextResponse({
-        toolId,
-        prompt,
-        history,
-        options,
-        researchMode,
-        plugins,
-        attachments,
-      });
-      res.json({
-        ok: true,
-        toolId,
-        model: result.model,
-        text: result.text,
-        sources: result.sources,
-        plan: req.user?.apiKey?.plan || 'authenticated',
-        quota: req.user?.apiKey ? getApiKeyUsageStatus(req.user.apiKey) : undefined,
-      });
-    } catch (error) {
-      const statusCode =
-        typeof (error as { statusCode?: unknown })?.statusCode === 'number'
-          ? (error as { statusCode: number }).statusCode
-          : 500;
-      const message = error instanceof Error ? error.message : 'Unable to generate response.';
-      res.status(statusCode).json({ error: message });
-    }
+  // Ensure unmatched /api/* endpoints always return JSON 404 instead of falling through to SPA HTML
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
   });
 
   // Serve Vite dev middleware in dev, or built static dist/ in production

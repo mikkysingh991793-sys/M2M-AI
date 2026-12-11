@@ -13,9 +13,14 @@ import {
   formatSecondsTimestamp,
 } from '../../shared/youtubeUtils.ts';
 import { fetchYouTubePublicData, type YouTubePublicData } from './youtubeService.ts';
+import {
+  fetchLiveWebContextForAi,
+  type LiveWebAiGrounding,
+} from './browserSearchService.ts';
 
 const TEXT_MODEL = 'gemini-4-hydrogen';
-const FALLBACK_TEXT_MODEL = 'gemini-3.1-flash-lite';
+const FALLBACK_TEXT_MODEL = 'gemini-3.5-flash-lite';
+const TERTIARY_TEXT_MODEL = 'gemini-3.1-flash-lite';
 
 export interface GroundingSource {
   title: string;
@@ -92,7 +97,7 @@ export function clearModelCooldown(model: string): void {
 }
 
 export function getAnyAvailableTextModel(): string | null {
-  for (const candidate of [TEXT_MODEL, FALLBACK_TEXT_MODEL]) {
+  for (const candidate of [TEXT_MODEL, FALLBACK_TEXT_MODEL, TERTIARY_TEXT_MODEL]) {
     if (!isModelInCooldown(candidate)) {
       return candidate;
     }
@@ -131,6 +136,25 @@ export function getAllRateLimitedError(models: string[]): unknown | null {
     }
   }
   return rateLimitErr || unavailableErr;
+}
+
+export function getWaitableCooldownRecovery(
+  maxWaitMs = 9000,
+  candidates: string[] = [TEXT_MODEL, FALLBACK_TEXT_MODEL, TERTIARY_TEXT_MODEL]
+): { model: string; waitMs: number } | null {
+  let best: { model: string; waitMs: number } | null = null;
+  const now = Date.now();
+  for (const model of candidates) {
+    const entry = modelCooldowns.get(model);
+    if (!entry) {
+      return { model, waitMs: 0 };
+    }
+    const remaining = Math.max(0, entry.until - now);
+    if (remaining <= maxWaitMs && (!best || remaining < best.waitMs)) {
+      best = { model, waitMs: remaining };
+    }
+  }
+  return best;
 }
 
 let cachedTtsClient: GoogleGenAI | null = null;
@@ -180,33 +204,22 @@ export function getLiveClient(): GoogleGenAI {
 }
 
 const GLOBAL_WEB_ACCESS_NOTE =
-  '\n\nLIVE GLOBAL WEB ACCESS:\n' +
-  'When Google Search or URL Context grounding is active, retrieve fresh, verified public information worldwide rather than claiming you have no real-time access. ' +
-  'Prioritize live search results over older training-cutoff knowledge whenever recent events, current software versions, statistics, prices, news, or research are discussed. ' +
-  'Only state a limitation if a specific resource is genuinely private (behind a login) or paywalled, and still provide the best verified context.';
+  '\n\nLIVE WEB GROUNDING:\n' +
+  'Use any provided Live Web, News, Wikipedia, or Google Search results as current truth over older training knowledge. Cite concrete dates/figures when verified and never fabricate citations or URLs.';
 
 const DEEP_RESEARCH_PROTOCOL =
-  '\n\nDEEP RESEARCH & FACT-CHECKING PROTOCOL:\n' +
-  '1. Actively invoke Google Search grounding to retrieve the newest current-year research, dates, figures, statistics, papers, releases, and technical APIs.\n' +
-  '2. Never rely on outdated training data when live search returns fresher updates. Clearly mention exact dates/years for current findings.\n' +
-  '3. Never invent citations, URLs, statistics, or quotes. If a detail cannot be verified or is uncertain, state that explicitly.\n' +
-  '4. Double-check all math, spreadsheet formulas, and code logic step by step before writing the final answer.\n' +
-  '5. Organize the response clearly with a direct executive summary followed by verified supporting research details and sources.';
+  '\n\nDEEP RESEARCH PROTOCOL:\n' +
+  '1. Synthesize the newest current-year facts, dates, figures, releases, and technical details cleanly with exact dates.\n' +
+  '2. Verify calculations and code logic carefully; never invent citations or unverified stats.\n' +
+  '3. Present a clear executive summary followed by structured supporting findings.';
 
 const VISUAL_DIAGRAM_PROTOCOL =
-  '\n\nVISUAL PRESENTATION, TABLES & DIAGRAMS RULE:\n' +
-  '1. When presenting Top-N rankings, box office figures, statistics, or multi-item comparisons, ALWAYS include a clean Markdown Table (`| Rank | Item | ... |`).\n' +
-  '2. Whenever a question involves numerical rankings/comparisons, step-by-step processes, timelines, or when the user asks for diagrams, charts, or visuals, ALWAYS include ONE clean JSON block inside a ```m2m-diagram code fence using ONE of these exact shapes (strict valid JSON, no comments):\n' +
-  '   - Bar Chart: ```m2m-diagram\\n{"type":"bar","title":"...","subtitle":"...","unitPrefix":"$","unitSuffix":"B","items":[{"label":"Item 1","value":2.92,"note":"Optional note"}]}\\n```\n' +
-  '   - Flowchart: ```m2m-diagram\\n{"type":"flow","title":"...","subtitle":"...","steps":[{"title":"Step 1","detail":"Short explanation"}]}\\n```\n' +
-  '   - Timeline: ```m2m-diagram\\n{"type":"timeline","title":"...","subtitle":"...","events":[{"date":"2009","title":"Event","detail":"Summary"}]}\\n```\n' +
-  '3. Do NOT guess or fabricate unverified external .jpg/.png image URLs; M2M AI automatically fetches and renders verified live images and playable YouTube videos alongside your answer.';
+  '\n\nTABLES & DIAGRAMS RULE:\n' +
+  'Use clean Markdown tables for multi-item comparisons/rankings. For numeric rankings, step-by-step workflows, or timelines, optionally include ONE valid ```m2m-diagram JSON block (bar/flow/timeline) without inventing external image URLs.';
 
 const THINK_HARDER_PROTOCOL =
-  '\n\nTHINK HARDER (MAXIMUM REASONING DEPTH):\n' +
-  '1. Deconstruct the user request, attached photos, files, constraints, and edge cases systematically before answering.\n' +
-  '2. Cross-verify calculations, architecture trade-offs, dates, and logic for complete accuracy.\n' +
-  '3. Deliver a thorough, structured, insightful, high-signal solution without fluff.';
+  '\n\nTHINK HARDER:\n' +
+  'Deconstruct constraints and edge cases systematically, cross-verify logic and dates, and deliver a thorough high-signal solution.';
 
 export function buildSystemInstruction(
   toolId: ToolId,
@@ -241,40 +254,64 @@ export function buildSystemInstruction(
     case 'writing':
       base = `You are M2M AI Writing Assistant. Craft polished, engaging, publication-ready writing. Tone: ${options.tone || 'Professional'}. Format: ${options.format || 'Article / Essay'}. Focus on clarity, rhythm, and strong structure.`;
       break;
-    case 'coding': {
-      const codingStack = options.language || 'Full Web App (HTML/CSS/JS)';
-      const codingMode = options.mode || 'Build Website & App (Live Preview)';
-      const isAndroidMode =
-        codingMode === 'Build Android App (APK + Live Preview)' ||
-        codingStack === 'Android App (APK Project + Mobile UI)';
-      const isAppBuilderMode =
-        isAndroidMode ||
-        codingMode === 'Build Website & App (Live Preview)' ||
-        codingStack === 'Full Web App (HTML/CSS/JS)';
+    case 'music': {
+      const style = options.style || 'Trap / Hip-Hop (Serato Style)';
+      const key = options.key || 'F minor';
+      const bpm = options.bpm || '128';
+      const duration = options.duration || '10:00 Full Orchestral / Song Suite';
 
-      if (isAppBuilderMode && codingMode !== 'Debug & Fix Issue' && codingMode !== 'Write Unit Tests') {
-        base =
-          `You are M2M AI Advanced Coding & App Builder (Stack: ${codingStack}, Method: ${codingMode}). ` +
-          (isAndroidMode
-            ? 'The user is building an Android mobile app and can export the Android APK Studio Project (.zip with MainActivity.kt, AndroidManifest.xml, Gradle, & GitHub Actions APK builder) directly from the APK tab.\n'
-            : '') +
-          'When the user asks to build a website, mobile app, landing page, dashboard, calculator, game, or interactive application:\n' +
-          '1. Output ONE complete, self-contained, immediately runnable HTML5 document inside a single ```html ... ``` code fence starting with <!DOCTYPE html> and ending with </html>.\n' +
-          (isAndroidMode
-            ? '2. Design the HTML5 app with touch-friendly mobile ergonomics (clean top app bar, bottom navigation bar when appropriate, safe mobile padding, responsive cards, embedded CSS in <style> and interactive JavaScript in <script>) so it runs cleanly inside both the Mobile Preview and the exported Android APK WebView.\n'
-            : '2. Embed clean, responsive CSS inside <style> (mobile-first + desktop layout, crisp typography, accessible contrast, smooth transitions, clean layout spacing) and real interactive JavaScript inside <script> (working state, forms, filters, modals, calculators, charts/SVG, and localStorage if helpful).\n') +
-          '3. Never use placeholder comments like "// TODO", fake stubs, or broken external image URLs (use clean inline SVG illustrations or CSS gradients).\n' +
-          '4. Keep the runnable HTML bundle completely self-contained so the live preview & Android APK exporter work immediately, and follow the code fence with a concise summary of the architecture and features built.\n' +
-          (isAndroidMode
-            ? '5. If helpful, also include clean Android Kotlin (`MainActivity.kt` / Jetpack Compose) code blocks alongside the ```html bundle so the user can inspect native Android code in the Code tab.'
-            : codingStack !== 'Full Web App (HTML/CSS/JS)'
-              ? `5. If the user specifically asks for ${codingStack} source modules as well, provide the clean ${codingStack} code first or alongside the self-contained \`\`\`html live preview bundle.`
-              : '');
-      } else {
-        base =
-          `You are M2M AI Advanced Coding Architect. Primary stack: ${codingStack}. Method: ${codingMode}. ` +
-          'Apply senior software engineering rigor: modular architecture, strict typing, explicit edge-case & error handling, parameterized queries/safe DOM bindings, and concise step-by-step explanations.';
-      }
+      base =
+        `You are M2M AI Pro Music, Orchestra, Beat & DJ Mastering Studio Engine (Inspired by BandLab, Soundtrap, Tracktion Waveform, Serato Studio, Audacity, Cakewalk Sonar, n-Track Studio).\n` +
+        `Target Style: ${style} · Musical Key: ${key} · Target BPM: ${bpm} · Target Length: ${duration}.\n` +
+        'CRITICAL OUTPUT FORMAT WHEN GENERATING A BEAT, ORCHESTRAL SCORE, DJ MIX, OR FULL SONG:\n' +
+        '1. Output ONE valid JSON object inside a ```m2m-beat ... ``` code fence so the multi-track Web Audio DAW synthesizer & mastering rack loads and plays immediately.\n' +
+        '2. The ```m2m-beat JSON schema MUST contain:\n' +
+        '   {\n' +
+        '     "title": "Track title",\n' +
+        '     "bpm": 128,\n' +
+        '     "musicalKey": "F minor",\n' +
+        '     "style": "Trap / Orchestral Hybrid",\n' +
+        '     "steps": 16,\n' +
+        '     "swing": 12,\n' +
+        '     "targetMinutes": 10,\n' +
+        '     "drumKit": "808 Trap",\n' +
+        '     "drums": {\n' +
+        '       "kick":    [1,0,0,0, 0,0,1,0, 0,0,1,0, 0,0,0,0],\n' +
+        '       "snare":   [0,0,0,0, 1,0,0,0, 0,0,0,0, 1,0,0,0],\n' +
+        '       "hihat":   [1,1,1,1, 1,1,1,1, 1,1,1,1, 1,1,1,1],\n' +
+        '       "openhat": [0,0,0,0, 0,0,0,1, 0,0,0,0, 0,0,1,0],\n' +
+        '       "clap":    [0,0,0,0, 1,0,0,0, 0,0,0,0, 1,0,0,1],\n' +
+        '       "perc":    [0,0,1,0, 0,1,0,0, 0,0,1,0, 0,0,0,0],\n' +
+        '       "timpani": [1,0,0,0, 0,0,0,0, 1,0,0,0, 0,0,1,0]\n' +
+        '     },\n' +
+        '     "bass":    [41,0,0,41, 0,0,44,0, 41,0,0,0, 48,0,46,0],\n' +
+        '     "chords": [\n' +
+        '       {"step":0,"notes":[65,68,72],"durationSteps":4,"label":"Fm"},\n' +
+        '       {"step":4,"notes":[61,65,68],"durationSteps":4,"label":"Db"},\n' +
+        '       {"step":8,"notes":[68,72,75],"durationSteps":4,"label":"Ab"},\n' +
+        '       {"step":12,"notes":[63,67,70],"durationSteps":4,"label":"Eb"}\n' +
+        '     ],\n' +
+        '     "lead":    [77,0,75,0, 72,0,75,77, 80,0,79,0, 75,0,72,0],\n' +
+        '     "arp":     [65,68,72,77, 61,65,68,73, 68,72,75,80, 63,67,70,75],\n' +
+        '     "strings": [65,0,0,0, 61,0,0,0, 68,0,0,0, 63,0,0,0],\n' +
+        '     "brass":   [53,0,0,0, 0,0,0,0, 56,0,0,0, 55,0,0,0],\n' +
+        '     "piano":   [65,72,68,72, 61,68,65,68, 68,75,72,75, 63,70,67,70],\n' +
+        '     "guitar":  [65,0,72,0, 61,0,68,0, 68,0,75,0, 63,0,70,0],\n' +
+        '     "choir":   [65,0,0,0, 0,0,0,0, 68,0,0,0, 0,0,0,0],\n' +
+        '     "fx": {"cutoffHz": 5600, "reverbMix": 0.28, "delayMix": 0.2, "punch": 0.35},\n' +
+        '     "mastering": {"eqLowDb": 1.5, "eqMidDb": 0, "eqHighDb": 1.5, "drive": 0.18, "stereoWidth": 0.72, "compThreshold": -14, "limiterCeiling": -0.8},\n' +
+        '     "arrangement": [\n' +
+        '       {"name":"Intro Overture","bars":8,"intensity":0.45,"activeTracks":["strings","piano","choir","timpani","hihat"]},\n' +
+        '       {"name":"Verse 1 Build","bars":16,"intensity":0.7,"activeTracks":["kick","snare","hihat","bass","piano","guitar","strings"]},\n' +
+        '       {"name":"Hook / Main Drop","bars":16,"intensity":1.0,"activeTracks":["kick","snare","clap","hihat","openhat","perc","timpani","bass","chords","lead","arp","strings","brass","choir"]},\n' +
+        '       {"name":"Breakdown & DJ Transition","bars":8,"intensity":0.55,"activeTracks":["strings","choir","piano","arp","openhat"]},\n' +
+        '       {"name":"Final Orchestral Drop","bars":16,"intensity":1.0,"activeTracks":["kick","snare","clap","hihat","openhat","perc","timpani","bass","chords","lead","arp","strings","brass","piano","guitar","choir"]},\n' +
+        '       {"name":"Outro Fade","bars":8,"intensity":0.38,"activeTracks":["strings","piano","choir"]}\n' +
+        '     ],\n' +
+        '     "lyrics": "Optional verses, hooks, or live conductor/DJ cues"\n' +
+        '   }\n' +
+        '3. Use realistic MIDI note numbers (bass 33–55, strings/brass/piano/guitar/choir 48–79, lead/arp 60–88, 0 for rest). Every drum & melodic pattern array length MUST equal "steps" (16 or 32).\n' +
+        '4. After the ```m2m-beat block, provide concise DAW arrangement, orchestration, DJ transition, and mastering EQ notes.';
       break;
     }
     case 'business':
@@ -392,15 +429,16 @@ export function buildSystemInstruction(
         '- STRICT SECURITY SAFEGUARDS: NEVER bypass phone or PC lock screens or OS security. NEVER execute destructive commands (shutdown, restart, deleting files, sending messages/emails, or making payments) without first asking explicit Boss confirmation ("Please confirm..."). NEVER ask for, echo, or retain banking credentials, card CVVs, or private passwords.';
       break;
     }
+    default:
+      base = `You are M2M AI Assistant. Provide accurate, well-sourced answers grounded in verified current ${currentYear} information as of ${todayUtc}.`;
+      break;
   }
 
   const withDateAndWeb = `${base}\n\nToday's UTC date: ${todayUtc}.${GLOBAL_WEB_ACCESS_NOTE}`;
   const supportsVisualDiagram =
-    toolId === 'chat' ||
-    toolId === 'study' ||
-    toolId === 'business' ||
-    toolId === 'video' ||
-    plugins.includes('diagrams_charts');
+    plugins.includes('diagrams_charts') ||
+    (researchMode !== 'standard' &&
+      (toolId === 'chat' || toolId === 'study' || toolId === 'business' || toolId === 'video'));
   let enriched = supportsVisualDiagram
     ? withDateAndWeb + VISUAL_DIAGRAM_PROTOCOL
     : withDateAndWeb;
@@ -413,7 +451,7 @@ export function buildSystemInstruction(
     enriched +=
       '\n\nPLUGIN ACTIVE (Sticker & Visual Studio): If the user asks for sticker ideas, SVG graphics, or visual assets, provide crisp visual design specs or clean self-contained SVG snippets.';
   }
-  if (plugins.includes('code_builder') && toolId !== 'coding') {
+  if (plugins.includes('code_builder')) {
     enriched +=
       '\n\nPLUGIN ACTIVE (Code & Live Builder): Include clean, runnable, well-structured code snippets when relevant.';
   }
@@ -455,18 +493,39 @@ function shouldAttachWebSearch(
     );
   const isVideoStoryboard = toolId === 'video' && options.mode === 'Video Storyboard & Script';
 
-  // Chat (knowledge/research) and Video Finder/Breakdown benefit from live grounding by default.
+  if (isEditMode || isVideoStoryboard || toolId === 'image' || toolId === 'music') {
+    return false;
+  }
+
+  // Chat, Video Finder/Breakdown, and ULTRON use live Google Search grounding by default.
+  if (toolId === 'chat' || toolId === 'video' || toolId === 'ultron') {
+    return true;
+  }
+
+  // Multilingual (English + Hindi + Hinglish) factual, current-year, lookup, and how-to triggers.
+  const hasFactualOrCurrentIntent =
+    /\b(latest|newest|current|recent|today|now|live|news|weather|temperature|forecast|price|rate|cost|salary|stock|share|crypto|bitcoin|score|match|cricket|ipl|world cup|winner|champion|president|prime minister|cm|ceo|founder|founded|released|launch|update|version|docs|documentation|api|sdk|laws?|act|rule|budget|tax|exam|result|date|syllabus|schedule|trend|viral|best|top|compare|vs|statistics|data|report|population|gdp|who is|who won|what is|what are|when did|where is|how to|how much|how many|explain|tell me about|search|look up|find|check|verify|202[0-9]|aaj|abhi|taza|khabar|samachar|mausam|daam|bhav|kimat|nayi|naya|kaun|kya hai|kaise|kab|kahan|kitna|kitne|batao|bataiye|sahi|jankari|pariksha)\b/i.test(
+      prompt
+    ) ||
+    /(आज|अभी|ताजा|ताज़ा|खबर|समाचार|मौसम|दाम|भाव|कीमत|नया|नई|कौन|क्या है|कैसे|कब|कहाँ|कितना|बताओ|बताइए|जानकारी|सही|परीक्षा)/.test(
+      prompt
+    );
+
+  if (hasFactualOrCurrentIntent) {
+    return true;
+  }
+
+  // Knowledge/strategy/spreadsheet questions phrased as concise questions get grounded too,
+  // while pasted drafts/translations skip search to preserve quota and latency.
   if (
-    (toolId === 'chat' && !isEditMode) ||
-    (toolId === 'video' && !isVideoStoryboard)
+    (toolId === 'study' || toolId === 'business' || toolId === 'social' || toolId === 'excel') &&
+    prompt.length <= 280 &&
+    (prompt.includes('?') || !/^(rewrite|edit|fix|format|convert|translate|polish)\b/i.test(prompt.trim()))
   ) {
     return true;
   }
 
-  // Other workspaces preserve free-tier Google Search grounding quota unless web/current facts are asked.
-  return /\b(latest|newest|current|today|202[4-9]|news|weather|price|stock|score|match|live|release notes|changelog|search|look up|find online|official docs|who is|who won|what happened)\b/i.test(
-    prompt
-  );
+  return false;
 }
 
 function buildGroundingTools(prompt: string, history: ChatTurn[], extraUrl?: string | null) {
@@ -535,21 +594,35 @@ export function buildContents(
   options?: {
     youtubeData?: YouTubePublicData | null;
     attachVideoFileUri?: string | null;
+    liveWebContextBlock?: string | null;
     attachments?: ValidatedAttachment[];
   }
 ) {
+  const recentHistory = history.slice(-10);
   const turns: Array<{ role: 'user' | 'model'; parts: Part[] }> = [];
-  for (const turn of history) {
+  for (let idx = 0; idx < recentHistory.length; idx++) {
+    const turn = recentHistory[idx];
     const trimmed = turn.content.trim();
     if (!trimmed) continue;
+    // Strip embedded media JSON blocks from history to avoid re-sending bloated tokens
+    const cleanedHistoryText = trimmed
+      .replace(/```m2m-media[\s\S]*?```/g, '')
+      .trim();
+    const isLatestContextTurn = idx >= recentHistory.length - 2;
+    const boundedText =
+      !isLatestContextTurn && cleanedHistoryText.length > 3500
+        ? `${cleanedHistoryText.slice(0, 3500)}...`
+        : cleanedHistoryText;
+    if (!boundedText) continue;
+
     const role: 'user' | 'model' = turn.role === 'assistant' ? 'model' : 'user';
     const prev = turns[turns.length - 1];
     if (prev && prev.role === role) {
-      prev.parts.push({ text: turn.content });
+      prev.parts.push({ text: boundedText });
     } else {
       turns.push({
         role,
-        parts: [{ text: turn.content }],
+        parts: [{ text: boundedText }],
       });
     }
   }
@@ -587,9 +660,20 @@ export function buildContents(
       ? `${textAttachmentBlocks.join('\n\n')}\n\n${prompt}`
       : prompt;
 
-  const enrichedPrompt = options?.youtubeData
-    ? `${formatYouTubeContextBlock(options.youtubeData)}\n\nUser Request: ${basePrompt}`
-    : basePrompt;
+  const contextSections: string[] = [];
+  if (options?.youtubeData) {
+    contextSections.push(formatYouTubeContextBlock(options.youtubeData));
+  }
+  if (options?.liveWebContextBlock) {
+    contextSections.push(
+      `=== VERIFIED LIVE WEB, NEWS & WIKIPEDIA RESULTS ===\n${options.liveWebContextBlock}\n=== END LIVE RESULTS ===`
+    );
+  }
+
+  const enrichedPrompt =
+    contextSections.length > 0
+      ? `${contextSections.join('\n\n')}\n\nUser Request: ${basePrompt}`
+      : basePrompt;
 
   userParts.push({ text: enrichedPrompt });
 
@@ -631,7 +715,7 @@ function isAbortError(error: unknown, abortSignal?: AbortSignal): boolean {
   return msg.includes('aborted') || msg.includes('abort_err');
 }
 
-function isRateLimitError(error: unknown): boolean {
+export function isRateLimitError(error: unknown): boolean {
   const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
   return (
     msg.includes('429') ||
@@ -698,8 +782,11 @@ function isFallbackEligibleError(
   usedTools: boolean
 ): boolean {
   if (isRetryableError(error) || isEmptyOutputError(error)) return true;
-  if (!usedFileData && !usedTools) return false;
   const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  if (msg.includes('not found') || msg.includes('404') || msg.includes('model_not_found')) {
+    return true;
+  }
+  if (!usedFileData && !usedTools) return false;
   if (
     usedFileData &&
     (msg.includes('invalid_argument') ||
@@ -748,49 +835,52 @@ interface AttemptStep {
   delayMs: number;
 }
 
-function buildAttemptPlan(useSearchInitially: boolean, hasYouTubeUrl: boolean): AttemptStep[] {
+function buildAttemptPlan(useBuiltInTools: boolean, hasYouTubeUrl: boolean): AttemptStep[] {
   const preferFallbackFirst =
     isModelInCooldown(TEXT_MODEL) && !isModelInCooldown(FALLBACK_TEXT_MODEL);
 
   if (hasYouTubeUrl) {
     if (preferFallbackFirst) {
       return [
-        { model: FALLBACK_TEXT_MODEL, useTools: true, useVideoFileData: false, delayMs: 0 },
-        { model: FALLBACK_TEXT_MODEL, useTools: false, useVideoFileData: false, bypassCooldown: true, delayMs: 800 },
-        { model: TEXT_MODEL, useTools: false, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, nonStreamingFallback: true, bypassCooldown: true, delayMs: 1200 },
+        { model: FALLBACK_TEXT_MODEL, useTools: useBuiltInTools, useVideoFileData: false, delayMs: 0 },
+        { model: TERTIARY_TEXT_MODEL, useTools: false, useVideoFileData: false, bypassCooldown: true, delayMs: 500 },
+        { model: TEXT_MODEL, useTools: false, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, nonStreamingFallback: true, bypassCooldown: true, delayMs: 850 },
       ];
     }
     return [
-      { model: TEXT_MODEL, useTools: false, useVideoFileData: true, delayMs: 0 },
-      { model: TEXT_MODEL, useTools: true, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, delayMs: 800 },
-      { model: FALLBACK_TEXT_MODEL, useTools: false, useVideoFileData: false, nonStreamingFallback: true, bypassCooldown: true, delayMs: 1200 },
+      { model: TEXT_MODEL, useTools: false, useVideoFileData: true, thinkingOverride: ThinkingLevel.LOW, delayMs: 0 },
+      { model: TEXT_MODEL, useTools: useBuiltInTools, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, delayMs: 500 },
+      { model: FALLBACK_TEXT_MODEL, useTools: false, useVideoFileData: false, nonStreamingFallback: true, bypassCooldown: true, delayMs: 750 },
+      { model: TERTIARY_TEXT_MODEL, useTools: false, useVideoFileData: false, nonStreamingFallback: true, bypassCooldown: true, delayMs: 900 },
     ];
   }
-  if (useSearchInitially) {
+  if (useBuiltInTools) {
     if (preferFallbackFirst) {
       return [
-        { model: FALLBACK_TEXT_MODEL, useTools: true, useVideoFileData: false, delayMs: 0 },
-        { model: FALLBACK_TEXT_MODEL, useTools: false, useVideoFileData: false, bypassCooldown: true, delayMs: 1200 },
-        { model: TEXT_MODEL, useTools: false, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, nonStreamingFallback: true, bypassCooldown: true, delayMs: 1500 },
+        { model: FALLBACK_TEXT_MODEL, useTools: false, useVideoFileData: false, delayMs: 0 },
+        { model: TERTIARY_TEXT_MODEL, useTools: false, useVideoFileData: false, delayMs: 500 },
+        { model: TEXT_MODEL, useTools: false, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, nonStreamingFallback: true, bypassCooldown: true, delayMs: 900 },
       ];
     }
     return [
-      { model: TEXT_MODEL, useTools: true, useVideoFileData: false, thinkingOverride: ThinkingLevel.MEDIUM, delayMs: 0 },
-      { model: FALLBACK_TEXT_MODEL, useTools: true, useVideoFileData: false, delayMs: 1000 },
-      { model: FALLBACK_TEXT_MODEL, useTools: false, useVideoFileData: false, bypassCooldown: true, delayMs: 1400 },
-      { model: TEXT_MODEL, useTools: false, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, nonStreamingFallback: true, bypassCooldown: true, delayMs: 1600 },
+      { model: TEXT_MODEL, useTools: true, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, delayMs: 0 },
+      { model: FALLBACK_TEXT_MODEL, useTools: false, useVideoFileData: false, delayMs: 500 },
+      { model: TERTIARY_TEXT_MODEL, useTools: false, useVideoFileData: false, bypassCooldown: true, delayMs: 750 },
+      { model: TEXT_MODEL, useTools: false, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, nonStreamingFallback: true, bypassCooldown: true, delayMs: 1000 },
     ];
   }
   if (preferFallbackFirst) {
     return [
       { model: FALLBACK_TEXT_MODEL, useTools: false, useVideoFileData: false, delayMs: 0 },
-      { model: TEXT_MODEL, useTools: false, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, nonStreamingFallback: true, bypassCooldown: true, delayMs: 1400 },
+      { model: TERTIARY_TEXT_MODEL, useTools: false, useVideoFileData: false, delayMs: 500 },
+      { model: TEXT_MODEL, useTools: false, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, nonStreamingFallback: true, bypassCooldown: true, delayMs: 850 },
     ];
   }
   return [
-    { model: TEXT_MODEL, useTools: false, useVideoFileData: false, delayMs: 0 },
-    { model: FALLBACK_TEXT_MODEL, useTools: false, useVideoFileData: false, bypassCooldown: true, delayMs: 1100 },
-    { model: TEXT_MODEL, useTools: false, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, nonStreamingFallback: true, bypassCooldown: true, delayMs: 1600 },
+    { model: TEXT_MODEL, useTools: false, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, delayMs: 0 },
+    { model: FALLBACK_TEXT_MODEL, useTools: false, useVideoFileData: false, bypassCooldown: true, delayMs: 500 },
+    { model: TERTIARY_TEXT_MODEL, useTools: false, useVideoFileData: false, bypassCooldown: true, delayMs: 750 },
+    { model: TEXT_MODEL, useTools: false, useVideoFileData: false, thinkingOverride: ThinkingLevel.LOW, nonStreamingFallback: true, bypassCooldown: true, delayMs: 1000 },
   ];
 }
 
@@ -826,6 +916,20 @@ async function resolveYouTubeContext(
   return { canonicalUrl, youtubeData: null };
 }
 
+function mergeLiveGroundingSources(
+  sourceMap: Map<string, GroundingSource>,
+  liveWeb: LiveWebAiGrounding | null
+): GroundingSource[] {
+  if (liveWeb?.sources?.length) {
+    for (const s of liveWeb.sources) {
+      if (!sourceMap.has(s.uri) && sourceMap.size < 8) {
+        sourceMap.set(s.uri, s);
+      }
+    }
+  }
+  return Array.from(sourceMap.values());
+}
+
 export async function generateTextResponse(params: {
   toolId: ToolId;
   prompt: string;
@@ -845,11 +949,6 @@ export async function generateTextResponse(params: {
     researchMode,
     plugins
   );
-  const { canonicalUrl, youtubeData } = await resolveYouTubeContext(
-    params.toolId,
-    params.prompt,
-    params.options
-  );
   const useSearch = shouldAttachWebSearch(
     params.toolId,
     params.prompt,
@@ -858,10 +957,29 @@ export async function generateTextResponse(params: {
     researchMode,
     plugins
   );
-  const tools = useSearch
+  const hasExplicitUrl =
+    /https?:\/\/\S+/i.test(params.prompt) ||
+    params.history.some((t) => /https?:\/\/\S+/i.test(t.content));
+
+  const [{ canonicalUrl, youtubeData }, liveWeb] = await Promise.all([
+    resolveYouTubeContext(params.toolId, params.prompt, params.options),
+    useSearch && !hasExplicitUrl
+      ? fetchLiveWebContextForAi(params.prompt).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+
+  // Only invoke Gemini's quota-heavy { googleSearch } tool when deep_research/think_harder is active,
+  // an explicit URL needs { urlContext }, or local live search returned no results.
+  const useBuiltInTools =
+    useSearch &&
+    (hasExplicitUrl ||
+      researchMode === 'deep_research' ||
+      researchMode === 'think_harder' ||
+      !liveWeb);
+  const tools = useBuiltInTools
     ? buildGroundingTools(params.prompt, params.history, canonicalUrl)
     : undefined;
-  const attempts = buildAttemptPlan(useSearch, Boolean(canonicalUrl));
+  const attempts = buildAttemptPlan(useBuiltInTools, Boolean(canonicalUrl));
 
   let lastError: unknown;
   let firstRateLimitError: unknown;
@@ -874,7 +992,7 @@ export async function generateTextResponse(params: {
     }
 
     if (executedCount > 0 && attempt.delayMs > 0) {
-      const jitter = Math.floor(Math.random() * 250);
+      const jitter = Math.floor(Math.random() * 200);
       await sleep(attempt.delayMs + jitter);
     }
     executedCount++;
@@ -883,6 +1001,7 @@ export async function generateTextResponse(params: {
       const contents = buildContents(params.history, params.prompt, {
         youtubeData,
         attachVideoFileUri: attempt.useVideoFileData ? canonicalUrl : null,
+        liveWebContextBlock: liveWeb?.contextBlock || null,
         attachments,
       });
 
@@ -893,12 +1012,10 @@ export async function generateTextResponse(params: {
       const thinkingLevel =
         researchMode === 'think_harder' && i === 0
           ? ThinkingLevel.XHIGH
-          : attempt.thinkingOverride ||
-            (researchMode === 'deep_research'
-              ? ThinkingLevel.MEDIUM
-              : params.toolId === 'coding' || isStudyVisualMode
-                ? ThinkingLevel.MEDIUM
-                : ThinkingLevel.LOW);
+          : researchMode === 'deep_research'
+            ? ThinkingLevel.MEDIUM
+            : attempt.thinkingOverride ||
+              (isStudyVisualMode ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW);
 
       const response = await ai.models.generateContent({
         model: attempt.model,
@@ -918,20 +1035,62 @@ export async function generateTextResponse(params: {
       clearModelCooldown(attempt.model);
       const sourceMap = new Map<string, GroundingSource>();
       collectGroundingSources(response, sourceMap);
-      return { text, model: attempt.model, sources: Array.from(sourceMap.values()) };
+      return {
+        text,
+        model: attempt.model,
+        sources: mergeLiveGroundingSources(sourceMap, liveWeb),
+      };
     } catch (error) {
       lastError = error;
       if (isRateLimitError(error) && !firstRateLimitError) {
         firstRateLimitError = error;
       }
       reportModelTransientError(attempt.model, error);
-      if (isRateLimitError(error) && getAllRateLimitedError([TEXT_MODEL, FALLBACK_TEXT_MODEL])) {
+      if (isRateLimitError(error) && getAllRateLimitedError([TEXT_MODEL, FALLBACK_TEXT_MODEL, TERTIARY_TEXT_MODEL])) {
         break;
       }
       if (isFallbackEligibleError(error, attempt.useVideoFileData, attempt.useTools) && i < attempts.length - 1) {
         continue;
       }
       break;
+    }
+  }
+
+  // Transparent cooldown recovery up to 9s so brief ~6s free-tier rate limits succeed in one shot
+  if (firstRateLimitError || (lastError && isRetryableError(lastError))) {
+    const recovery = getWaitableCooldownRecovery(9000);
+    if (recovery) {
+      try {
+        await sleep(recovery.waitMs + 250);
+        const contents = buildContents(params.history, params.prompt, {
+          youtubeData,
+          attachVideoFileUri: null,
+          liveWebContextBlock: liveWeb?.contextBlock || null,
+          attachments,
+        });
+        const response = await ai.models.generateContent({
+          model: recovery.model,
+          contents,
+          config: {
+            systemInstruction,
+            ...(recovery.model === TEXT_MODEL ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+          },
+        });
+        const text = extractTextFromCandidate(response).trim();
+        if (text) {
+          clearModelCooldown(recovery.model);
+          const sourceMap = new Map<string, GroundingSource>();
+          collectGroundingSources(response, sourceMap);
+          return {
+            text,
+            model: recovery.model,
+            sources: mergeLiveGroundingSources(sourceMap, liveWeb),
+          };
+        }
+      } catch (recoveryErr) {
+        reportModelTransientError(recovery.model, recoveryErr);
+        lastError = recoveryErr;
+      }
     }
   }
 
@@ -961,11 +1120,6 @@ export async function streamTextResponse(params: {
     researchMode,
     plugins
   );
-  const { canonicalUrl, youtubeData } = await resolveYouTubeContext(
-    params.toolId,
-    params.prompt,
-    params.options
-  );
   const useSearch = shouldAttachWebSearch(
     params.toolId,
     params.prompt,
@@ -974,10 +1128,27 @@ export async function streamTextResponse(params: {
     researchMode,
     plugins
   );
-  const tools = useSearch
+  const hasExplicitUrl =
+    /https?:\/\/\S+/i.test(params.prompt) ||
+    params.history.some((t) => /https?:\/\/\S+/i.test(t.content));
+
+  const [{ canonicalUrl, youtubeData }, liveWeb] = await Promise.all([
+    resolveYouTubeContext(params.toolId, params.prompt, params.options),
+    useSearch && !hasExplicitUrl
+      ? fetchLiveWebContextForAi(params.prompt).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+
+  const useBuiltInTools =
+    useSearch &&
+    (hasExplicitUrl ||
+      researchMode === 'deep_research' ||
+      researchMode === 'think_harder' ||
+      !liveWeb);
+  const tools = useBuiltInTools
     ? buildGroundingTools(params.prompt, params.history, canonicalUrl)
     : undefined;
-  const attempts = buildAttemptPlan(useSearch, Boolean(canonicalUrl));
+  const attempts = buildAttemptPlan(useBuiltInTools, Boolean(canonicalUrl));
 
   let lastError: unknown;
   let firstRateLimitError: unknown;
@@ -994,7 +1165,7 @@ export async function streamTextResponse(params: {
     }
 
     if (executedCount > 0 && attempt.delayMs > 0) {
-      const jitter = Math.floor(Math.random() * 250);
+      const jitter = Math.floor(Math.random() * 200);
       await sleep(attempt.delayMs + jitter, params.abortSignal);
       if (params.abortSignal?.aborted) {
         throw new Error('Request cancelled by client.');
@@ -1008,6 +1179,7 @@ export async function streamTextResponse(params: {
       const contents = buildContents(params.history, params.prompt, {
         youtubeData,
         attachVideoFileUri: attempt.useVideoFileData ? canonicalUrl : null,
+        liveWebContextBlock: liveWeb?.contextBlock || null,
         attachments,
       });
 
@@ -1018,12 +1190,10 @@ export async function streamTextResponse(params: {
       const thinkingLevel =
         researchMode === 'think_harder' && i === 0
           ? ThinkingLevel.XHIGH
-          : attempt.thinkingOverride ||
-            (researchMode === 'deep_research'
-              ? ThinkingLevel.MEDIUM
-              : params.toolId === 'coding' || isStudyVisualMode
-                ? ThinkingLevel.MEDIUM
-                : ThinkingLevel.LOW);
+          : researchMode === 'deep_research'
+            ? ThinkingLevel.MEDIUM
+            : attempt.thinkingOverride ||
+              (isStudyVisualMode ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW);
 
       let fullText = '';
       if (attempt.nonStreamingFallback) {
@@ -1081,7 +1251,11 @@ export async function streamTextResponse(params: {
       }
 
       clearModelCooldown(attempt.model);
-      return { fullText, model: attempt.model, sources: Array.from(sourceMap.values()) };
+      return {
+        fullText,
+        model: attempt.model,
+        sources: mergeLiveGroundingSources(sourceMap, liveWeb),
+      };
     } catch (error) {
       if (isAbortError(error, params.abortSignal)) {
         throw new Error('Request cancelled by client.');
@@ -1091,7 +1265,7 @@ export async function streamTextResponse(params: {
         firstRateLimitError = error;
       }
       reportModelTransientError(attempt.model, error);
-      if (isRateLimitError(error) && getAllRateLimitedError([TEXT_MODEL, FALLBACK_TEXT_MODEL])) {
+      if (isRateLimitError(error) && getAllRateLimitedError([TEXT_MODEL, FALLBACK_TEXT_MODEL, TERTIARY_TEXT_MODEL])) {
         break;
       }
       if (
@@ -1102,6 +1276,51 @@ export async function streamTextResponse(params: {
         continue;
       }
       break;
+    }
+  }
+
+  // Transparent cooldown recovery up to 9s so brief ~6s free-tier rate limits succeed in one shot
+  if (!params.abortSignal?.aborted && (firstRateLimitError || (lastError && isRetryableError(lastError)))) {
+    const recovery = getWaitableCooldownRecovery(9000);
+    if (recovery) {
+      try {
+        await sleep(recovery.waitMs + 250, params.abortSignal);
+        if (!params.abortSignal?.aborted) {
+          const contents = buildContents(params.history, params.prompt, {
+            youtubeData,
+            attachVideoFileUri: null,
+            liveWebContextBlock: liveWeb?.contextBlock || null,
+            attachments,
+          });
+          const response = await ai.models.generateContent({
+            model: recovery.model,
+            contents,
+            config: {
+              systemInstruction,
+              ...(params.abortSignal ? { abortSignal: params.abortSignal } : {}),
+              ...(recovery.model === TEXT_MODEL ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+            },
+          });
+          const text = extractTextFromCandidate(response);
+          if (text.trim()) {
+            clearModelCooldown(recovery.model);
+            const sourceMap = new Map<string, GroundingSource>();
+            collectGroundingSources(response, sourceMap);
+            params.onChunk(text);
+            return {
+              fullText: text,
+              model: recovery.model,
+              sources: mergeLiveGroundingSources(sourceMap, liveWeb),
+            };
+          }
+        }
+      } catch (recoveryErr) {
+        if (isAbortError(recoveryErr, params.abortSignal)) {
+          throw new Error('Request cancelled by client.');
+        }
+        reportModelTransientError(recovery.model, recoveryErr);
+        lastError = recoveryErr;
+      }
     }
   }
 

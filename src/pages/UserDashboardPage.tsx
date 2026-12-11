@@ -11,7 +11,6 @@ import {
   type UsageLogRecord,
 } from '../lib/firestoreService';
 import type { AppRoute } from '../components/Navbar';
-import { DeveloperApiKeysSection } from '../components/DeveloperApiKeysSection';
 
 interface UserDashboardPageProps {
   onNavigate: (route: AppRoute, conversationId?: string) => void;
@@ -89,6 +88,8 @@ export function UserDashboardPage({ onNavigate, onOpenAuth }: UserDashboardPageP
       await updateDisplayName(userProfile.uid, displayNameInput);
       setNameSaved(true);
       setTimeout(() => setNameSaved(false), 2500);
+    } catch {
+      // Errors are logged by handleFirestoreError; keep UI responsive
     } finally {
       setSavingName(false);
     }
@@ -274,8 +275,6 @@ export function UserDashboardPage({ onNavigate, onOpenAuth }: UserDashboardPageP
         </div>
       </div>
 
-      {/* Developer API Keys Connected to Plan & Autopay */}
-      <DeveloperApiKeysSection onNavigate={onNavigate} onOpenAuth={onOpenAuth} />
 
       {/* Usage Audit Table */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">

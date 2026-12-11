@@ -16,7 +16,7 @@ export function AuthModal({
   onClose,
   onSuccess,
 }: AuthModalProps) {
-  const { signInWithGoogle, signInWithEmail, signUpWithEmail } = useAuth();
+  const { signInWithGoogle, signInWithGoogleRedirect, signInWithEmail, signUpWithEmail } = useAuth();
   const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -40,7 +40,10 @@ export function AuthModal({
       if (msg.includes('popup-closed-by-user')) {
         setError('Sign-in window was closed before completing.');
       } else if (msg.includes('auth/popup-blocked')) {
-        setError('Sign-in popup was blocked by the browser. Please allow popups or use email login below.');
+        setNotice('Opening full-page Google Sign-In redirect...');
+        await signInWithGoogleRedirect().catch(() => {
+          setError('Sign-in popup was blocked. Click "Use Redirect Sign-In" below or allow popups.');
+        });
       } else if (msg.includes('auth/network-request-failed')) {
         setError(
           'Network connection to sign-in servers failed. Check your internet connection or temporarily disable strict trackers/VPN and retry.'
@@ -49,6 +52,18 @@ export function AuthModal({
         setError(msg);
       }
     } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleGoogleRedirect = async () => {
+    setError(null);
+    setNotice('Redirecting to Google Sign-In...');
+    setLoading(true);
+    try {
+      await signInWithGoogleRedirect();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to start Google redirect sign-in.');
       setLoading(false);
     }
   };
@@ -157,6 +172,17 @@ export function AuthModal({
           </svg>
           <span>Continue with Google</span>
         </button>
+
+        <div className="mt-2 text-center">
+          <button
+            type="button"
+            onClick={handleGoogleRedirect}
+            disabled={loading}
+            className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-50"
+          >
+            Popup blocked on mobile or browser? Use Redirect Sign-In
+          </button>
+        </div>
 
         <div className="my-5 flex items-center gap-3">
           <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />

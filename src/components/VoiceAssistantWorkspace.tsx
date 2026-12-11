@@ -20,6 +20,7 @@ import {
   recordUserUsageIncrement,
   type ChatMessageRecord,
 } from '../lib/firestoreService';
+import { describeMicrophoneError } from '../lib/microphonePermission';
 
 export interface VoiceLanguageOption {
   code: string;
@@ -464,13 +465,7 @@ export function VoiceAssistantWorkspace({
         cleanupMediaAndSocket();
       };
     } catch (err) {
-      const message =
-        err instanceof Error
-          ? err.name === 'NotAllowedError'
-            ? 'Microphone permission was blocked. Please allow microphone access in your browser to talk live.'
-            : err.message
-          : 'Unable to start live voice session.';
-      setError(message);
+      setError(describeMicrophoneError(err));
       cleanupMediaAndSocket();
     }
   };

@@ -155,7 +155,18 @@ interface SearchResponsePayload {
   directEngineUrl: string;
   aiOverview: {
     summary: string;
+    headlineHighlight?: string;
+    secondaryHeading?: string;
+    secondaryPoints?: string[];
+    expandedDetails?: string;
     sources: Array<{ title: string; uri: string }>;
+    sourceCards?: Array<{
+      title: string;
+      host: string;
+      url: string;
+      snippet: string;
+      imageUrl?: string;
+    }>;
     modeLabel?: string;
   } | null;
   wikipedia?: WikipediaKnowledgePayload | null;
@@ -740,6 +751,29 @@ export function WebBrowserWorkspace({
   const [homeSearchDrafts, setHomeSearchDrafts] = useState<Record<string, string>>({});
   const [historyFilters, setHistoryFilters] = useState<Record<string, string>>({});
   const [listeningMic, setListeningMic] = useState(false);
+  const [expandedOverviewTabs, setExpandedOverviewTabs] = useState<Record<string, boolean>>({});
+  const [speakingOverviewTabId, setSpeakingOverviewTabId] = useState<string | null>(null);
+
+  const handleToggleSpeakOverview = useCallback((tabId: string, textToRead: string) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+      if (speakingOverviewTabId === tabId) {
+        setSpeakingOverviewTabId(null);
+        return;
+      }
+      const clean = textToRead.replace(/[#*_`[\]]/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!clean) return;
+      const utter = new SpeechSynthesisUtterance(clean.slice(0, 1400));
+      utter.rate = 1;
+      utter.onend = () => setSpeakingOverviewTabId((cur) => (cur === tabId ? null : cur));
+      utter.onerror = () => setSpeakingOverviewTabId((cur) => (cur === tabId ? null : cur));
+      setSpeakingOverviewTabId(tabId);
+      window.speechSynthesis.speak(utter);
+    } catch {
+      setSpeakingOverviewTabId(null);
+    }
+  }, [speakingOverviewTabId]);
 
   const resolvedPrimaryWindowId = useMemo(() => {
     if (windows.some((w) => w.id === primaryWindowId)) return primaryWindowId;
@@ -823,6 +857,13 @@ export function WebBrowserWorkspace({
   useEffect(() => {
     return () => {
       blobUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // ignore
+        }
+      }
     };
   }, []);
 
@@ -1177,7 +1218,7 @@ export function WebBrowserWorkspace({
       if (!cleanQuery) return;
       const targetWin = windows.find((w) => w.id === windowId);
       const engineToUse = engineOverride || targetWin?.preferredEngine || selectedEngine;
-      const useAi = aiModeOverride ?? targetWin?.aiModeDefault ?? false;
+      const useAi = aiModeOverride ?? true;
 
       setAddressDrafts((prev) => ({ ...prev, [windowId]: cleanQuery }));
 
@@ -1189,7 +1230,7 @@ export function WebBrowserWorkspace({
         searchQuery: cleanQuery,
         searchEngine: engineToUse,
         searchAiMode: useAi,
-        searchTab: targetSubTab || (useAi ? 'ai' : t.searchTab),
+        searchTab: targetSubTab || (aiModeOverride ? 'ai' : t.searchTab || 'all'),
         discoverTopic: discoverTopic || t.discoverTopic,
         loading: true,
         error: null,
@@ -1971,43 +2012,228 @@ export function WebBrowserWorkspace({
             </div>
           ) : payload ? (
             <>
-              {/* AI Overview Box (Google AI Mode style) */}
-              {(activeSubTab === 'all' || activeSubTab === 'ai') && (
-                payload.aiOverview?.summary ? (
+              {/* Google-Style AI Overview Box (2026–2027 Live Grounded) */}
+              {(activeSubTab === 'all' || activeSubTab === 'ai') &&
+                (payload.aiOverview?.summary ? (
                   <div
-                    className={`p-4 sm:p-5 rounded-2xl border space-y-3 ${
+                    className={`p-4 sm:p-6 rounded-2xl border ${
                       isLightTheme && !win.isIncognito
-                        ? 'bg-indigo-50/70 border-indigo-200'
-                        : 'bg-gradient-to-br from-[#1c1633] to-[#151824] border-violet-700/40'
+                        ? 'bg-gradient-to-br from-blue-50/80 via-white to-indigo-50/70 border-blue-200/80 text-slate-900'
+                        : 'bg-gradient-to-b from-[#1a1d26] to-[#141720] border-slate-700/70 text-slate-100'
                     }`}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="inline-flex items-center gap-1.5 text-xs font-bold text-violet-400">
-                        <Sparkles className="w-4 h-4" />
-                        <span>AI Mode Overview · {payload.engineName}</span>
+                    {/* Header Row: Sparkle + AI Overview + Listen Speaker */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                      <div className="flex items-center gap-2.5">
+                        <span className="inline-flex items-center gap-1.5 text-sm font-bold">
+                          <Sparkles className="w-4 h-4 text-blue-400" />
+                          <span>AI Overview</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleToggleSpeakOverview(
+                              activeTab.id,
+                              [
+                                payload.aiOverview?.summary,
+                                payload.aiOverview?.secondaryHeading,
+                                ...(payload.aiOverview?.secondaryPoints || []),
+                              ]
+                                .filter(Boolean)
+                                .join('. ')
+                            )
+                          }
+                          aria-label={speakingOverviewTabId === activeTab.id ? 'Stop audio overview' : 'Listen to AI Overview'}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors ${
+                            speakingOverviewTabId === activeTab.id
+                              ? 'bg-blue-600 text-white'
+                              : isLightTheme && !win.isIncognito
+                                ? 'bg-slate-200/80 hover:bg-slate-300 text-slate-700'
+                                : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                          }`}
+                        >
+                          <Volume2 className="w-3.5 h-3.5" />
+                          <span>{speakingOverviewTabId === activeTab.id ? 'Stop' : 'Listen'}</span>
+                        </button>
                       </div>
-                      <span className="text-[11px] text-slate-400">
-                        {payload.aiOverview.modeLabel || 'Live Web Grounded'}
+                      <span className="text-[11px] font-medium text-slate-400">
+                        {payload.aiOverview.modeLabel || 'Live Google Grounded · 2026–2027'}
                       </span>
                     </div>
-                    <div className="text-xs sm:text-sm leading-relaxed whitespace-pre-wrap">
-                      {payload.aiOverview.summary}
-                    </div>
-                    {payload.aiOverview.sources.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {payload.aiOverview.sources.map((src) => (
-                          <button
-                            key={src.uri}
-                            type="button"
-                            onClick={() => void navigateTabToUrl(win.id, activeTab.id, src.uri)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-violet-950/70 border border-violet-700/40 text-[11px] text-violet-200 hover:border-violet-400"
+
+                    {/* Two-Column Content: Overview Left + Source Cards Right */}
+                    <div className="grid lg:grid-cols-[1.45fr_0.95fr] gap-5 items-start">
+                      <div className="space-y-4 min-w-0">
+                        <div className="flex flex-col sm:flex-row gap-4 items-start">
+                          <div className="flex-1 min-w-0 space-y-2.5 text-sm leading-relaxed">
+                            {payload.aiOverview.headlineHighlight && (
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span
+                                  className={`inline-block px-2 py-0.5 rounded-md font-bold text-sm ${
+                                    isLightTheme && !win.isIncognito
+                                      ? 'bg-blue-600 text-white'
+                                      : 'bg-[#1a4b99] text-blue-100'
+                                  }`}
+                                >
+                                  {payload.aiOverview.headlineHighlight}
+                                </span>
+                              </div>
+                            )}
+                            <p className="whitespace-pre-wrap text-[13px] sm:text-sm leading-relaxed">
+                              {payload.aiOverview.summary.replace(/\*\*/g, '')}
+                            </p>
+                            {payload.aiOverview.sources.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                {payload.aiOverview.sources.slice(0, 4).map((src, idx) => (
+                                  <button
+                                    key={`${src.uri}-${idx}`}
+                                    type="button"
+                                    onClick={() => void navigateTabToUrl(win.id, activeTab.id, src.uri)}
+                                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-medium transition-colors ${
+                                      isLightTheme && !win.isIncognito
+                                        ? 'bg-white border-slate-300 text-slate-700 hover:border-blue-500'
+                                        : 'bg-[#252936] border-slate-700/80 text-slate-200 hover:border-blue-400'
+                                    }`}
+                                  >
+                                    <Globe className="w-3 h-3 text-blue-400 shrink-0" />
+                                    <span className="max-w-[160px] truncate">{src.title}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          {(payload.wikipedia?.thumbnailUrl || payload.images[0]?.imageUrl) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void navigateTabToUrl(
+                                  win.id,
+                                  activeTab.id,
+                                  payload.wikipedia?.url || payload.images[0]?.sourceUrl || payload.directEngineUrl
+                                )
+                              }
+                              className="w-28 h-28 sm:w-32 sm:h-28 rounded-2xl overflow-hidden border border-slate-700/60 shrink-0 bg-slate-900 group"
+                            >
+                              <img
+                                src={payload.wikipedia?.thumbnailUrl || payload.images[0]?.imageUrl}
+                                alt={payload.aiOverview.headlineHighlight || payload.query}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                              />
+                            </button>
+                          )}
+                        </div>
+
+                        {payload.aiOverview.secondaryPoints && payload.aiOverview.secondaryPoints.length > 0 && (
+                          <div className="pt-2 border-t border-slate-700/40 space-y-2.5">
+                            {payload.aiOverview.secondaryHeading && (
+                              <h4 className="text-sm font-bold">
+                                {payload.aiOverview.secondaryHeading}
+                              </h4>
+                            )}
+                            <div className="flex items-start gap-3">
+                              {payload.images[1]?.imageUrl && (
+                                <img
+                                  src={payload.images[1].imageUrl}
+                                  alt={payload.aiOverview.secondaryHeading || payload.query}
+                                  referrerPolicy="no-referrer"
+                                  className="w-16 h-16 rounded-xl object-cover shrink-0 border border-slate-700/60"
+                                />
+                              )}
+                              <ul className="space-y-1.5 text-xs sm:text-[13px] opacity-90 min-w-0 flex-1">
+                                {payload.aiOverview.secondaryPoints.map((pt, idx) => (
+                                  <li key={`sec-pt-${idx}`} className="leading-relaxed">
+                                    • {pt.replace(/\*\*/g, '')}
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          </div>
+                        )}
+
+                        {expandedOverviewTabs[activeTab.id] && payload.aiOverview.expandedDetails && (
+                          <div
+                            className={`p-3.5 rounded-xl border text-xs sm:text-[13px] leading-relaxed whitespace-pre-wrap ${
+                              isLightTheme && !win.isIncognito
+                                ? 'bg-white/90 border-slate-200 text-slate-700'
+                                : 'bg-[#10131b] border-slate-700/70 text-slate-300'
+                            }`}
                           >
-                            <Globe className="w-3 h-3" />
-                            <span className="max-w-[180px] truncate">{src.title}</span>
+                            {payload.aiOverview.expandedDetails.replace(/\*\*/g, '')}
+                          </div>
+                        )}
+
+                        {(payload.aiOverview.expandedDetails || payload.aiOverview.sources.length > 0) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedOverviewTabs((prev) => ({
+                                ...prev,
+                                [activeTab.id]: !prev[activeTab.id],
+                              }))
+                            }
+                            className={`w-full py-2.5 rounded-full border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                              isLightTheme && !win.isIncognito
+                                ? 'bg-white hover:bg-slate-100 border-slate-300 text-slate-800'
+                                : 'bg-[#202430] hover:bg-[#282d3b] border-slate-700/80 text-slate-100'
+                            }`}
+                          >
+                            <span>
+                              {expandedOverviewTabs[activeTab.id] ? 'Show less' : 'Show more'}
+                            </span>
+                            <ChevronDown
+                              className={`w-3.5 h-3.5 transition-transform ${
+                                expandedOverviewTabs[activeTab.id] ? 'rotate-180' : ''
+                              }`}
+                            />
                           </button>
-                        ))}
+                        )}
                       </div>
-                    )}
+
+                      {/* Right Column: Rich Grounded Source Cards */}
+                      {(payload.aiOverview.sourceCards?.length || 0) > 0 && (
+                        <div className="space-y-2.5">
+                          {payload.aiOverview.sourceCards!.slice(0, 3).map((card, idx) => (
+                            <button
+                              key={`src-card-${card.url}-${idx}`}
+                              type="button"
+                              onClick={() => void navigateTabToUrl(win.id, activeTab.id, card.url)}
+                              className={`w-full text-left p-3.5 rounded-2xl border flex items-start justify-between gap-3 transition-colors ${
+                                isLightTheme && !win.isIncognito
+                                  ? 'bg-white hover:border-blue-400 border-slate-200'
+                                  : 'bg-[#1e222d] hover:border-blue-500/70 border-slate-700/70'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-400">
+                                  <span className="w-4 h-4 rounded-full bg-slate-700/70 text-[9px] font-bold flex items-center justify-center uppercase text-slate-200 shrink-0">
+                                    {card.host.charAt(0)}
+                                  </span>
+                                  <span className="truncate">{card.host}</span>
+                                </div>
+                                <p className="text-xs sm:text-[13px] font-bold line-clamp-2 leading-snug">
+                                  {card.title}
+                                </p>
+                                {card.snippet && (
+                                  <p className="text-[11px] text-slate-400 line-clamp-2 leading-relaxed">
+                                    {card.snippet}
+                                  </p>
+                                )}
+                              </div>
+                              {card.imageUrl && (
+                                <img
+                                  src={card.imageUrl}
+                                  alt={card.title}
+                                  referrerPolicy="no-referrer"
+                                  className="w-14 h-14 rounded-xl object-cover shrink-0 border border-slate-700/50"
+                                />
+                              )}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 ) : activeSubTab === 'ai' ? (
                   <div className="p-5 rounded-2xl border border-violet-700/40 bg-[#171824] flex flex-wrap items-center justify-between gap-3">
@@ -2016,7 +2242,7 @@ export function WebBrowserWorkspace({
                         Generate AI Mode Overview for &ldquo;{payload.query}&rdquo;
                       </p>
                       <p className="text-xs text-slate-400">
-                        Synthesizes live web search, news, and Wikipedia facts.
+                        Synthesizes live web search, news, and Wikipedia facts through 2027.
                       </p>
                     </div>
                     <button
@@ -2039,8 +2265,7 @@ export function WebBrowserWorkspace({
                       <span>Load Live AI Answer</span>
                     </button>
                   </div>
-                ) : null
-              )}
+                ) : null)}
 
               {/* Wikipedia Knowledge Card (shown in All, AI Mode, and dedicated Wikipedia tab) */}
               {(activeSubTab === 'wikipedia' ||
@@ -2107,9 +2332,9 @@ export function WebBrowserWorkspace({
                           Related Wikipedia Topics
                         </p>
                         <div className="flex flex-wrap gap-1.5">
-                          {payload.wikipedia.relatedArticles.map((rel) => (
+                          {payload.wikipedia.relatedArticles.map((rel, idx) => (
                             <button
-                              key={rel.url}
+                              key={`${rel.url}-${idx}`}
                               type="button"
                               onClick={() =>
                                 void navigateTabToUrl(win.id, activeTab.id, rel.url)
@@ -2200,9 +2425,9 @@ export function WebBrowserWorkspace({
                   </h3>
                   <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
                     {(activeSubTab === 'videos' ? payload.videos : payload.videos.slice(0, 3)).map(
-                      (vid) => (
+                      (vid, idx) => (
                         <div
-                          key={vid.videoId}
+                          key={`${vid.videoId}-${idx}`}
                           className={`rounded-xl overflow-hidden border flex flex-col ${
                             isLightTheme && !win.isIncognito
                               ? 'border-slate-200 bg-slate-50'
@@ -2247,9 +2472,9 @@ export function WebBrowserWorkspace({
                   <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
                     Latest Stories
                   </h3>
-                  {payload.newsResults.map((item) => (
+                  {payload.newsResults.map((item, idx) => (
                     <div
-                      key={item.url}
+                      key={`${item.url}-${idx}`}
                       className={`p-4 rounded-xl border transition-colors ${
                         isLightTheme && !win.isIncognito
                           ? 'border-slate-200 bg-white hover:border-blue-400'
@@ -2297,9 +2522,9 @@ export function WebBrowserWorkspace({
                       </button>
                     </div>
                   ) : (
-                    payload.webResults.map((resItem) => (
+                    payload.webResults.map((resItem, idx) => (
                       <div
-                        key={resItem.url}
+                        key={`${resItem.url}-${idx}`}
                         className={`p-4 rounded-xl border flex flex-col gap-1 transition-colors ${
                           isLightTheme && !win.isIncognito
                             ? 'border-slate-200 bg-white hover:border-blue-500/50'
@@ -2823,7 +3048,7 @@ export function WebBrowserWorkspace({
               {[
                 { id: 'home', label: 'Trending Home' },
                 { id: 'music', label: 'Music' },
-                { id: 'coding', label: 'Coding & AI' },
+                { id: 'tech', label: 'Tech & AI' },
                 { id: 'education', label: 'Education' },
                 { id: 'movies', label: 'Movies & Trailers' },
                 { id: 'gaming', label: 'Gaming' },
@@ -3041,9 +3266,9 @@ export function WebBrowserWorkspace({
               </div>
             ) : (
               <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {yt.videos.map((vid) => (
+                {yt.videos.map((vid, idx) => (
                   <button
-                    key={vid.videoId}
+                    key={`${vid.videoId}-${idx}`}
                     type="button"
                     onClick={() => void openYouTubeVideoInBrowser(win.id, tab.id, vid.videoId)}
                     className="group text-left rounded-xl overflow-hidden border border-slate-800 bg-[#171922] hover:border-red-500/70 transition-colors flex flex-col"
@@ -3574,7 +3799,7 @@ export function WebBrowserWorkspace({
                       <div className="flex flex-wrap gap-2">
                         {tab.inspected.detectedVideoUrls.map((vidUrl, i) => (
                           <button
-                            key={vidUrl}
+                            key={`${vidUrl}-${i}`}
                             type="button"
                             onClick={() => handleAddMediaUrl(vidUrl, win.id)}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-700 text-white text-xs font-semibold"
@@ -3595,9 +3820,9 @@ export function WebBrowserWorkspace({
                     ))}
                     {tab.inspected.links.length > 0 && (
                       <div className="grid sm:grid-cols-2 gap-1.5 pt-2 border-t border-slate-200 dark:border-slate-800">
-                        {tab.inspected.links.map((lnk) => (
+                        {tab.inspected.links.map((lnk, idx) => (
                           <button
-                            key={lnk.url}
+                            key={`${lnk.url}-${idx}`}
                             type="button"
                             onClick={() =>
                               void navigateTabToUrl(win.id, tab.id, lnk.url)

@@ -12,6 +12,10 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react';
+import {
+  describeMicrophoneError,
+  ensureMicrophoneAccess,
+} from '../lib/microphonePermission';
 
 export type PluginId =
   | 'web_search'
@@ -80,20 +84,33 @@ export async function compressImageFile(
       el.src = objectUrl;
     });
 
-    const maxSide = 1280;
-    const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
-    const width = Math.max(1, Math.round((img.width || 800) * scale));
-    const height = Math.max(1, Math.round((img.height || 600) * scale));
+    const maxAttempts = [
+      { maxSide: 1280, quality: 0.84 },
+      { maxSide: 1080, quality: 0.72 },
+      { maxSide: 840, quality: 0.6 },
+    ];
 
+    let dataUrl = '';
+    let base64 = '';
     const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas unavailable to process image.');
-    ctx.drawImage(img, 0, 0, width, height);
 
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.84);
-    const base64 = dataUrl.split(',')[1] || '';
+    for (const attempt of maxAttempts) {
+      const scale = Math.min(1, attempt.maxSide / Math.max(img.width || 1, img.height || 1));
+      const width = Math.max(1, Math.round((img.width || 800) * scale));
+      const height = Math.max(1, Math.round((img.height || 600) * scale));
+      canvas.width = width;
+      canvas.height = height;
+      ctx.clearRect(0, 0, width, height);
+      ctx.drawImage(img, 0, 0, width, height);
+
+      dataUrl = canvas.toDataURL('image/jpeg', attempt.quality);
+      base64 = dataUrl.split(',')[1] || '';
+      if (base64.length <= 2_800_000) {
+        break;
+      }
+    }
 
     return {
       id: makeAttachmentId(),
@@ -118,8 +135,8 @@ export async function readDocumentFile(file: File): Promise<AttachmentItem> {
   }
 
   if (isPdf) {
-    if (file.size > 1_100_000) {
-      throw new Error(`PDF "${file.name}" is larger than 1.1 MB. Please upload a smaller PDF.`);
+    if (file.size > 6_000_000) {
+      throw new Error(`PDF "${file.name}" is larger than 6 MB. Please upload a smaller PDF.`);
     }
     const base64 = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
@@ -814,7 +831,7 @@ export function MultimodalActionBar({
     }
   };
 
-  const handleMicDictation = () => {
+  const handleMicDictation = async () => {
     if (!onDictatePrompt) return;
     const win = window as unknown as {
       SpeechRecognition?: new () => {
@@ -822,7 +839,7 @@ export function MultimodalActionBar({
         interimResults: boolean;
         maxAlternatives: number;
         onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-        onerror: (() => void) | null;
+        onerror: ((evt: { error?: string }) => void) | null;
         onend: (() => void) | null;
         start: () => void;
       };
@@ -831,7 +848,7 @@ export function MultimodalActionBar({
         interimResults: boolean;
         maxAlternatives: number;
         onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-        onerror: (() => void) | null;
+        onerror: ((evt: { error?: string }) => void) | null;
         onend: (() => void) | null;
         start: () => void;
       };
@@ -842,9 +859,15 @@ export function MultimodalActionBar({
       return;
     }
 
+    const perm = await ensureMicrophoneAccess();
+    if (!perm.ok) {
+      onAttachmentError(perm.error || 'Microphone permission denied.');
+      return;
+    }
+
     try {
       const rec = new SpeechRec();
-      rec.lang = navigator.language || 'en-US';
+      rec.lang = navigator.language || 'en-IN';
       rec.interimResults = false;
       rec.maxAlternatives = 1;
       setIsDictating(true);
@@ -852,11 +875,17 @@ export function MultimodalActionBar({
         const text = evt.results?.[0]?.[0]?.transcript?.trim();
         if (text) onDictatePrompt(text);
       };
-      rec.onerror = () => setIsDictating(false);
+      rec.onerror = (evt) => {
+        setIsDictating(false);
+        if (evt?.error === 'not-allowed' || evt?.error === 'service-not-allowed') {
+          onAttachmentError(describeMicrophoneError(new Error('Microphone permission denied.')));
+        }
+      };
       rec.onend = () => setIsDictating(false);
       rec.start();
-    } catch {
+    } catch (err) {
       setIsDictating(false);
+      onAttachmentError(describeMicrophoneError(err));
     }
   };
 

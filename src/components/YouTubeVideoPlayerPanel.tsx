@@ -78,7 +78,7 @@ interface YouTubeVideoPlayerPanelProps {
 const HOME_CATEGORIES = [
   { id: 'home', label: 'Home' },
   { id: 'music', label: 'Music' },
-  { id: 'coding', label: 'Coding & AI' },
+  { id: 'tech', label: 'Tech & AI' },
   { id: 'education', label: 'Education' },
   { id: 'movies', label: 'Movies & Trailers' },
   { id: 'gaming', label: 'Gaming' },
@@ -628,7 +628,7 @@ export function YouTubeVideoPlayerPanel({
               const isCurrent = parsedActive.videoId === item.videoId;
               return (
                 <button
-                  key={item.videoId}
+                  key={`${item.videoId}-${idx}`}
                   type="button"
                   onClick={() => handlePlaySelectedVideo(item.url, 0)}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
@@ -986,9 +986,9 @@ export function YouTubeVideoPlayerPanel({
                         Jump to AI chapter timestamps
                       </p>
                       <div className="flex flex-wrap gap-1.5">
-                        {detectedTimestamps.map((ts) => (
+                        {detectedTimestamps.map((ts, idx) => (
                           <button
-                            key={ts.seconds}
+                            key={`${ts.seconds}-${idx}`}
                             type="button"
                             onClick={() => handleJumpToTime(ts.seconds)}
                             className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 hover:border-blue-600/60 text-[11px] font-mono tabular-nums text-slate-700 dark:text-slate-300 transition-colors"
@@ -1162,9 +1162,9 @@ export function YouTubeVideoPlayerPanel({
                     metadata.relatedVideos &&
                     metadata.relatedVideos.length > 0 && (
                       <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 max-h-64 overflow-y-auto space-y-2">
-                        {metadata.relatedVideos.map((rel) => (
+                        {metadata.relatedVideos.map((rel, idx) => (
                           <button
-                            key={rel.videoId}
+                            key={`${rel.videoId}-${idx}`}
                             type="button"
                             onClick={() => handlePlaySelectedVideo(rel.canonicalUrl, 0)}
                             className="w-full text-left p-2 rounded-lg hover:bg-white dark:hover:bg-slate-900 border border-transparent hover:border-slate-200 dark:hover:border-slate-800 flex items-center gap-3 transition-colors"
@@ -1278,9 +1278,9 @@ export function YouTubeVideoPlayerPanel({
                     </button>
                   </div>
                   <div className="flex gap-2.5 overflow-x-auto pb-1">
-                    {watchHistory.slice(0, 6).map((item) => (
+                    {watchHistory.slice(0, 6).map((item, idx) => (
                       <button
-                        key={item.videoId}
+                        key={`${item.videoId}-cw-${idx}`}
                         type="button"
                         onClick={() =>
                           handlePlaySelectedVideo(
@@ -1363,11 +1363,11 @@ export function YouTubeVideoPlayerPanel({
                 </p>
               ) : (
                 <div className="grid sm:grid-cols-2 gap-3">
-                  {searchResults.map((vid) => {
+                  {searchResults.map((vid, idx) => {
                     const isPlayingThis = parsedActive.videoId === vid.videoId;
                     return (
                       <div
-                        key={vid.videoId}
+                        key={`${vid.videoId}-${idx}`}
                         className={`rounded-xl border overflow-hidden flex flex-col transition-colors ${
                           isPlayingThis
                             ? 'border-blue-600 bg-blue-50/40 dark:bg-blue-950/30'
@@ -1535,11 +1535,11 @@ export function YouTubeVideoPlayerPanel({
                   </div>
 
                   <div className="space-y-2.5">
-                    {watchHistory.map((item) => {
+                    {watchHistory.map((item, idx) => {
                       const isPlayingThis = parsedActive.videoId === item.videoId;
                       return (
                         <div
-                          key={item.videoId}
+                          key={`${item.videoId}-${idx}`}
                           className={`p-2.5 rounded-xl border flex flex-col sm:flex-row gap-3 ${
                             isPlayingThis
                               ? 'border-blue-600 bg-blue-50/40 dark:bg-blue-950/30'
@@ -1718,9 +1718,9 @@ export function YouTubeVideoPlayerPanel({
                   </div>
 
                   <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 overflow-hidden">
-                    {searchHistory.map((item) => (
+                    {searchHistory.map((item, idx) => (
                       <div
-                        key={item.id}
+                        key={`${item.id}-${idx}`}
                         className="px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-white dark:hover:bg-slate-900 transition-colors"
                       >
                         <button

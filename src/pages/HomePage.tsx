@@ -8,6 +8,7 @@ import {
   Moon,
   Search,
   Send,
+  Smartphone,
   Sun,
 } from 'lucide-react';
 import { AI_TOOLS, SUBSCRIPTION_PLANS, type ToolCategory } from '../data/tools';
@@ -21,6 +22,8 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { submitContactMessage } from '../lib/firestoreService';
 import { BrandMark, ToolIcon } from '../components/BrandMark';
+import { PWAInstallButton } from '../components/PWAInstallBanner';
+import { AppDownloadShareModal } from '../components/AppDownloadShareModal';
 import type { AppRoute } from '../components/Navbar';
 
 interface HomePageProps {
@@ -32,6 +35,7 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
   const { firebaseUser, isVerified } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const [searchQuery, setSearchQuery] = useState('');
+  const [shareOpen, setShareOpen] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<'all' | ToolCategory>('all');
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('monthly');
   const [countryCode, setCountryCode] = useState<string>(() => {
@@ -138,7 +142,7 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
               One Platform. Every AI Tool.
             </h1>
             <p className="mt-5 text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
-              Chat, write, code, analyze spreadsheets, translate across languages, and plan business strategy inside one secure workspace built for global teams and solo creators.
+              Chat, write, produce music &amp; beats, analyze spreadsheets, translate across languages, and plan business strategy inside one full-screen workspace built for mobile and desktop.
             </p>
 
             {/* Live Search AI Tools Bar */}
@@ -149,7 +153,7 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search AI tools (Chat, Excel, Coding, Translation...)"
+                  placeholder="Search AI tools (Chat, Music & Beats, Excel, Translation...)"
                   aria-label="Search AI tools"
                   className="w-full pl-11 pr-4 py-3 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
@@ -169,6 +173,14 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
 
               <button
                 type="button"
+                onClick={() => onNavigate({ view: 'tool', toolId: 'music' })}
+                className="px-5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-semibold text-slate-900 dark:text-slate-100 transition-colors whitespace-nowrap shrink-0"
+              >
+                Music &amp; Beats Studio
+              </button>
+
+              <button
+                type="button"
                 onClick={() => onNavigate({ view: 'tool', toolId: 'browser' })}
                 className="px-5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-semibold text-slate-900 dark:text-slate-100 transition-colors whitespace-nowrap shrink-0"
               >
@@ -177,11 +189,14 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
 
               <button
                 type="button"
-                onClick={() => onNavigate({ view: 'workspace' })}
-                className="px-5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-semibold text-slate-900 dark:text-slate-100 transition-colors whitespace-nowrap shrink-0"
+                onClick={() => setShareOpen(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-sm font-semibold transition-colors whitespace-nowrap shrink-0"
               >
-                Google Workspace
+                <Smartphone className="w-4 h-4" />
+                <span>Phone App, APK &amp; Share</span>
               </button>
+
+              <PWAInstallButton />
 
               {!firebaseUser || !isVerified ? (
                 <>
@@ -402,32 +417,37 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
           </div>
 
           <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 grid sm:grid-cols-5 items-stretch">
-            <div className="sm:col-span-2 min-h-[180px] bg-slate-200 dark:bg-slate-800">
-              <img
-                src="/src/assets/images/tool_showcase_code_1796385210248.jpg"
-                alt="Precision engineering prism"
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
-              />
+            <div className="sm:col-span-2 min-h-[180px] bg-slate-950 p-5 flex flex-col justify-between text-white">
+              <div className="text-[11px] font-mono text-blue-400">DAW · 140 BPM · F MINOR</div>
+              <div className="flex items-end gap-1.5 h-20 my-2" aria-hidden="true">
+                {[36, 68, 48, 86, 62, 92, 54, 78, 42, 88, 70, 52].map((pct, i) => (
+                  <div
+                    key={i}
+                    className="flex-1 rounded-t bg-gradient-to-t from-blue-600 via-cyan-500 to-indigo-400"
+                    style={{ height: `${pct}%` }}
+                  />
+                ))}
+              </div>
+              <div className="text-[11px] font-mono text-slate-400">6-Track Drums · 808 · WAV</div>
             </div>
             <div className="sm:col-span-3 p-6 flex flex-col justify-between">
               <div>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Coding · Excel · Business
+                  Music &amp; Beats · Studio DAW · WAV Export
                 </p>
                 <h3 className="mt-2 text-lg font-bold text-slate-900 dark:text-white">
-                  Structured logic for technical & financial work
+                  Pro multi-track beat studio &amp; synth workstation
                 </h3>
                 <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Debug TypeScript and Python modules, generate exact Excel XLOOKUP formulas, and stress-test financial assumptions.
+                  Compose Trap, Lo-Fi, EDM, or Desi beats with AI, record vocals on mic, shape reverb &amp; FX, and export lossless WAV files.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => onNavigate({ view: 'tool', toolId: 'coding' })}
+                onClick={() => onNavigate({ view: 'tool', toolId: 'music' })}
                 className="mt-4 self-start text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
               >
-                <span>Open AI Coding Assistant</span>
+                <span>Open AI Music &amp; Beats Assistant</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -760,6 +780,8 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
           </div>
         </div>
       </footer>
+
+      <AppDownloadShareModal isOpen={shareOpen} onClose={() => setShareOpen(false)} />
     </div>
   );
 }

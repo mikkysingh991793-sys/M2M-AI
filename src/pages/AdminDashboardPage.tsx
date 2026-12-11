@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
-import { CheckCircle2, Loader2, QrCode, RefreshCw, Save, Wallet } from 'lucide-react';
+import { CheckCircle2, CreditCard, Loader2, Lock, QrCode, RefreshCw, Save, Wallet } from 'lucide-react';
 import {
   formatCurrencyAmount,
   getPaymentMethodDefinition,
@@ -36,6 +36,22 @@ function isSafeHttpUrl(raw: string): boolean {
   }
 }
 
+function detectMerchantCardNetwork(
+  digits: string
+): 'Visa' | 'Mastercard' | 'RuPay' | 'Amex' | 'Other' {
+  if (/^4/.test(digits)) return 'Visa';
+  if (/^(5[1-5]|2[2-7])/.test(digits)) return 'Mastercard';
+  if (/^3[47]/.test(digits)) return 'Amex';
+  if (/^(60|65|81|82|508)/.test(digits)) return 'RuPay';
+  return 'Other';
+}
+
+function formatReceivingExpiry(raw: string): string {
+  const digits = raw.replace(/\D/g, '').slice(0, 4);
+  if (digits.length <= 2) return digits;
+  return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+}
+
 const PLAN_DAILY_LIMITS: Record<PlanTier, number> = {
   free: 25,
   pro: 500,
@@ -52,6 +68,7 @@ export function AdminDashboardPage() {
   const [merchantForm, setMerchantForm] = useState<Omit<MerchantSettings, 'updatedAt'>>({
     ...DEFAULT_MERCHANT_SETTINGS,
   });
+  const [receivingCardDigitsInput, setReceivingCardDigitsInput] = useState<string>('');
   const [previewQrDataUrl, setPreviewQrDataUrl] = useState<string>('');
   const [savingMerchant, setSavingMerchant] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -93,7 +110,17 @@ export function AdminDashboardPage() {
         bankDetails: merchant.bankDetails || '',
         customQrUrl: merchant.customQrUrl || '',
         autoActivatePayments: Boolean(merchant.autoActivatePayments),
+        receivingCardHolder: merchant.receivingCardHolder || '',
+        receivingCardBank: merchant.receivingCardBank || '',
+        receivingCardType: merchant.receivingCardType || '',
+        receivingCardNetwork: merchant.receivingCardNetwork || '',
+        receivingCardLast4: merchant.receivingCardLast4 || '',
+        receivingCardExpiry: merchant.receivingCardExpiry || '',
+        receivingCardSettlementAlias: merchant.receivingCardSettlementAlias || '',
       });
+      setReceivingCardDigitsInput(
+        merchant.receivingCardLast4 ? `•••• •••• •••• ${merchant.receivingCardLast4}` : ''
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load admin records.');
     } finally {
@@ -278,8 +305,11 @@ export function AdminDashboardPage() {
     setSavingMerchant(true);
     try {
       await adminSaveMerchantSettings(merchantForm);
+      if (merchantForm.receivingCardLast4) {
+        setReceivingCardDigitsInput(`•••• •••• •••• ${merchantForm.receivingCardLast4}`);
+      }
       setNotice(
-        'Merchant receiving details & QR configuration saved. All visitors will now see your live UPI ID, QR code, and payment links on Plans & Billing.'
+        'Merchant receiving details, debit/credit card payout configuration & live QR saved. All visitors will now see your receiving details on Plans & Billing.'
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save payment settings.');
@@ -761,6 +791,216 @@ export function AdminDashboardPage() {
                     />
                   </div>
 
+                  <div className="sm:col-span-2 p-4 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/40 dark:bg-blue-950/20 space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="inline-flex items-center gap-2 text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
+                        <CreditCard className="w-4 h-4 text-blue-700 dark:text-blue-400" />
+                        <span>Direct Receiving Debit &amp; Credit Card Setup</span>
+                      </div>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                        <Lock className="w-3 h-3" />
+                        <span>PCI Safe · Only masked last 4 saved</span>
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                      Link your Debit or Credit Card &amp; its settlement bank/UPI handle so incoming card payments settle directly into your linked bank account. For your security, full card numbers and CVV are never stored.
+                    </p>
+
+                    <div className="grid sm:grid-cols-2 gap-3">
+                      <div>
+                        <label
+                          htmlFor="merchant-card-type"
+                          className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                        >
+                          Receiving Card Type
+                        </label>
+                        <select
+                          id="merchant-card-type"
+                          value={merchantForm.receivingCardType || ''}
+                          onChange={(e) =>
+                            setMerchantForm((prev) => ({
+                              ...prev,
+                              receivingCardType: e.target.value as 'debit' | 'credit' | 'both' | '',
+                            }))
+                          }
+                          className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                        >
+                          <option value="">Select Debit / Credit Card</option>
+                          <option value="debit">Debit Card (Direct Bank Linked)</option>
+                          <option value="credit">Credit Card (Settlement Linked)</option>
+                          <option value="both">Debit &amp; Credit Cards Enabled</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="merchant-card-network"
+                          className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                        >
+                          Card Network
+                        </label>
+                        <select
+                          id="merchant-card-network"
+                          value={merchantForm.receivingCardNetwork || ''}
+                          onChange={(e) =>
+                            setMerchantForm((prev) => ({
+                              ...prev,
+                              receivingCardNetwork: e.target.value as
+                                | 'Visa'
+                                | 'Mastercard'
+                                | 'RuPay'
+                                | 'Amex'
+                                | 'Other'
+                                | '',
+                            }))
+                          }
+                          className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                        >
+                          <option value="">Auto / Select Network</option>
+                          <option value="Visa">Visa</option>
+                          <option value="Mastercard">Mastercard</option>
+                          <option value="RuPay">RuPay</option>
+                          <option value="Amex">American Express</option>
+                          <option value="Other">Other Network</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="merchant-card-holder"
+                          className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                        >
+                          Cardholder Name
+                        </label>
+                        <input
+                          id="merchant-card-holder"
+                          type="text"
+                          maxLength={120}
+                          value={merchantForm.receivingCardHolder || ''}
+                          onChange={(e) =>
+                            setMerchantForm((prev) => ({
+                              ...prev,
+                              receivingCardHolder: e.target.value,
+                            }))
+                          }
+                          placeholder="Name printed on your Debit/Credit card"
+                          className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="merchant-card-bank"
+                          className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                        >
+                          Issuing Bank Name
+                        </label>
+                        <input
+                          id="merchant-card-bank"
+                          type="text"
+                          maxLength={120}
+                          value={merchantForm.receivingCardBank || ''}
+                          onChange={(e) =>
+                            setMerchantForm((prev) => ({
+                              ...prev,
+                              receivingCardBank: e.target.value,
+                            }))
+                          }
+                          placeholder="e.g. SBI, HDFC Bank, ICICI, Axis"
+                          className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="merchant-card-number"
+                          className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                        >
+                          Card Number or Last 4 Digits
+                        </label>
+                        <input
+                          id="merchant-card-number"
+                          type="text"
+                          inputMode="numeric"
+                          value={receivingCardDigitsInput}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            setReceivingCardDigitsInput(raw);
+                            const digits = raw.replace(/\D/g, '');
+                            if (digits.length >= 4) {
+                              const detected =
+                                digits.length >= 6 ? detectMerchantCardNetwork(digits) : undefined;
+                              setMerchantForm((prev) => ({
+                                ...prev,
+                                receivingCardLast4: digits.slice(-4),
+                                receivingCardNetwork:
+                                  detected && !prev.receivingCardNetwork
+                                    ? detected
+                                    : detected && digits.length >= 6
+                                      ? detected
+                                      : prev.receivingCardNetwork,
+                              }));
+                            } else if (digits.length === 0 && !raw.includes('•')) {
+                              setMerchantForm((prev) => ({
+                                ...prev,
+                                receivingCardLast4: '',
+                              }));
+                            }
+                          }}
+                          placeholder="Enter card digits or last 4 (saves •••• 1234)"
+                          className="w-full px-3 py-2 text-xs sm:text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="merchant-card-expiry"
+                          className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                        >
+                          Expiry (MM/YY, optional)
+                        </label>
+                        <input
+                          id="merchant-card-expiry"
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={5}
+                          value={merchantForm.receivingCardExpiry || ''}
+                          onChange={(e) =>
+                            setMerchantForm((prev) => ({
+                              ...prev,
+                              receivingCardExpiry: formatReceivingExpiry(e.target.value),
+                            }))
+                          }
+                          placeholder="MM/YY"
+                          className="w-full px-3 py-2 text-xs sm:text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <label
+                          htmlFor="merchant-card-settlement"
+                          className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                        >
+                          Linked Bank / UPI / Settlement Handle for Card Payouts
+                        </label>
+                        <input
+                          id="merchant-card-settlement"
+                          type="text"
+                          maxLength={200}
+                          value={merchantForm.receivingCardSettlementAlias || ''}
+                          onChange={(e) =>
+                            setMerchantForm((prev) => ({
+                              ...prev,
+                              receivingCardSettlementAlias: e.target.value,
+                            }))
+                          }
+                          placeholder="Linked UPI ID (e.g. name@oksbi) or Bank A/C + IFSC for card settlement"
+                          className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
                   <div className="sm:col-span-2 p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
                     <label className="flex items-start gap-3 cursor-pointer">
                       <input
@@ -823,6 +1063,28 @@ export function AdminDashboardPage() {
                       {merchantForm.upiId.trim() || 'No UPI ID entered yet'}
                     </p>
                   </div>
+
+                  {merchantForm.receivingCardLast4 && (
+                    <div className="w-full p-3 rounded-xl bg-slate-900 text-white text-left space-y-1">
+                      <div className="flex items-center justify-between text-[11px] text-blue-300 font-semibold">
+                        <span className="uppercase">
+                          {merchantForm.receivingCardType === 'credit'
+                            ? 'Credit Card'
+                            : merchantForm.receivingCardType === 'both'
+                              ? 'Debit / Credit'
+                              : 'Debit Card'}
+                        </span>
+                        <span>{merchantForm.receivingCardNetwork || 'Card'}</span>
+                      </div>
+                      <p className="font-mono text-xs tracking-wider">
+                        •••• •••• •••• {merchantForm.receivingCardLast4}
+                      </p>
+                      <p className="text-[11px] text-slate-300 truncate">
+                        {merchantForm.receivingCardHolder || merchantForm.merchantName}
+                        {merchantForm.receivingCardBank ? ` · ${merchantForm.receivingCardBank}` : ''}
+                      </p>
+                    </div>
+                  )}
                 </div>
               </div>
 

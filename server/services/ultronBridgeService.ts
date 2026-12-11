@@ -23,8 +23,16 @@ interface ConnectedBridgeClient {
   connectedAt: string;
 }
 
+interface AdbBridgeStatus {
+  adbAvailable: boolean;
+  devicesRaw: string;
+  updatedAt: string;
+  fromDeviceName: string;
+}
+
 const pairingCodes = new Map<string, PairingEntry>();
 const roomClients = new Map<string, Map<string, ConnectedBridgeClient>>();
+const roomAdbStatus = new Map<string, AdbBridgeStatus>();
 
 const PAIRING_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -37,20 +45,33 @@ function cleanupExpiredPairingCodes(): void {
   }
 }
 
-export function issueUltronPairingCode(uid: string, email: string): {
+export function issueUltronPairingCode(
+  uid: string,
+  email: string,
+  forceNew = false
+): {
   pairingCode: string;
   expiresAt: string;
 } {
   cleanupExpiredPairingCodes();
 
-  // Reuse an active code for this uid if one already exists with >1h remaining
   const now = Date.now();
-  for (const [existingCode, entry] of pairingCodes.entries()) {
-    if (entry.uid === uid && entry.expiresAt - now > 3600_000) {
-      return {
-        pairingCode: existingCode,
-        expiresAt: new Date(entry.expiresAt).toISOString(),
-      };
+  if (!forceNew) {
+    // Reuse an active code for this uid if one already exists with >1h remaining
+    for (const [existingCode, entry] of pairingCodes.entries()) {
+      if (entry.uid === uid && entry.expiresAt - now > 3600_000) {
+        return {
+          pairingCode: existingCode,
+          expiresAt: new Date(entry.expiresAt).toISOString(),
+        };
+      }
+    }
+  } else {
+    // Replace existing pairing codes for this uid when explicitly rotating
+    for (const [existingCode, entry] of pairingCodes.entries()) {
+      if (entry.uid === uid) {
+        pairingCodes.delete(existingCode);
+      }
     }
   }
 
@@ -95,6 +116,20 @@ function broadcastRoomDevices(uid: string): void {
   }
 }
 
+function broadcastRoomAdbStatus(uid: string, status: AdbBridgeStatus): void {
+  const room = roomClients.get(uid);
+  if (!room) return;
+  for (const client of room.values()) {
+    safeSend(client.ws, {
+      type: 'adb_status',
+      adbAvailable: status.adbAvailable,
+      devicesRaw: status.devicesRaw,
+      updatedAt: status.updatedAt,
+      fromDeviceName: status.fromDeviceName,
+    });
+  }
+}
+
 const VALID_ROLES: readonly BridgeDeviceRole[] = [
   'laptop-browser',
   'phone-browser',
@@ -131,8 +166,17 @@ export function createUltronBridgeHandler(): (
         const room = roomClients.get(registeredClient.uid);
         if (room) {
           room.delete(registeredClient.deviceId);
+          if (registeredClient.role === 'desktop-agent') {
+            const hasAnotherAgent = Array.from(room.values()).some(
+              (c) => c.role === 'desktop-agent'
+            );
+            if (!hasAnotherAgent) {
+              roomAdbStatus.delete(registeredClient.uid);
+            }
+          }
           if (room.size === 0) {
             roomClients.delete(registeredClient.uid);
+            roomAdbStatus.delete(registeredClient.uid);
           } else {
             broadcastRoomDevices(registeredClient.uid);
           }
@@ -166,6 +210,7 @@ export function createUltronBridgeHandler(): (
 
         try {
           let uid = '';
+          let authMode: 'firebase' | 'pairing_code' = 'firebase';
           if (typeof msg.token === 'string' && msg.token.trim().length > 0) {
             const user = await verifyFirebaseToken(msg.token.trim());
             if (!user.emailVerified) {
@@ -174,15 +219,18 @@ export function createUltronBridgeHandler(): (
               return;
             }
             uid = user.uid;
+            authMode = 'firebase';
           } else if (typeof msg.pairingCode === 'string' && msg.pairingCode.trim().length > 0) {
             cleanupExpiredPairingCodes();
-            const entry = pairingCodes.get(msg.pairingCode.trim().toUpperCase());
+            const normalized = msg.pairingCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+            const entry = pairingCodes.get(normalized);
             if (!entry) {
               safeSend(ws, { type: 'error', error: 'Invalid or expired ULTRON pairing code.' });
               ws.close(4003, 'Invalid pairing code');
               return;
             }
             uid = entry.uid;
+            authMode = 'pairing_code';
           } else {
             safeSend(ws, {
               type: 'error',
@@ -203,7 +251,9 @@ export function createUltronBridgeHandler(): (
                 ? 'Python Desktop + ADB Agent'
                 : role === 'phone-browser'
                   ? 'Android / Mobile Browser'
-                  : 'Laptop M2M Console';
+                  : role === 'phone-agent'
+                    ? 'Android Background Service'
+                    : 'Laptop M2M Console';
 
           const capabilities = Array.isArray(msg.capabilities)
             ? msg.capabilities
@@ -244,8 +294,20 @@ export function createUltronBridgeHandler(): (
             deviceId,
             role,
             deviceName,
+            authMode,
           });
           broadcastRoomDevices(uid);
+
+          const cachedAdb = roomAdbStatus.get(uid);
+          if (cachedAdb) {
+            safeSend(ws, {
+              type: 'adb_status',
+              adbAvailable: cachedAdb.adbAvailable,
+              devicesRaw: cachedAdb.devicesRaw,
+              updatedAt: cachedAdb.updatedAt,
+              fromDeviceName: cachedAdb.fromDeviceName,
+            });
+          }
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Bridge registration failed.';
           safeSend(ws, { type: 'error', error: message });
@@ -260,6 +322,21 @@ export function createUltronBridgeHandler(): (
 
       if (msg.type === 'ping') {
         safeSend(ws, { type: 'pong', ts: Date.now() });
+        return;
+      }
+
+      if (msg.type === 'adb_status') {
+        const adbAvailable = Boolean(msg.adbAvailable);
+        const devicesRaw =
+          typeof msg.devicesRaw === 'string' ? msg.devicesRaw.slice(0, 2000) : '';
+        const status: AdbBridgeStatus = {
+          adbAvailable,
+          devicesRaw,
+          updatedAt: new Date().toISOString(),
+          fromDeviceName: registeredClient.deviceName,
+        };
+        roomAdbStatus.set(registeredClient.uid, status);
+        broadcastRoomAdbStatus(registeredClient.uid, status);
         return;
       }
 
@@ -308,6 +385,25 @@ export function createUltronBridgeHandler(): (
       }
 
       if (msg.type === 'command_result') {
+        const resultData =
+          typeof msg.data === 'object' && msg.data !== null
+            ? (msg.data as Record<string, unknown>)
+            : null;
+
+        if (
+          resultData &&
+          typeof resultData.devicesRaw === 'string' &&
+          typeof resultData.adbAvailable === 'boolean'
+        ) {
+          const adbStatus: AdbBridgeStatus = {
+            adbAvailable: resultData.adbAvailable,
+            devicesRaw: resultData.devicesRaw.slice(0, 2000),
+            updatedAt: new Date().toISOString(),
+            fromDeviceName: registeredClient.deviceName,
+          };
+          roomAdbStatus.set(registeredClient.uid, adbStatus);
+        }
+
         for (const peer of room.values()) {
           if (peer.deviceId === registeredClient.deviceId) continue;
           safeSend(peer.ws, {
@@ -315,9 +411,10 @@ export function createUltronBridgeHandler(): (
             fromDeviceId: registeredClient.deviceId,
             fromRole: registeredClient.role,
             fromDeviceName: registeredClient.deviceName,
+            action: typeof msg.action === 'string' ? msg.action.slice(0, 80) : '',
             ok: Boolean(msg.ok),
-            summary: typeof msg.summary === 'string' ? msg.summary.slice(0, 1000) : '',
-            data: msg.data ?? null,
+            summary: typeof msg.summary === 'string' ? msg.summary.slice(0, 1500) : '',
+            data: resultData,
             ts: Date.now(),
           });
         }

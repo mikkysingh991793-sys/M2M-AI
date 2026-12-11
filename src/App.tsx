@@ -38,6 +38,9 @@ function M2MRouter() {
           preselectCycle: cycle === 'annual' ? 'annual' : 'monthly',
         };
       }
+      if (params.has('ultron_pair')) {
+        return { view: 'tool', toolId: 'ultron' };
+      }
     } catch {
       // Ignore query parsing errors
     }
@@ -129,7 +132,7 @@ function M2MRouter() {
   return (
     <>
       {hasVisitedWorkspaceShell && (
-        <div className={isWorkspaceRoute ? 'block' : 'hidden'}>
+        <div className={isWorkspaceRoute ? 'flex-1 h-[100dvh] w-full flex flex-col overflow-hidden' : 'hidden'}>
           <WorkspaceLayout
             currentRoute={route}
             pageTitle={getWorkspaceTitle()}
@@ -148,7 +151,7 @@ function M2MRouter() {
                 <div
                   key={tid}
                   aria-hidden={!isCurrentTool}
-                  className={isCurrentTool ? 'block h-full' : inactiveClass}
+                  className={isCurrentTool ? 'flex-1 min-h-0 h-full w-full flex flex-col overflow-hidden' : inactiveClass}
                 >
                   <ToolWorkspacePage
                     toolId={tid}

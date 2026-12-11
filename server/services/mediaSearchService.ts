@@ -51,11 +51,34 @@ export function shouldEnrichVisualMedia(
   );
 }
 
+function scoreTitleMatch(title: string, queryText: string): number {
+  const normTitle = title.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  const normQuery = queryText.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!normTitle || !normQuery) return 0;
+  let score = 0;
+  if (normTitle === normQuery) score += 1000;
+  else if (normTitle.includes(normQuery)) score += 350;
+
+  const qTokens = Array.from(new Set(normQuery.split(' ').filter((t) => t.length >= 2)));
+  const titleWords = new Set(normTitle.split(' '));
+  let matched = 0;
+  for (const tok of qTokens) {
+    if (titleWords.has(tok) || normTitle.includes(tok)) {
+      matched += 1;
+      score += 40;
+    }
+  }
+  if (qTokens.length > 0 && matched === qTokens.length) {
+    score += 200;
+  }
+  return score;
+}
+
 async function fetchWikimediaCommonsImages(queryText: string, limitCount = 6): Promise<VerifiedImageItem[]> {
   if (!queryText) return [];
   const apiUrl =
     `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6` +
-    `&gsrsearch=${encodeURIComponent(queryText)}&gsrlimit=${Math.min(12, limitCount + 4)}` +
+    `&gsrsearch=${encodeURIComponent(queryText)}&gsrlimit=${Math.min(14, limitCount + 6)}` +
     `&prop=imageinfo&iiprop=url|mime&iiurlwidth=640&format=json`;
 
   try {
@@ -69,6 +92,7 @@ async function fetchWikimediaCommonsImages(queryText: string, limitCount = 6): P
         pages?: Record<
           string,
           {
+            index?: number;
             title?: string;
             imageinfo?: Array<{
               thumburl?: string;
@@ -81,7 +105,11 @@ async function fetchWikimediaCommonsImages(queryText: string, limitCount = 6): P
       };
     };
 
-    const pages = Object.values(data.query?.pages || {});
+    const pages = Object.values(data.query?.pages || {}).sort((a, b) => {
+      const scoreDiff = scoreTitleMatch(b.title || '', queryText) - scoreTitleMatch(a.title || '', queryText);
+      if (scoreDiff !== 0) return scoreDiff;
+      return (a.index ?? 999) - (b.index ?? 999);
+    });
     const results: VerifiedImageItem[] = [];
     for (const p of pages) {
       const info = p.imageinfo?.[0];
@@ -116,7 +144,7 @@ async function fetchWikipediaTopicImages(queryText: string, limitCount = 4): Pro
   if (!queryText) return [];
   const apiUrl =
     `https://en.wikipedia.org/w/api.php?action=query&generator=search` +
-    `&gsrsearch=${encodeURIComponent(queryText)}&gsrlimit=${limitCount + 3}` +
+    `&gsrsearch=${encodeURIComponent(queryText)}&gsrlimit=${limitCount + 5}` +
     `&prop=pageimages|info&piprop=thumbnail&pithumbsize=640&inprop=url&format=json`;
 
   try {
@@ -130,6 +158,7 @@ async function fetchWikipediaTopicImages(queryText: string, limitCount = 4): Pro
         pages?: Record<
           string,
           {
+            index?: number;
             title?: string;
             fullurl?: string;
             thumbnail?: { source?: string };
@@ -138,7 +167,11 @@ async function fetchWikipediaTopicImages(queryText: string, limitCount = 4): Pro
       };
     };
 
-    const pages = Object.values(data.query?.pages || {});
+    const pages = Object.values(data.query?.pages || {}).sort((a, b) => {
+      const scoreDiff = scoreTitleMatch(b.title || '', queryText) - scoreTitleMatch(a.title || '', queryText);
+      if (scoreDiff !== 0) return scoreDiff;
+      return (a.index ?? 999) - (b.index ?? 999);
+    });
     const results: VerifiedImageItem[] = [];
     for (const p of pages) {
       const imageUrl = p.thumbnail?.source || '';
@@ -172,10 +205,19 @@ export async function fetchTopicVisualMedia(params: {
   }
 
   const [wikiOutcome, commonsOutcome, youtubeOutcome] = await Promise.allSettled([
-    fetchWikipediaTopicImages(baseQuery, 4),
-    fetchWikimediaCommonsImages(baseQuery, 4),
+    fetchWikipediaTopicImages(baseQuery, 5),
+    fetchWikimediaCommonsImages(baseQuery, 5),
     searchYouTubeVideos(baseQuery),
   ]);
+
+  const rawCandidates: VerifiedImageItem[] = [];
+  if (wikiOutcome.status === 'fulfilled') rawCandidates.push(...wikiOutcome.value);
+  if (commonsOutcome.status === 'fulfilled') rawCandidates.push(...commonsOutcome.value);
+
+  rawCandidates.sort(
+    (a, b) => scoreTitleMatch(b.title, baseQuery) - scoreTitleMatch(a.title, baseQuery)
+  );
+  const topScore = rawCandidates[0] ? scoreTitleMatch(rawCandidates[0].title, baseQuery) : 0;
 
   const images: VerifiedImageItem[] = [];
   const seenImgUrls = new Set<string>();
@@ -187,11 +229,11 @@ export async function fetchTopicVisualMedia(params: {
     }
   };
 
-  if (wikiOutcome.status === 'fulfilled') {
-    wikiOutcome.value.forEach(pushImage);
-  }
-  if (commonsOutcome.status === 'fulfilled') {
-    commonsOutcome.value.forEach(pushImage);
+  for (const item of rawCandidates) {
+    const s = scoreTitleMatch(item.title, baseQuery);
+    // Avoid pulling unrelated co-mentioned figures (e.g., Diljit Dosanjh on Honey Singh search) when exact matches exist
+    if (topScore >= 200 && s < 40) continue;
+    pushImage(item);
   }
 
   const videos =

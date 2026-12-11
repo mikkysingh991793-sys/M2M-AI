@@ -1,10 +1,12 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
+  getRedirectResult,
   onAuthStateChanged,
   sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut as firebaseSignOut,
   updateProfile,
   type User,
@@ -32,6 +34,7 @@ interface AuthContextValue {
   workspaceToken: string | null;
   workspaceEmail: string | null;
   signInWithGoogle: () => Promise<void>;
+  signInWithGoogleRedirect: () => Promise<void>;
   connectGoogleWorkspace: () => Promise<string>;
   disconnectGoogleWorkspace: () => void;
   signInWithEmail: (email: string, password: string) => Promise<void>;
@@ -59,6 +62,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let profileUnsub: (() => void) | null = null;
+
+    void getRedirectResult(auth).catch((err) => {
+      const code = (err as { code?: string })?.code || '';
+      if (code && code !== 'auth/no-current-user') {
+        console.warn('Google redirect sign-in notice:', code);
+      }
+    });
 
     const authUnsub = onAuthStateChanged(auth, async (user) => {
       if (profileUnsub) {
@@ -105,7 +115,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signInWithGoogle = async () => {
-    await signInWithPopup(auth, googleProvider);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      const msg = err instanceof Error ? err.message : String(err);
+      if (code === 'auth/popup-blocked' || msg.includes('auth/popup-blocked')) {
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
+      throw err;
+    }
+  };
+
+  const signInWithGoogleRedirect = async () => {
+    await signInWithRedirect(auth, googleProvider);
   };
 
   const connectGoogleWorkspace = async () => {
@@ -148,8 +172,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return await auth.currentUser.getIdToken(forceRefresh);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (forceRefresh && msg.includes('network-request-failed')) {
-        return auth.currentUser.getIdToken(false);
+      if (msg.includes('network-request-failed')) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        try {
+          return await auth.currentUser.getIdToken(false);
+        } catch {
+          throw new Error('Temporary network issue refreshing your session token. Please retry.');
+        }
       }
       throw err;
     }
@@ -173,6 +202,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         workspaceToken,
         workspaceEmail,
         signInWithGoogle,
+        signInWithGoogleRedirect,
         connectGoogleWorkspace,
         disconnectGoogleWorkspace,
         signInWithEmail,

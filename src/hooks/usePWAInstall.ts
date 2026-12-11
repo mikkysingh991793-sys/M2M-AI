@@ -6,6 +6,8 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
+export type InstallDevicePlatform = 'ios' | 'android' | 'desktop';
+
 let deferredPromptGlobal: BeforeInstallPromptEvent | null = null;
 const promptListeners = new Set<() => void>();
 
@@ -29,19 +31,27 @@ function isStandaloneMode(): boolean {
   );
 }
 
-function isAppleTouchDevice(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  return /iPad|iPhone|iPod/.test(navigator.userAgent) && !(window as unknown as { MSStream?: unknown }).MSStream;
+function detectInstallPlatform(): InstallDevicePlatform {
+  if (typeof navigator === 'undefined') return 'desktop';
+  const ua = navigator.userAgent;
+  if (/iPad|iPhone|iPod/.test(ua) && !(window as unknown as { MSStream?: unknown }).MSStream) {
+    return 'ios';
+  }
+  if (/Android/i.test(ua)) {
+    return 'android';
+  }
+  return 'desktop';
 }
 
 export function usePWAInstall() {
   const [canNativePrompt, setCanNativePrompt] = useState(() => Boolean(deferredPromptGlobal));
   const [isInstalled, setIsInstalled] = useState(() => isStandaloneMode());
+  const [installPlatform] = useState<InstallDevicePlatform>(() => detectInstallPlatform());
   const [isOffline, setIsOffline] = useState(() =>
     typeof navigator !== 'undefined' ? !navigator.onLine : false
   );
   const [needRefresh, setNeedRefresh] = useState(false);
-  const [showIosGuide, setShowIosGuide] = useState(false);
+  const [showInstallGuide, setShowInstallGuide] = useState(false);
   const [updateSwFn, setUpdateSwFn] = useState<((reloadPage?: boolean) => Promise<void>) | null>(
     null
   );
@@ -88,22 +98,25 @@ export function usePWAInstall() {
     }
   }, []);
 
-  const promptInstall = useCallback(async (): Promise<'accepted' | 'dismissed' | 'ios' | 'unavailable'> => {
+  const promptInstall = useCallback(async (): Promise<'accepted' | 'dismissed' | 'guide'> => {
     if (deferredPromptGlobal) {
-      await deferredPromptGlobal.prompt();
-      const choice = await deferredPromptGlobal.userChoice;
-      deferredPromptGlobal = null;
-      promptListeners.forEach((fn) => fn());
-      if (choice.outcome === 'accepted') {
-        setIsInstalled(true);
+      try {
+        await deferredPromptGlobal.prompt();
+        const choice = await deferredPromptGlobal.userChoice;
+        deferredPromptGlobal = null;
+        promptListeners.forEach((fn) => fn());
+        if (choice.outcome === 'accepted') {
+          setIsInstalled(true);
+          return 'accepted';
+        }
+        return choice.outcome;
+      } catch {
+        setShowInstallGuide(true);
+        return 'guide';
       }
-      return choice.outcome;
     }
-    if (isAppleTouchDevice() && !isStandaloneMode()) {
-      setShowIosGuide(true);
-      return 'ios';
-    }
-    return 'unavailable';
+    setShowInstallGuide(true);
+    return 'guide';
   }, []);
 
   const applyUpdate = useCallback(async () => {
@@ -116,13 +129,14 @@ export function usePWAInstall() {
   }, [updateSwFn]);
 
   return {
-    canInstall: !isInstalled && (canNativePrompt || isAppleTouchDevice()),
+    canInstall: !isInstalled,
     canNativePrompt,
     isInstalled,
+    installPlatform,
     isOffline,
     needRefresh,
-    showIosGuide,
-    setShowIosGuide,
+    showInstallGuide,
+    setShowInstallGuide,
     promptInstall,
     applyUpdate,
     dismissRefresh: () => setNeedRefresh(false),

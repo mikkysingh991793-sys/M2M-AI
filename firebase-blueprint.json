@@ -96,14 +96,15 @@
             "writing",
             "image",
             "video",
-            "coding",
+            "music",
             "business",
             "excel",
             "study",
             "translation",
             "social",
             "voice",
-            "ultron"
+            "ultron",
+            "browser"
           ]
         },
         "title": {
@@ -196,14 +197,15 @@
             "writing",
             "image",
             "video",
-            "coding",
+            "music",
             "business",
             "excel",
             "study",
             "translation",
             "social",
             "voice",
-            "ultron"
+            "ultron",
+            "browser"
           ]
         },
         "model": {
@@ -456,6 +458,40 @@
         "autoActivatePayments": {
           "type": "boolean"
         },
+        "receivingCardHolder": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "receivingCardBank": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "receivingCardType": {
+          "type": "string",
+          "enum": ["", "debit", "credit", "both"]
+        },
+        "receivingCardNetwork": {
+          "type": "string",
+          "enum": ["", "Visa", "Mastercard", "RuPay", "Amex", "Other"]
+        },
+        "receivingCardLast4": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 4,
+          "pattern": "^$|^[0-9]{4}$"
+        },
+        "receivingCardExpiry": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 5
+        },
+        "receivingCardSettlementAlias": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
@@ -593,76 +629,6 @@
         "watchedAt",
         "createdAt"
       ]
-    },
-    "ApiKeyRecord": {
-      "title": "ApiKeyRecord",
-      "description": "User developer API key metadata (hash and prefix only; raw secrets are never stored).",
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "userId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        },
-        "keyPrefix": {
-          "type": "string",
-          "minLength": 8,
-          "maxLength": 48
-        },
-        "keyHash": {
-          "type": "string",
-          "minLength": 64,
-          "maxLength": 64,
-          "pattern": "^[a-fA-F0-9]{64}$"
-        },
-        "plan": {
-          "type": "string",
-          "enum": ["free", "pro", "enterprise"]
-        },
-        "dailyLimit": {
-          "type": "integer"
-        },
-        "status": {
-          "type": "string",
-          "enum": ["active", "revoked"]
-        },
-        "autopayConnected": {
-          "type": "boolean"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": [
-        "id",
-        "userId",
-        "name",
-        "keyPrefix",
-        "keyHash",
-        "plan",
-        "dailyLimit",
-        "status",
-        "autopayConnected",
-        "createdAt",
-        "updatedAt"
-      ]
     }
   },
   "firestore": {
@@ -694,10 +660,7 @@
       "schema": { "$ref": "#/entities/Subscription" },
       "description": "User subscription records."
     },
-    "/apiKeys/{keyId}": {
-      "schema": { "$ref": "#/entities/ApiKeyRecord" },
-      "description": "User-owned developer API key metadata records connected to plan quotas and Autopay."
-    },
+
     "/contactMessages/{messageId}": {
       "schema": { "$ref": "#/entities/ContactMessage" },
       "description": "Contact form messages readable only by admins."

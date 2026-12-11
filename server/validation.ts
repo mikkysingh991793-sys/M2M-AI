@@ -10,7 +10,7 @@ export const VALID_TOOL_IDS = [
   'writing',
   'image',
   'video',
-  'coding',
+  'music',
   'business',
   'excel',
   'study',
@@ -109,8 +109,8 @@ export function validateAttachmentsInput(
         return { ok: false, error: `Unsupported binary attachment type: ${mimeType || 'unknown'}` };
       }
       const cleanBase64 = item.dataBase64.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
-      if (cleanBase64.length > 1_600_000 || !/^[A-Za-z0-9+/=]+$/.test(cleanBase64)) {
-        return { ok: false, error: `Attachment "${name}" exceeds size limit (1.2MB) or is malformed.` };
+      if (cleanBase64.length > 12_000_000 || !/^[A-Za-z0-9+/=]+$/.test(cleanBase64)) {
+        return { ok: false, error: `Attachment "${name}" exceeds the 9MB binary size limit or could not be decoded.` };
       }
       attachments.push({ name, kind, mimeType, dataBase64: cleanBase64 });
     } else if (typeof item.textContent === 'string') {
@@ -309,30 +309,6 @@ export function validateCheckoutRequest(
   };
 }
 
-export function validateCreateApiKeyRequest(
-  body: unknown
-): { ok: true; name: string; autopayConnected: boolean } | { ok: false; error: string } {
-  if (!isPlainObject(body)) {
-    return { ok: false, error: 'Request body must be a JSON object.' };
-  }
-  const rawName = typeof body.name === 'string' ? body.name.replace(/[\r\n\t]+/g, ' ').trim() : '';
-  const name = (rawName || 'M2M Production Key').slice(0, 80);
-  const autopayConnected = Boolean(body.autopayConnected);
-  return { ok: true, name, autopayConnected };
-}
-
-export function validateRevokeApiKeyRequest(
-  body: unknown
-): { ok: true; keyId: string } | { ok: false; error: string } {
-  if (!isPlainObject(body)) {
-    return { ok: false, error: 'Request body must be a JSON object.' };
-  }
-  const rawId = typeof body.keyId === 'string' ? body.keyId.trim() : '';
-  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(rawId)) {
-    return { ok: false, error: 'Invalid API key ID.' };
-  }
-  return { ok: true, keyId: rawId };
-}
 
 export const VALID_VOICE_NAMES = ['Zephyr', 'Kore', 'Puck', 'Charon', 'Fenrir'] as const;
 export type VoiceName = (typeof VALID_VOICE_NAMES)[number];

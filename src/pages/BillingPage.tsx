@@ -33,7 +33,6 @@ import {
 } from '../../shared/paymentsCatalog';
 import { useAuth } from '../context/AuthContext';
 import type { AppRoute } from '../components/Navbar';
-import { DeveloperApiKeysSection } from '../components/DeveloperApiKeysSection';
 import {
   DEFAULT_MERCHANT_SETTINGS,
   activatePaidSubscriptionWithBatch,
@@ -191,6 +190,7 @@ export function BillingPage({
 
   // Admin inline payment receiving configuration panel
   const [adminPanelOpen, setAdminPanelOpen] = useState<boolean>(false);
+  const [adminReceivingCardDigits, setAdminReceivingCardDigits] = useState<string>('');
   const [adminDraft, setAdminDraft] = useState<Omit<MerchantSettings, 'updatedAt'>>({
     merchantName: DEFAULT_MERCHANT_SETTINGS.merchantName,
     upiId: DEFAULT_MERCHANT_SETTINGS.upiId,
@@ -201,6 +201,13 @@ export function BillingPage({
     bankDetails: DEFAULT_MERCHANT_SETTINGS.bankDetails,
     customQrUrl: DEFAULT_MERCHANT_SETTINGS.customQrUrl,
     autoActivatePayments: DEFAULT_MERCHANT_SETTINGS.autoActivatePayments,
+    receivingCardHolder: DEFAULT_MERCHANT_SETTINGS.receivingCardHolder,
+    receivingCardBank: DEFAULT_MERCHANT_SETTINGS.receivingCardBank,
+    receivingCardType: DEFAULT_MERCHANT_SETTINGS.receivingCardType,
+    receivingCardNetwork: DEFAULT_MERCHANT_SETTINGS.receivingCardNetwork,
+    receivingCardLast4: DEFAULT_MERCHANT_SETTINGS.receivingCardLast4,
+    receivingCardExpiry: DEFAULT_MERCHANT_SETTINGS.receivingCardExpiry,
+    receivingCardSettlementAlias: DEFAULT_MERCHANT_SETTINGS.receivingCardSettlementAlias,
   });
   const [savingAdminMerchant, setSavingAdminMerchant] = useState<boolean>(false);
 
@@ -251,12 +258,23 @@ export function BillingPage({
         bankDetails: settings.bankDetails || '',
         customQrUrl: settings.customQrUrl || '',
         autoActivatePayments: Boolean(settings.autoActivatePayments),
+        receivingCardHolder: settings.receivingCardHolder || '',
+        receivingCardBank: settings.receivingCardBank || '',
+        receivingCardType: settings.receivingCardType || '',
+        receivingCardNetwork: settings.receivingCardNetwork || '',
+        receivingCardLast4: settings.receivingCardLast4 || '',
+        receivingCardExpiry: settings.receivingCardExpiry || '',
+        receivingCardSettlementAlias: settings.receivingCardSettlementAlias || '',
       });
+      setAdminReceivingCardDigits(
+        settings.receivingCardLast4 ? `•••• •••• •••• ${settings.receivingCardLast4}` : ''
+      );
       const hasAnyReceiver = Boolean(
         settings.upiId?.trim() ||
           settings.paypalLink?.trim() ||
           settings.wiseLink?.trim() ||
-          settings.bankDetails?.trim()
+          settings.bankDetails?.trim() ||
+          settings.receivingCardLast4?.trim()
       );
       if (!hasAnyReceiver) {
         setAdminPanelOpen(true);
@@ -390,6 +408,13 @@ export function BillingPage({
       bankDetails,
       customQrUrl,
       autoActivatePayments: Boolean(merchantSettings.autoActivatePayments),
+      receivingCardHolder: (merchantSettings.receivingCardHolder || '').trim(),
+      receivingCardBank: (merchantSettings.receivingCardBank || '').trim(),
+      receivingCardType: merchantSettings.receivingCardType || '',
+      receivingCardNetwork: merchantSettings.receivingCardNetwork || '',
+      receivingCardLast4: (merchantSettings.receivingCardLast4 || '').trim(),
+      receivingCardExpiry: (merchantSettings.receivingCardExpiry || '').trim(),
+      receivingCardSettlementAlias: (merchantSettings.receivingCardSettlementAlias || '').trim(),
     };
   }, [merchantSettings, gatewayMethods]);
 
@@ -985,7 +1010,7 @@ export function BillingPage({
                             primarySub.nextBillingDate
                               ? ` · Next renewal ${primarySub.nextBillingDate}`
                               : ''
-                          }. Developer API keys automatically share this quota.`
+                          }. Your daily quota applies across all AI workspaces.`
                         : 'Autopay Paused · Your active quota remains available until the end of this billing period.'
                       : 'No long-term lock-in. You can cancel your subscription anytime and switch back to the Free tier immediately.'}
                   </p>
@@ -1357,17 +1382,54 @@ export function BillingPage({
                 )}
 
                 {selectedMethod === 'stripe_card' && (
-                  <div className="mt-3 p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
-                        <CreditCard className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                        <span>Card Billing Details (Visa / Mastercard / RuPay / Amex)</span>
+                  <div className="mt-3 space-y-3">
+                    {(effectiveReceivers.receivingCardLast4 || effectiveReceivers.receivingCardSettlementAlias) && (
+                      <div className="p-3.5 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/60 dark:bg-blue-950/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="space-y-0.5">
+                          <p className="font-bold text-slate-900 dark:text-white">
+                            Merchant Direct Receiving Card &amp; Bank Settlement
+                          </p>
+                          <p className="text-slate-700 dark:text-slate-300">
+                            {effectiveReceivers.receivingCardNetwork || 'Card'}{' '}
+                            {effectiveReceivers.receivingCardType === 'credit'
+                              ? 'Credit Card'
+                              : effectiveReceivers.receivingCardType === 'both'
+                                ? 'Debit / Credit Card'
+                                : 'Debit Card'}
+                            {effectiveReceivers.receivingCardLast4
+                              ? ` •••• ${effectiveReceivers.receivingCardLast4}`
+                              : ''}
+                            {effectiveReceivers.receivingCardHolder
+                              ? ` · ${effectiveReceivers.receivingCardHolder}`
+                              : ''}
+                            {effectiveReceivers.receivingCardBank
+                              ? ` (${effectiveReceivers.receivingCardBank})`
+                              : ''}
+                          </p>
+                          {effectiveReceivers.receivingCardSettlementAlias && (
+                            <p className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
+                              Settlement Handle: {effectiveReceivers.receivingCardSettlementAlias}
+                            </p>
+                          )}
+                        </div>
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          <span>Bank Linked</span>
+                        </span>
                       </div>
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                        <Lock className="w-3 h-3" />
-                        <span>Tokenized · Only last 4 saved</span>
-                      </span>
-                    </div>
+                    )}
+
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+                          <CreditCard className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                          <span>Card Billing Details (Visa / Mastercard / RuPay / Amex)</span>
+                        </div>
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                          <Lock className="w-3 h-3" />
+                          <span>Tokenized · Only last 4 saved</span>
+                        </span>
+                      </div>
 
                     <div className="grid sm:grid-cols-2 gap-3">
                       <div>
@@ -1457,6 +1519,7 @@ export function BillingPage({
                         </span>
                       )}
                     </div>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1502,7 +1565,7 @@ export function BillingPage({
                   </span>
                 </span>
                 <span className="block text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                  Automatically renews your plan quota &amp; Developer API Keys without interruption. Pause or cancel anytime.
+                  Automatically renews your active subscription quota without interruption. Pause or cancel anytime.
                 </span>
               </div>
             </label>
@@ -1716,6 +1779,171 @@ export function BillingPage({
                       className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                     />
                   </div>
+
+                  {/* Direct Receiving Debit & Credit Card Setup */}
+                  <div className="sm:col-span-2 p-3.5 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/40 dark:bg-blue-950/20 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
+                        <CreditCard className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                        <span>Direct Receiving Debit &amp; Credit Card Setup</span>
+                      </span>
+                      <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                        Only masked last 4 digits saved
+                      </span>
+                    </div>
+                    <div className="grid sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          Card Type
+                        </label>
+                        <select
+                          value={adminDraft.receivingCardType || ''}
+                          onChange={(e) =>
+                            setAdminDraft((d) => ({
+                              ...d,
+                              receivingCardType: e.target.value as 'debit' | 'credit' | 'both' | '',
+                            }))
+                          }
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                        >
+                          <option value="">Select Debit / Credit Card</option>
+                          <option value="debit">Debit Card</option>
+                          <option value="credit">Credit Card</option>
+                          <option value="both">Debit &amp; Credit Cards</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          Card Network
+                        </label>
+                        <select
+                          value={adminDraft.receivingCardNetwork || ''}
+                          onChange={(e) =>
+                            setAdminDraft((d) => ({
+                              ...d,
+                              receivingCardNetwork: e.target.value as
+                                | 'Visa'
+                                | 'Mastercard'
+                                | 'RuPay'
+                                | 'Amex'
+                                | 'Other'
+                                | '',
+                            }))
+                          }
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                        >
+                          <option value="">Auto / Select Network</option>
+                          <option value="Visa">Visa</option>
+                          <option value="Mastercard">Mastercard</option>
+                          <option value="RuPay">RuPay</option>
+                          <option value="Amex">Amex</option>
+                          <option value="Other">Other</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          Cardholder Name
+                        </label>
+                        <input
+                          type="text"
+                          value={adminDraft.receivingCardHolder || ''}
+                          onChange={(e) =>
+                            setAdminDraft((d) => ({ ...d, receivingCardHolder: e.target.value }))
+                          }
+                          placeholder="Name on your Debit/Credit Card"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          Bank Name
+                        </label>
+                        <input
+                          type="text"
+                          value={adminDraft.receivingCardBank || ''}
+                          onChange={(e) =>
+                            setAdminDraft((d) => ({ ...d, receivingCardBank: e.target.value }))
+                          }
+                          placeholder="e.g. SBI, HDFC Bank, ICICI"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          Card Number / Last 4 Digits
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={adminReceivingCardDigits}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            setAdminReceivingCardDigits(raw);
+                            const digits = raw.replace(/\D/g, '');
+                            if (digits.length >= 4) {
+                              const brand = detectCardBrand(digits);
+                              const mappedNetwork =
+                                brand === 'VISA'
+                                  ? 'Visa'
+                                  : brand === 'MC'
+                                    ? 'Mastercard'
+                                    : brand === 'RUPAY'
+                                      ? 'RuPay'
+                                      : brand === 'AMEX'
+                                        ? 'Amex'
+                                        : 'Other';
+                              setAdminDraft((d) => ({
+                                ...d,
+                                receivingCardLast4: digits.slice(-4),
+                                receivingCardNetwork:
+                                  digits.length >= 6 ? mappedNetwork : d.receivingCardNetwork,
+                              }));
+                            } else if (digits.length === 0 && !raw.includes('•')) {
+                              setAdminDraft((d) => ({ ...d, receivingCardLast4: '' }));
+                            }
+                          }}
+                          placeholder="Enter card digits or last 4 (e.g. 1234)"
+                          className="w-full px-3 py-2 font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          Expiry (MM/YY)
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={5}
+                          value={adminDraft.receivingCardExpiry || ''}
+                          onChange={(e) =>
+                            setAdminDraft((d) => ({
+                              ...d,
+                              receivingCardExpiry: formatExpiryInput(e.target.value),
+                            }))
+                          }
+                          placeholder="MM/YY"
+                          className="w-full px-3 py-2 font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          Linked Bank / UPI Settlement Account for Card Payouts
+                        </label>
+                        <input
+                          type="text"
+                          value={adminDraft.receivingCardSettlementAlias || ''}
+                          onChange={(e) =>
+                            setAdminDraft((d) => ({
+                              ...d,
+                              receivingCardSettlementAlias: e.target.value,
+                            }))
+                          }
+                          placeholder="UPI ID (e.g. name@oksbi) or Bank A/C + IFSC linked to your card"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
@@ -1863,12 +2091,6 @@ export function BillingPage({
         )}
       </div>
 
-      {/* Step 4: Developer API Keys Connected to Billing Quota & Autopay */}
-      <DeveloperApiKeysSection
-        subscriptions={subscriptions}
-        onNavigate={onNavigate}
-        onOpenAuth={onOpenAuth}
-      />
 
       {/* Custom In-App Cancel Anytime Confirmation Modal */}
       {cancelTarget && (

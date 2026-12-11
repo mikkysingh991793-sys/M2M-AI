@@ -103,7 +103,10 @@ export function LegalPage({ page, onNavigate }: LegalPageProps) {
               <strong>Optional Live Payments:</strong> Add <code className="font-mono">STRIPE_SECRET_KEY</code> and <code className="font-mono">STRIPE_WEBHOOK_SECRET</code> in server environment secrets when ready to accept cards.
             </li>
             <li>
-              <strong>Build & Deploy:</strong> Run <code className="font-mono">npm run build</code> and start with <code className="font-mono">npm start</code> (or click Publish / Share in AI Studio).
+              <strong>Build &amp; Deploy:</strong> Run <code className="font-mono">npm run build</code> and start with <code className="font-mono">npm start</code> (or click Publish / Share in AI Studio).
+            </li>
+            <li>
+              <strong>Standalone Android APK (<code className="font-mono">/android-apk</code>):</strong> The full Kotlin + Gradle Android Studio project sits outside in <code className="font-mono">/android-apk</code> inside the Code section. Push it to GitHub Actions to compile <code className="font-mono">app-debug.apk</code> or install directly in Chrome via <strong>Add to Home screen / Install app</strong> for standalone no-browser launch.
             </li>
           </ol>
         </article>

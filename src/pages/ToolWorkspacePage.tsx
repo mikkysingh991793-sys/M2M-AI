@@ -8,10 +8,10 @@ import {
   Loader2,
   MessageSquarePlus,
   Mic,
-  Package,
   Pencil,
   RefreshCw,
   Send,
+  SlidersHorizontal,
   Square,
   Trash2,
   Volume2,
@@ -35,7 +35,7 @@ import {
 import { MarkdownMessage } from '../components/MarkdownMessage';
 import { ToolIcon } from '../components/BrandMark';
 import { VoiceAssistantWorkspace } from '../components/VoiceAssistantWorkspace';
-import { CodingPreviewPanel } from '../components/CodingPreviewPanel';
+import { MusicStudioWorkspace } from '../components/MusicStudioWorkspace';
 import { StudyVisualPanel } from '../components/StudyVisualPanel';
 import { YouTubeVideoPlayerPanel } from '../components/YouTubeVideoPlayerPanel';
 import { ImageStudioPanel } from '../components/ImageStudioPanel';
@@ -49,7 +49,16 @@ import {
 } from '../components/MultimodalControls';
 import { useBackgroundPlayer } from '../context/BackgroundPlayerContext';
 import { findFirstYouTubeUrlInText } from '../../shared/youtubeUtils';
+import {
+  speakWithBrowserFallback,
+  type ActiveUltronPlayback,
+} from '../utils/ultronAudioFx';
+import {
+  cleanTextForSpeech,
+  extractRateLimitWaitSeconds,
+} from '../lib/aiRetryHelper';
 import type { AppRoute } from '../components/Navbar';
+import { AiVideoGeneratorPanel } from '../components/AiVideoGeneratorPanel';
 
 interface ToolWorkspacePageProps {
   toolId: string;
@@ -107,20 +116,21 @@ export function ToolWorkspacePage({
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [verificationSent, setVerificationSent] = useState(false);
-  const [researchMode, setResearchMode] = useState<'standard' | 'deep_research' | 'think_harder'>(() =>
-    toolId === 'chat' ? 'deep_research' : 'standard'
-  );
+  const [researchMode, setResearchMode] = useState<'standard' | 'deep_research' | 'think_harder'>('standard');
+  const [autoRetryState, setAutoRetryState] = useState<{
+    secondsLeft: number;
+    promptText: string;
+    optionsOverride?: Record<string, string>;
+  } | null>(null);
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
   const [plugins, setPlugins] = useState<PluginId[]>(() =>
-    toolId === 'chat' ? ['web_search', 'diagrams_charts'] : []
+    toolId === 'chat' || toolId === 'study' || toolId === 'business'
+      ? ['web_search', 'diagrams_charts']
+      : []
   );
-  const [codingLayout, setCodingLayout] = useState<'split' | 'chat' | 'builder'>('split');
-  const [codingTabRequest, setCodingTabRequest] = useState<{
-    tab: 'preview' | 'code' | 'apk';
-    nonce: number;
-  } | null>(null);
   const [studyLayout, setStudyLayout] = useState<'split' | 'notes' | 'visuals'>('split');
-  const [videoLayout, setVideoLayout] = useState<'split' | 'analysis' | 'player'>('split');
+  const [videoLayout, setVideoLayout] = useState<'split' | 'analysis' | 'player' | 'ai_gen'>('split');
+  const [mobileOptionsOpen, setMobileOptionsOpen] = useState(false);
   const [ttsVoice, setTtsVoice] = useState<'Kore' | 'Zephyr' | 'Puck' | 'Charon' | 'Fenrir'>('Kore');
 
   // Inline word & sentence editing states
@@ -130,6 +140,7 @@ export function ToolWorkspacePage({
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
   const [loadingAudioId, setLoadingAudioId] = useState<string | null>(null);
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
+  const browserSpeechRef = useRef<ActiveUltronPlayback | null>(null);
 
   // Dedicated state for Image & Video honest integration status
   const [mediaIntegrationNotice, setMediaIntegrationNotice] = useState<{
@@ -236,16 +247,6 @@ export function ToolWorkspacePage({
     userProfile && effectiveRequestsToday >= userProfile.dailyLimit
   );
 
-  const latestCodingMarkdown = useMemo(() => {
-    if (tool.id !== 'coding') return '';
-    if (streamingText && streamingText.includes('```')) {
-      return streamingText;
-    }
-    const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant');
-    if (!lastAssistant) return streamingText || '';
-    return localEditedOutputs[lastAssistant.id] ?? lastAssistant.content;
-  }, [tool.id, streamingText, messages, localEditedOutputs]);
-
   const latestAssistantMessage = useMemo(
     () => [...messages].reverse().find((m) => m.role === 'assistant') || null,
     [messages]
@@ -283,15 +284,12 @@ export function ToolWorkspacePage({
   }, [tool.id, selectedOptions]);
 
   const hasSplitStudio =
-    (tool.id === 'coding' && codingLayout !== 'chat') ||
     (tool.id === 'study' && studyLayout !== 'notes') ||
-    (tool.id === 'video' && videoLayout !== 'analysis');
+    (tool.id === 'video' && (videoLayout === 'split' || videoLayout === 'player'));
   const hideMainChatPane =
-    (tool.id === 'coding' && codingLayout === 'builder') ||
     (tool.id === 'study' && studyLayout === 'visuals') ||
-    (tool.id === 'video' && videoLayout === 'player');
+    (tool.id === 'video' && (videoLayout === 'player' || videoLayout === 'ai_gen'));
   const isSplitChatPane =
-    (tool.id === 'coding' && codingLayout === 'split') ||
     (tool.id === 'study' && studyLayout === 'split') ||
     (tool.id === 'video' && videoLayout === 'split');
 
@@ -323,33 +321,68 @@ export function ToolWorkspacePage({
     }
   };
 
-  const handleSpeakMessage = async (msgId: string, rawText: string) => {
-    if (speakingMsgId === msgId && ttsAudioRef.current) {
-      ttsAudioRef.current.pause();
-      ttsAudioRef.current = null;
-      setSpeakingMsgId(null);
-      return;
-    }
-
+  const stopActiveMessageSpeech = () => {
     if (ttsAudioRef.current) {
       ttsAudioRef.current.pause();
       ttsAudioRef.current = null;
-      setSpeakingMsgId(null);
     }
+    if (browserSpeechRef.current) {
+      browserSpeechRef.current.stop();
+      browserSpeechRef.current = null;
+    }
+    setSpeakingMsgId(null);
+  };
 
-    if (!firebaseUser || !isVerified) {
-      onOpenAuth('login');
+  const handleSpeakMessage = async (msgId: string, rawText: string) => {
+    if (speakingMsgId === msgId && (ttsAudioRef.current || browserSpeechRef.current)) {
+      stopActiveMessageSpeech();
       return;
     }
 
-    const plainText = rawText
-      .replace(/```[\s\S]*?```/g, ' code snippet ')
-      .replace(/[#*_`>\[\]()]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 2400);
+    stopActiveMessageSpeech();
+
+    const plainText = cleanTextForSpeech(rawText, 1800);
 
     if (!plainText) return;
+
+    const lowerLang = activeStudyLanguage.toLowerCase();
+    const fallbackLangCode = lowerLang.includes('hindi')
+      ? 'hi-IN'
+      : lowerLang.includes('spanish')
+        ? 'es-ES'
+        : lowerLang.includes('french')
+          ? 'fr-FR'
+          : lowerLang.includes('german')
+            ? 'de-DE'
+            : lowerLang.includes('japanese')
+              ? 'ja-JP'
+              : lowerLang.includes('arabic')
+                ? 'ar-SA'
+                : 'en-IN';
+
+    const startDeviceSpeechFallback = () => {
+      const playback = speakWithBrowserFallback({
+        text: plainText.slice(0, 900),
+        timbre: 'clean_butler',
+        preferredLangCode: fallbackLangCode,
+        onStart: () => setSpeakingMsgId(msgId),
+        onEnd: () => {
+          browserSpeechRef.current = null;
+          setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
+        },
+      });
+      if (playback) {
+        browserSpeechRef.current = playback;
+        setSpeakingMsgId(msgId);
+      } else {
+        setError('Device speech playback is unavailable in this browser.');
+      }
+    };
+
+    if (!firebaseUser || !isVerified) {
+      startDeviceSpeechFallback();
+      return;
+    }
 
     setError(null);
     setLoadingAudioId(msgId);
@@ -373,13 +406,18 @@ export function ToolWorkspacePage({
           ...(ttsStyle ? { style: ttsStyle } : {}),
         }),
       });
+      if (!resp.ok) {
+        startDeviceSpeechFallback();
+        return;
+      }
       const data = (await resp.json()) as {
         error?: string;
         audioBase64?: string;
         mimeType?: string;
       };
-      if (!resp.ok || !data.audioBase64) {
-        throw new Error(data.error || 'Unable to generate voice playback.');
+      if (!data.audioBase64) {
+        startDeviceSpeechFallback();
+        return;
       }
 
       const audio = new Audio(`data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`);
@@ -394,8 +432,8 @@ export function ToolWorkspacePage({
         ttsAudioRef.current = null;
       };
       await audio.play();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to play speech audio.');
+    } catch {
+      startDeviceSpeechFallback();
     } finally {
       setLoadingAudioId(null);
     }
@@ -407,7 +445,8 @@ export function ToolWorkspacePage({
       overrideHistory: ChatMessageRecord[];
       baseCount: number;
     },
-    optionsOverride?: Record<string, string>
+    optionsOverride?: Record<string, string>,
+    isAutoRetry = false
   ) => {
     if (!firebaseUser || !userProfile || !isVerified) {
       onOpenAuth(tool.id === 'video' ? 'signup' : 'login');
@@ -427,6 +466,7 @@ export function ToolWorkspacePage({
       return;
     }
     inFlightRequestRef.current = true;
+    setAutoRetryState(null);
     setError(null);
     setIsGenerating(true);
     setStreamingText('');
@@ -459,9 +499,9 @@ export function ToolWorkspacePage({
       const historySource = isRetryingLastUserPrompt
         ? sourceMessages.slice(0, -1)
         : sourceMessages;
-      const historyPayload = historySource.slice(-16).map((m) => ({
+      const historyPayload = historySource.slice(-10).map((m) => ({
         role: m.role,
-        content: m.content.slice(0, 30000),
+        content: m.content.slice(0, 12000),
       }));
 
       const attachmentsForRequest = attachments;
@@ -713,6 +753,14 @@ export function ToolWorkspacePage({
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to complete request.';
       setError(msg);
+      const waitSecs = !isAutoRetry && !isQuotaExhausted ? extractRateLimitWaitSeconds(msg) : null;
+      if (waitSecs !== null) {
+        setAutoRetryState({
+          secondsLeft: waitSecs,
+          promptText: trimmed,
+          optionsOverride,
+        });
+      }
       if (firebaseUser) {
         await createUsageLog({
           userId: firebaseUser.uid,
@@ -728,6 +776,23 @@ export function ToolWorkspacePage({
       setIsGenerating(false);
     }
   };
+
+  useEffect(() => {
+    if (!autoRetryState || isGenerating) return;
+    if (autoRetryState.secondsLeft <= 0) {
+      const pending = autoRetryState;
+      setAutoRetryState(null);
+      void executeTextPrompt(pending.promptText, undefined, pending.optionsOverride, true);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setAutoRetryState((prev) =>
+        prev ? { ...prev, secondsLeft: prev.secondsLeft - 1 } : null
+      );
+    }, 1000);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoRetryState, isGenerating]);
 
   const executeMediaIntegration = async (refineWithTextAi: boolean) => {
     if (!firebaseUser || !userProfile || !isVerified) {
@@ -851,8 +916,8 @@ export function ToolWorkspacePage({
     }
   };
 
-  // Unauthenticated or Unverified Gate (AI YouTube Player remains open so visitors can browse Home Videos & Sign Up inside the YouTube section)
-  if ((!firebaseUser || !isVerified) && tool.id !== 'video') {
+  // Unauthenticated or Unverified Gate (YouTube Player & Music Beats Studio stay directly accessible so visitors can play beats & browse videos)
+  if ((!firebaseUser || !isVerified) && tool.id !== 'video' && tool.id !== 'music') {
     return (
       <div className="max-w-2xl mx-auto px-4 py-16">
         <div className="p-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
@@ -923,26 +988,39 @@ export function ToolWorkspacePage({
   }
 
   return (
-    <div className="h-[calc(100vh-3.5rem)] flex flex-col lg:flex-row">
+    <div className="flex-1 h-full min-h-0 w-full flex flex-col lg:flex-row overflow-hidden">
       {/* Main Interactive Tool Column */}
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col">
         {/* Tool Header & Options Bar */}
-        <div className="px-4 sm:px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 flex items-center justify-center shrink-0">
+        <div className="px-3 sm:px-5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1 sm:flex-initial">
+            <span className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 flex items-center justify-center shrink-0">
               <ToolIcon toolId={tool.id} className="w-4 h-4" />
             </span>
             <div className="min-w-0">
-              <h1 className="text-base font-bold text-slate-900 dark:text-white truncate">
+              <h1 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
                 {tool.name}
               </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                 {tool.categoryLabel} · {tool.engineLabel}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setMobileOptionsOpen((prev) => !prev)}
+            className="sm:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>{mobileOptionsOpen ? 'Hide' : 'Controls'}</span>
+          </button>
+
+          <div
+            className={`${
+              mobileOptionsOpen ? 'flex w-full pt-1' : 'hidden sm:flex'
+            } flex-wrap items-center gap-2`}
+          >
             {tool.options.map((opt) => (
               <label key={opt.key} className="inline-flex items-center gap-1.5 text-xs">
                 <span className="text-slate-500 dark:text-slate-400 hidden sm:inline">
@@ -1009,47 +1087,6 @@ export function ToolWorkspacePage({
 
             {tool.engineStatus === 'active' && (
               <>
-                {tool.id === 'coding' && (
-                  <div className="flex items-center gap-1">
-                    <div className="flex items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
-                      {(
-                        [
-                          { id: 'split', label: 'Split' },
-                          { id: 'chat', label: 'Chat' },
-                          { id: 'builder', label: 'Preview & Code' },
-                        ] as const
-                      ).map((viewOpt) => (
-                        <button
-                          key={viewOpt.id}
-                          type="button"
-                          onClick={() => setCodingLayout(viewOpt.id)}
-                          className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
-                            codingLayout === viewOpt.id
-                              ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs'
-                              : 'text-slate-600 dark:text-slate-400'
-                          }`}
-                        >
-                          {viewOpt.label}
-                        </button>
-                      ))}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCodingLayout('builder');
-                        setCodingTabRequest({ tab: 'apk', nonce: Date.now() });
-                      }}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold whitespace-nowrap transition-colors ${
-                        codingLayout === 'builder' && codingTabRequest?.tab === 'apk'
-                          ? 'border-emerald-600 bg-emerald-700 text-white'
-                          : 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60'
-                      }`}
-                    >
-                      <Package className="w-3.5 h-3.5" />
-                      <span>APK Builder</span>
-                    </button>
-                  </div>
-                )}
                 {tool.id === 'study' && (
                   <div className="flex items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
                     {(
@@ -1081,6 +1118,7 @@ export function ToolWorkspacePage({
                         { id: 'split', label: 'Split' },
                         { id: 'analysis', label: 'AI Data' },
                         { id: 'player', label: 'Player' },
+                        { id: 'ai_gen', label: 'AI Video Gen (8-15s)' },
                       ] as const
                     ).map((viewOpt) => (
                       <button
@@ -1098,7 +1136,7 @@ export function ToolWorkspacePage({
                     ))}
                   </div>
                 )}
-                {tool.id !== 'voice' && tool.id !== 'image' && tool.id !== 'ultron' && tool.id !== 'browser' && (
+                {tool.id !== 'voice' && tool.id !== 'image' && tool.id !== 'ultron' && tool.id !== 'browser' && tool.id !== 'music' && (
                   <div className="flex items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
                     <button
                       type="button"
@@ -1145,7 +1183,7 @@ export function ToolWorkspacePage({
                     <span>Talk Live</span>
                   </button>
                 )}
-                {tool.id !== 'image' && tool.id !== 'ultron' && tool.id !== 'browser' && (
+                {tool.id !== 'image' && tool.id !== 'ultron' && tool.id !== 'browser' && tool.id !== 'music' && (
                   <>
                     <button
                       type="button"
@@ -1199,8 +1237,16 @@ export function ToolWorkspacePage({
               reportToolStatus('image', { isGenerating: gen, hasAudio: false })
             }
           />
+        ) : tool.id === 'music' ? (
+          <MusicStudioWorkspace
+            selectedOptions={selectedOptions}
+            onOpenAuth={onOpenAuth}
+            onReportStatus={(status) => reportToolStatus('music', status)}
+          />
         ) : tool.id === 'ultron' ? (
           <UltronAssistantWorkspace />
+        ) : tool.id === 'video' && videoLayout === 'ai_gen' ? (
+          <AiVideoGeneratorPanel onOpenAuth={onOpenAuth} />
         ) : tool.id === 'browser' ? (
           <WebBrowserWorkspace
             userLabel={userProfile?.displayName || firebaseUser?.displayName || userProfile?.email || firebaseUser?.email || 'Guest'}
@@ -1219,10 +1265,10 @@ export function ToolWorkspacePage({
                   <Info className="w-5 h-5 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
                   <div>
                     <h2 className="text-sm font-bold text-amber-950 dark:text-amber-200">
-                      Video Generation API Not Yet Connected
+                      Video Storyboard &amp; Motion Engine Ready
                     </h2>
                     <p className="mt-1 text-xs sm:text-sm text-amber-900 dark:text-amber-300 leading-relaxed">
-                      M2M AI separates video rendering into a dedicated server module (/api/ai/video -&gt; gemini-omni-1.2-flash). Video generation will activate once the model API is connected. Meanwhile, you can use our working text engine below to generate scene-by-scene storyboards and scripts.
+                      M2M AI includes our Free Motion Video Renderer (in-browser canvas + WebAudio) alongside storyboard scripting below. Switch to AI Video Gen to render and download playable clips anytime.
                     </p>
                   </div>
                 </div>
@@ -1242,9 +1288,9 @@ export function ToolWorkspacePage({
                 />
 
                 <div className="flex flex-wrap gap-2">
-                  {tool.starterPrompts.map((starter) => (
+                  {tool.starterPrompts.map((starter, idx) => (
                     <button
-                      key={starter}
+                      key={`pending-starter-${idx}`}
                       type="button"
                       onClick={() => setPrompt(starter)}
                       className="text-left text-xs px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors"
@@ -1334,8 +1380,8 @@ export function ToolWorkspacePage({
                     : 'flex-1'
               } min-w-0 flex flex-col min-h-0`}
             >
-              <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
-                <div className="max-w-3xl mx-auto space-y-5">
+              <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 sm:py-6">
+                <div className="max-w-5xl mx-auto space-y-5">
                 {messages.length === 0 && !streamingText ? (
                   <div className="py-8 space-y-6">
                     <div>
@@ -1352,9 +1398,9 @@ export function ToolWorkspacePage({
                         Starter prompts
                       </p>
                       <div className="grid sm:grid-cols-3 gap-3">
-                        {tool.starterPrompts.map((starter) => (
+                        {tool.starterPrompts.map((starter, idx) => (
                           <button
-                            key={starter}
+                            key={`starter-${idx}`}
                             type="button"
                             onClick={() => setPrompt(starter)}
                             className="text-left p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-600/60 dark:hover:border-blue-500/60 text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed transition-colors"
@@ -1665,34 +1711,52 @@ export function ToolWorkspacePage({
             </div>
 
             {/* Composer */}
-            <div className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 sm:px-6 py-4">
-              <div className="max-w-3xl mx-auto space-y-2.5">
+            <div className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 sm:px-6 py-3 sm:py-4 shrink-0">
+              <div className="max-w-5xl mx-auto space-y-2.5">
                 {error && (
-                  <div className="flex items-start justify-between gap-2 p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
-                    <span className="flex items-start gap-2">
+                  <div className="flex flex-wrap items-start justify-between gap-2 p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+                    <span className="flex items-start gap-2 min-w-0 flex-1">
                       <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                      <span>{error}</span>
+                      <span>
+                        {autoRetryState
+                          ? `Busy right now — automatically retrying in ${autoRetryState.secondsLeft}s... (${error})`
+                          : error}
+                      </span>
                     </span>
-                    {isQuotaExhausted ? (
-                      <button
-                        type="button"
-                        onClick={() => onNavigate({ view: 'billing' })}
-                        className="font-semibold underline whitespace-nowrap shrink-0"
-                      >
-                        Upgrade Plan
-                      </button>
-                    ) : (
-                      messages.some((m) => m.role === 'user') && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      {autoRetryState && (
                         <button
                           type="button"
-                          onClick={handleRegenerate}
-                          disabled={isGenerating}
+                          onClick={() => setAutoRetryState(null)}
+                          className="font-medium underline whitespace-nowrap opacity-80 hover:opacity-100"
+                        >
+                          Cancel
+                        </button>
+                      )}
+                      {isQuotaExhausted ? (
+                        <button
+                          type="button"
+                          onClick={() => onNavigate({ view: 'billing' })}
                           className="font-semibold underline whitespace-nowrap shrink-0"
                         >
-                          Retry
+                          Upgrade Plan
                         </button>
-                      )
-                    )}
+                      ) : (
+                        messages.some((m) => m.role === 'user') && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAutoRetryState(null);
+                              handleRegenerate();
+                            }}
+                            disabled={isGenerating}
+                            className="font-semibold underline whitespace-nowrap shrink-0"
+                          >
+                            Retry Now
+                          </button>
+                        )
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -1760,11 +1824,7 @@ export function ToolWorkspacePage({
                   thinkHarder={researchMode === 'think_harder'}
                   onToggleThinkHarder={() =>
                     setResearchMode((prev) =>
-                      prev === 'think_harder'
-                        ? tool.id === 'chat'
-                          ? 'deep_research'
-                          : 'standard'
-                        : 'think_harder'
+                      prev === 'think_harder' ? 'standard' : 'think_harder'
                     )
                   }
                   onStartVoiceChat={() => onNavigate({ view: 'tool', toolId: 'voice' })}
@@ -1783,25 +1843,6 @@ export function ToolWorkspacePage({
               </div>
             </div>
             </div>
-
-            {tool.id === 'coding' && codingLayout !== 'chat' && (
-              <div
-                className={
-                  codingLayout === 'builder'
-                    ? 'flex-1 min-w-0 min-h-0'
-                    : 'flex-1 lg:flex-none lg:w-[54%] min-w-0 min-h-[340px] lg:min-h-0'
-                }
-              >
-                <CodingPreviewPanel
-                  sourceMarkdown={latestCodingMarkdown}
-                  isGenerating={isGenerating}
-                  requestedTab={codingTabRequest}
-                  onQuickBuildPrompt={(nextPrompt) => {
-                    void executeTextPrompt(nextPrompt);
-                  }}
-                />
-              </div>
-            )}
 
             {tool.id === 'study' && studyLayout !== 'notes' && (
               <div
@@ -1887,7 +1928,7 @@ export function ToolWorkspacePage({
       </div>
 
       {/* Right Conversation History Panel (Text Tools) */}
-      {tool.engineStatus === 'active' && tool.id !== 'image' && tool.id !== 'ultron' && tool.id !== 'browser' && (
+      {tool.engineStatus === 'active' && tool.id !== 'image' && tool.id !== 'ultron' && tool.id !== 'browser' && tool.id !== 'music' && (
         <aside
           className={`${
             historyOpen
