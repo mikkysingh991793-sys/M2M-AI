@@ -535,6 +535,19 @@ export function ImageStudioPanel({
   return (
     <div className="flex-1 overflow-y-auto p-4 sm:p-6">
       <div className="max-w-5xl mx-auto space-y-5">
+        {/* Launch Notice: Free Photo/Vector Mode vs Upcoming Paid Gemini Rendering Model */}
+        <div className="p-4 rounded-xl border border-amber-300 dark:border-amber-800/80 bg-amber-50/90 dark:bg-amber-950/35 flex items-start gap-3">
+          <Sparkles className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+          <div className="min-w-0 space-y-1">
+            <p className="text-xs sm:text-sm font-bold text-amber-950 dark:text-amber-200">
+              Important Launch Note: Free AI Photo &amp; Vector Studio Active · Upcoming Paid Gemini Rendering Model
+            </p>
+            <p className="text-xs text-amber-900 dark:text-amber-300 leading-relaxed">
+              Our Free AI Photo, Illustration &amp; Die-Cut Sticker Engine is active right now at zero cost. Because M2M AI is a brand-new public launch, paid-tier Gemini HD Photo Rendering Models are scheduled as an upcoming upgrade and will be switched ON once public subscription plans and community usage scale up.
+            </p>
+          </div>
+        </div>
+
         {/* Quick Assistant Action Cards: Create Image / Sticker, Write or Edit, Start Voice Chat */}
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <button

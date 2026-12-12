@@ -890,17 +890,19 @@ export function MultimodalActionBar({
   };
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="flex flex-wrap items-center gap-1.5">
+    <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
+      <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
         {/* Camera */}
         <button
           type="button"
           disabled={disabled}
           onClick={() => setCameraOpen(true)}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
+          title="Camera"
+          aria-label="Capture photo from camera"
+          className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
         >
           <Camera className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-          <span>Camera</span>
+          <span className="hidden sm:inline">Camera</span>
         </button>
 
         {/* Photos */}
@@ -908,10 +910,12 @@ export function MultimodalActionBar({
           type="button"
           disabled={disabled}
           onClick={() => photoInputRef.current?.click()}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
+          title="Photos"
+          aria-label="Attach photos"
+          className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
         >
           <ImagePlus className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-          <span>Photos</span>
+          <span className="hidden sm:inline">Photos</span>
         </button>
         <input
           ref={photoInputRef}
@@ -930,10 +934,12 @@ export function MultimodalActionBar({
           type="button"
           disabled={disabled}
           onClick={() => fileInputRef.current?.click()}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
+          title="Files"
+          aria-label="Attach documents or files"
+          className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
         >
           <Paperclip className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-          <span>Files</span>
+          <span className="hidden sm:inline">Files</span>
         </button>
         <input
           ref={fileInputRef}
@@ -953,18 +959,23 @@ export function MultimodalActionBar({
             type="button"
             disabled={disabled}
             onClick={() => setPluginsOpen((prev) => !prev)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors disabled:opacity-50 ${
+            title="AI Plugins"
+            aria-label="Toggle AI plugins"
+            className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors disabled:opacity-50 ${
               plugins.length > 0
                 ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
                 : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
             <Plug className="w-3.5 h-3.5" />
-            <span>Plugins{plugins.length > 0 ? ` (${plugins.length})` : ''}</span>
+            <span className="hidden sm:inline">Plugins</span>
+            {plugins.length > 0 && (
+              <span className="font-mono text-[10px] font-bold">({plugins.length})</span>
+            )}
           </button>
 
           {pluginsOpen && (
-            <div className="absolute left-0 bottom-full mb-2 z-40 w-72 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-2 space-y-1">
+            <div className="absolute left-0 bottom-full mb-2 z-40 w-72 max-w-[85vw] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-2 space-y-1">
               <div className="px-2 py-1 text-[11px] font-bold text-slate-500 dark:text-slate-400">
                 Active AI Plugins
               </div>
@@ -1009,32 +1020,35 @@ export function MultimodalActionBar({
           disabled={disabled}
           onClick={onToggleThinkHarder}
           aria-pressed={thinkHarder}
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors disabled:opacity-50 ${
+          title="Think Harder"
+          aria-label="Toggle Think Harder reasoning"
+          className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors disabled:opacity-50 ${
             thinkHarder
               ? 'border-violet-600 bg-violet-600 text-white shadow-xs'
               : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
         >
           <Brain className="w-3.5 h-3.5" />
-          <span>Think Harder</span>
+          <span className="hidden sm:inline">Think Harder</span>
         </button>
       </div>
 
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-1 sm:gap-1.5">
         {onDictatePrompt && (
           <button
             type="button"
             disabled={disabled}
             onClick={handleMicDictation}
             title="Dictate prompt with microphone"
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors disabled:opacity-50 ${
+            aria-label="Dictate prompt with microphone"
+            className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors disabled:opacity-50 ${
               isDictating
                 ? 'border-red-500 bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-300'
                 : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
             <Mic className="w-3.5 h-3.5" />
-            <span>{isDictating ? 'Listening...' : 'Dictate'}</span>
+            <span className="hidden sm:inline">{isDictating ? 'Listening...' : 'Dictate'}</span>
           </button>
         )}
 
@@ -1042,10 +1056,11 @@ export function MultimodalActionBar({
           <button
             type="button"
             onClick={onStartVoiceChat}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors"
+            className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors whitespace-nowrap"
           >
             <Mic className="w-3.5 h-3.5" />
-            <span>Start a Voice Chat</span>
+            <span className="sm:hidden">Voice</span>
+            <span className="hidden sm:inline">Start a Voice Chat</span>
           </button>
         )}
       </div>

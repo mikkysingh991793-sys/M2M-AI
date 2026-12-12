@@ -78,7 +78,7 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
     });
   }, [searchQuery, selectedCategory]);
 
-  const handlePlanSelect = (planId: 'free' | 'pro' | 'enterprise') => {
+  const handlePlanSelect = (planId: 'free' | 'basic' | 'pro' | 'enterprise') => {
     if (!firebaseUser || !isVerified) {
       onOpenAuth('signup');
       return;
@@ -522,7 +522,7 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
             </div>
           </div>
 
-          <div className="grid md:grid-cols-3 gap-6">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
             {SUBSCRIPTION_PLANS.map((plan) => {
               const pricing = getPlanChargeAmount(plan.id, billingCycle, countryCode);
               const formattedMonthly = formatCurrencyAmount(
@@ -610,18 +610,21 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
             })}
           </div>
 
-          <div className="mt-8 pt-6 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600 dark:text-slate-400">
-            <p>
-              Accepted worldwide in {getCountryConfig(countryCode).currency}: Cards (Stripe) · PayPal · Wise · Payoneer · UPI · PhonePe · Google Pay · Amazon Pay · Bank Transfer
-            </p>
+          <div className="mt-8 p-4 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/60 dark:bg-blue-950/25 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs text-slate-700 dark:text-slate-300">
+            <div className="space-y-1">
+              <p className="font-semibold text-slate-900 dark:text-white">
+                First-time public offer: Use coupon <code className="font-mono px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-800">M2Mfamily99</code> for 1 month on Basic (₹199 → ₹99, 1-time only) · Or start any paid plan at ₹29 for 30 days.
+              </p>
+              <p className="text-slate-600 dark:text-slate-400">
+                ₹29 starter auto-activates Autopay &amp; switches to your chosen plan amount after 30 days (₹29 is non-refundable; cancel anytime). Accepted in {getCountryConfig(countryCode).currency}: Cards, PayPal, Wise, Payoneer, UPI, PhonePe, GPay, Amazon Pay, Bank.
+              </p>
+            </div>
             <button
               type="button"
-              onClick={() =>
-                handlePlanSelect('pro')
-              }
-              className="font-semibold text-blue-700 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0 self-start sm:self-auto"
+              onClick={() => handlePlanSelect('basic')}
+              className="px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold whitespace-nowrap shrink-0 self-start md:self-auto transition-colors"
             >
-              Upgrade &amp; Submit Payment Proof →
+              Try Basic / ₹29 Starter →
             </button>
           </div>
         </div>

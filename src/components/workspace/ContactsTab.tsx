@@ -270,14 +270,14 @@ export function ContactsTab({
                 </div>
 
                 <div className="space-y-1 text-xs text-slate-600 dark:text-slate-300 pt-1">
-                  {c.emails.map((em) => (
-                    <p key={em} className="flex items-center gap-1.5 truncate">
+                  {c.emails.map((em, idx) => (
+                    <p key={`${c.resourceName}-em-${idx}-${em}`} className="flex items-center gap-1.5 truncate">
                       <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                       <span className="truncate">{em}</span>
                     </p>
                   ))}
-                  {c.phones.map((ph) => (
-                    <p key={ph} className="flex items-center gap-1.5 font-mono tabular-nums">
+                  {c.phones.map((ph, idx) => (
+                    <p key={`${c.resourceName}-ph-${idx}-${ph}`} className="flex items-center gap-1.5 font-mono tabular-nums">
                       <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                       <span>{ph}</span>
                     </p>

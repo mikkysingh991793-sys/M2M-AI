@@ -20,7 +20,9 @@ export interface AiToolDefinition {
     | 'social'
     | 'voice'
     | 'ultron'
-    | 'browser';
+    | 'browser'
+    | 'pdf'
+    | 'm2mtube';
   index: string;
   name: string;
   shortName: string;
@@ -518,10 +520,40 @@ export const AI_TOOLS: AiToolDefinition[] = [
     starterPrompts: [],
     options: [],
   },
+  {
+    id: 'pdf',
+    index: '14',
+    name: 'AI PDF Software Studio',
+    shortName: 'PDF Studio',
+    category: 'productivity',
+    categoryLabel: 'PDF & Documents',
+    engineStatus: 'active',
+    engineLabel: 'AI Reader, PDF Maker, Merge & Split',
+    description:
+      'All-in-one PDF software: upload & chat with PDFs, extract tables, generate formatted PDFs from prompts, merge, split, rotate, watermark, and convert images to PDF.',
+    placeholder: 'Upload a PDF or describe the PDF document you want to build...',
+    starterPrompts: [],
+    options: [],
+  },
+  {
+    id: 'm2mtube',
+    index: '15',
+    name: 'M2Mtube Videos & Downloads',
+    shortName: 'M2Mtube',
+    category: 'creative',
+    categoryLabel: 'Video & Audio Downloads',
+    engineStatus: 'active',
+    engineLabel: 'Stream, Save & Offline Player Active',
+    description:
+      'Stream and save YouTube, music, and public media links for offline playback with built-in audio equalizer, background queue, and format selector.',
+    placeholder: 'Search YouTube or paste any public video/audio URL...',
+    starterPrompts: [],
+    options: [],
+  },
 ];
 
 export interface SubscriptionPlanSpec {
-  id: 'free' | 'pro' | 'enterprise';
+  id: 'free' | 'basic' | 'pro' | 'enterprise';
   audience: string;
   name: string;
   monthlyUsd: number;
@@ -540,15 +572,32 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlanSpec[] = [
     monthlyUsd: 0,
     annualMonthlyUsd: 0,
     dailyLimit: 25,
-    summary: 'Explore all 13 AI workspaces including Web Browser, Free Image Studio, Live Voice & ULTRON.',
+    summary: 'Try core AI tools, Web Browser, YouTube AI Player, and ULTRON Voice.',
     specs: [
       '25 AI requests per day',
-      'All 13 active AI tools including Web Browser & Video Player',
-      'Live Research Chat, YouTube Player & ULTRON Voice OS',
+      'Core AI tools + Web Browser & Video Player',
+      'Live Research Chat & YouTube Player',
       'Saved cloud conversation history',
       'Standard response speed',
     ],
     cta: 'Start Free',
+  },
+  {
+    id: 'basic',
+    audience: '1st-Time Public Deal',
+    name: 'M2M Basic',
+    monthlyUsd: 3,
+    annualMonthlyUsd: 2.5,
+    dailyLimit: 150,
+    summary: 'Essential AI daily plan with limited features. First-time public coupon M2Mfamily99 gives Month 1 at ₹99.',
+    specs: [
+      '150 AI requests per day (Limited Features)',
+      'Core Chat, Writing, Study, Translation, Excel & Browser',
+      'Coupon M2Mfamily99: ₹99 for Month 1 (1st-time single use)',
+      'Or start 30 days at ₹29 (Non-refundable · Auto-renews ₹199/mo)',
+      'Autopay ready · Cancel anytime',
+    ],
+    cta: 'Select Basic (₹199)',
   },
   {
     id: 'pro',
@@ -557,13 +606,13 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlanSpec[] = [
     monthlyUsd: 19,
     annualMonthlyUsd: 15,
     dailyLimit: 500,
-    summary: 'High-volume daily throughput for creators, engineers, and consultants.',
+    summary: 'Full AI tools, Think Harder reasoning, and Music & Beats DAW production.',
     specs: [
       '500 AI requests per day across all tools',
-      'Full AI Music & Beats DAW Studio + WAV export',
-      '₹299/mo or ₹2,999/yr (Save ₹589) · Autopay ready',
+      'All AI tools unlocked incl. Think Harder & Music DAW WAV export',
+      '₹299/mo or ₹2,999/yr (Save ₹589) · ₹29 30-day starter eligible',
       'Priority streaming throughput & Live Research',
-      'Exportable transcripts · Cancel anytime',
+      'Autopay ready · Cancel anytime',
     ],
     cta: 'Upgrade to Pro',
   },
@@ -574,13 +623,13 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlanSpec[] = [
     monthlyUsd: 79,
     annualMonthlyUsd: 63,
     dailyLimit: 5000,
-    summary: 'Dedicated organizational quotas, role governance, and audit logs.',
+    summary: 'Maximum daily quotas, full suite access, role governance, and audit logs.',
     specs: [
       '5,000 AI requests per day across all tools',
       'Full AI Music & Beats DAW Studio, Voice & ULTRON',
-      'Role-based access & admin console',
-      'Detailed usage audit logs & SLA support',
-      'Autopay or custom invoice billing',
+      '₹999/mo or ₹9,999/yr · ₹29 30-day starter eligible',
+      'Role-based access, audit logs & SLA support',
+      'Autopay or custom invoice · Cancel anytime',
     ],
     cta: 'Choose Enterprise',
   },

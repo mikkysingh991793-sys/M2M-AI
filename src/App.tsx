@@ -28,13 +28,18 @@ function M2MRouter() {
   const [route, setRoute] = useState<AppRoute>(() => {
     try {
       const params = new URLSearchParams(window.location.search);
+      const refCode = (params.get('ref') || '').trim();
+      if (/^[a-zA-Z0-9_-]{4,128}$/.test(refCode)) {
+        window.localStorage.setItem('m2m_referred_by', refCode);
+      }
       const checkout = params.get('checkout');
       if (checkout === 'success' || checkout === 'canceled') {
         const plan = params.get('plan');
         const cycle = params.get('cycle');
         return {
           view: 'billing',
-          preselectPlan: plan === 'enterprise' ? 'enterprise' : 'pro',
+          preselectPlan:
+            plan === 'enterprise' ? 'enterprise' : plan === 'basic' ? 'basic' : 'pro',
           preselectCycle: cycle === 'annual' ? 'annual' : 'monthly',
         };
       }

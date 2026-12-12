@@ -6,6 +6,7 @@ import {
   History,
   Info,
   Loader2,
+  Lock,
   MessageSquarePlus,
   Mic,
   Pencil,
@@ -41,6 +42,8 @@ import { YouTubeVideoPlayerPanel } from '../components/YouTubeVideoPlayerPanel';
 import { ImageStudioPanel } from '../components/ImageStudioPanel';
 import { UltronAssistantWorkspace } from '../components/UltronAssistantWorkspace';
 import { WebBrowserWorkspace } from '../components/WebBrowserWorkspace';
+import { AiPdfStudioWorkspace } from '../components/AiPdfStudioWorkspace';
+import { M2MtubeWorkspace } from '../components/M2MtubeWorkspace';
 import {
   AttachmentPreviewBar,
   MultimodalActionBar,
@@ -150,6 +153,8 @@ export function ToolWorkspacePage({
   } | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const lastAssistantCardRef = useRef<HTMLDivElement | null>(null);
+  const lastScrolledMsgIdRef = useRef<string | null>(null);
   const inFlightRequestRef = useRef(false);
 
   // Handle explicit saved-conversation selection from User Dashboard without wiping tool state
@@ -221,8 +226,28 @@ export function ToolWorkspacePage({
 
   useEffect(() => {
     if (!isActive) return;
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, streamingText, isActive]);
+    const lastMsg = messages[messages.length - 1];
+    const isNarrowViewport = typeof window !== 'undefined' && window.innerWidth < 1024;
+    if (
+      isNarrowViewport &&
+      !isGenerating &&
+      !streamingText &&
+      lastMsg?.role === 'assistant' &&
+      lastMsg.id !== lastScrolledMsgIdRef.current &&
+      lastAssistantCardRef.current
+    ) {
+      lastScrolledMsgIdRef.current = lastMsg.id;
+      lastAssistantCardRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    if (streamingText && !isNarrowViewport) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
+      return;
+    }
+    if (lastMsg?.role === 'user' || (!isNarrowViewport && !streamingText)) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [messages, streamingText, isActive, isGenerating]);
 
   // Auto-load the latest YouTube link from a loaded conversation when opening a saved video thread
   useEffect(() => {
@@ -541,12 +566,20 @@ export function ToolWorkspacePage({
         ...(tool.id === 'video' && resolvedVideoUrl ? { youtubeUrl: resolvedVideoUrl } : {}),
       };
 
+      const canUseThinkHarder =
+        !userProfile ||
+        userProfile.role === 'admin' ||
+        userProfile.plan === 'pro' ||
+        userProfile.plan === 'enterprise';
+      const effectiveResearchMode =
+        !canUseThinkHarder && researchMode === 'think_harder' ? 'standard' : researchMode;
+
       const requestBodyPayload = JSON.stringify({
         toolId: tool.id,
         prompt: trimmed,
         history: historyPayload,
         options: effectiveOptions,
-        researchMode,
+        researchMode: effectiveResearchMode,
         plugins,
         attachments: attachmentsForRequest.map((att) => ({
           name: att.name,
@@ -916,8 +949,14 @@ export function ToolWorkspacePage({
     }
   };
 
-  // Unauthenticated or Unverified Gate (YouTube Player & Music Beats Studio stay directly accessible so visitors can play beats & browse videos)
-  if ((!firebaseUser || !isVerified) && tool.id !== 'video' && tool.id !== 'music') {
+  // Unauthenticated or Unverified Gate (YouTube Player, Music Studio, PDF Studio offline tools & M2Mtube stay directly accessible)
+  if (
+    (!firebaseUser || !isVerified) &&
+    tool.id !== 'video' &&
+    tool.id !== 'music' &&
+    tool.id !== 'pdf' &&
+    tool.id !== 'm2mtube'
+  ) {
     return (
       <div className="max-w-2xl mx-auto px-4 py-16">
         <div className="p-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
@@ -1136,7 +1175,13 @@ export function ToolWorkspacePage({
                     ))}
                   </div>
                 )}
-                {tool.id !== 'voice' && tool.id !== 'image' && tool.id !== 'ultron' && tool.id !== 'browser' && tool.id !== 'music' && (
+                {tool.id !== 'voice' &&
+                  tool.id !== 'image' &&
+                  tool.id !== 'ultron' &&
+                  tool.id !== 'browser' &&
+                  tool.id !== 'music' &&
+                  tool.id !== 'pdf' &&
+                  tool.id !== 'm2mtube' && (
                   <div className="flex items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
                     <button
                       type="button"
@@ -1162,14 +1207,39 @@ export function ToolWorkspacePage({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setResearchMode('think_harder')}
-                      className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
+                      onClick={() => {
+                        const isProOrAbove =
+                          !userProfile ||
+                          userProfile.role === 'admin' ||
+                          userProfile.plan === 'pro' ||
+                          userProfile.plan === 'enterprise';
+                        if (!isProOrAbove) {
+                          onNavigate({ view: 'billing', preselectPlan: 'pro' });
+                          return;
+                        }
+                        setResearchMode('think_harder');
+                      }}
+                      title={
+                        userProfile &&
+                        userProfile.role !== 'admin' &&
+                        userProfile.plan !== 'pro' &&
+                        userProfile.plan !== 'enterprise'
+                          ? 'Think Harder requires M2M Pro or Enterprise (or ₹29 30-day starter)'
+                          : 'Enable deep reasoning mode'
+                      }
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
                         researchMode === 'think_harder'
                           ? 'bg-violet-600 text-white shadow-xs'
                           : 'text-slate-600 dark:text-slate-400'
                       }`}
                     >
-                      Think Harder
+                      {userProfile &&
+                        userProfile.role !== 'admin' &&
+                        userProfile.plan !== 'pro' &&
+                        userProfile.plan !== 'enterprise' && (
+                          <Lock className="w-3 h-3 text-amber-500 shrink-0" />
+                        )}
+                      <span>Think Harder</span>
                     </button>
                   </div>
                 )}
@@ -1183,7 +1253,12 @@ export function ToolWorkspacePage({
                     <span>Talk Live</span>
                   </button>
                 )}
-                {tool.id !== 'image' && tool.id !== 'ultron' && tool.id !== 'browser' && tool.id !== 'music' && (
+                {tool.id !== 'image' &&
+                  tool.id !== 'ultron' &&
+                  tool.id !== 'browser' &&
+                  tool.id !== 'music' &&
+                  tool.id !== 'pdf' &&
+                  tool.id !== 'm2mtube' && (
                   <>
                     <button
                       type="button"
@@ -1219,6 +1294,63 @@ export function ToolWorkspacePage({
           </div>
         </div>
 
+        {/* Always-Visible Mobile & Tablet View Tabs for AI Education & AI Video Tools */}
+        {tool.engineStatus === 'active' && (tool.id === 'study' || tool.id === 'video') && (
+          <div className="lg:hidden px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex items-center justify-between gap-2 overflow-x-auto shrink-0">
+            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+              View:
+            </span>
+            {tool.id === 'study' ? (
+              <div className="flex items-center gap-1 p-0.5 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800">
+                {(
+                  [
+                    { id: 'notes', label: 'Answers & Notes' },
+                    { id: 'split', label: 'Split' },
+                    { id: 'visuals', label: '3D & Visuals' },
+                  ] as const
+                ).map((viewOpt) => (
+                  <button
+                    key={`mob-study-${viewOpt.id}`}
+                    type="button"
+                    onClick={() => setStudyLayout(viewOpt.id)}
+                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
+                      studyLayout === viewOpt.id
+                        ? 'bg-blue-700 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {viewOpt.label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="flex items-center gap-1 p-0.5 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800">
+                {(
+                  [
+                    { id: 'analysis', label: 'AI Answers' },
+                    { id: 'split', label: 'Split' },
+                    { id: 'player', label: 'Player' },
+                    { id: 'ai_gen', label: 'Video Gen' },
+                  ] as const
+                ).map((viewOpt) => (
+                  <button
+                    key={`mob-video-${viewOpt.id}`}
+                    type="button"
+                    onClick={() => setVideoLayout(viewOpt.id)}
+                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
+                      videoLayout === viewOpt.id
+                        ? 'bg-blue-700 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {viewOpt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Dedicated Live Voice, Free Image Studio & ULTRON Workspaces */}
         {tool.id === 'voice' ? (
           <VoiceAssistantWorkspace
@@ -1250,6 +1382,7 @@ export function ToolWorkspacePage({
         ) : tool.id === 'browser' ? (
           <WebBrowserWorkspace
             userLabel={userProfile?.displayName || firebaseUser?.displayName || userProfile?.email || firebaseUser?.email || 'Guest'}
+            onOpenAuth={onOpenAuth}
             onOpenTool={(targetToolId) =>
               onNavigate({
                 view: 'tool',
@@ -1257,6 +1390,10 @@ export function ToolWorkspacePage({
               })
             }
           />
+        ) : tool.id === 'pdf' ? (
+          <AiPdfStudioWorkspace onOpenAuth={onOpenAuth} />
+        ) : tool.id === 'm2mtube' ? (
+          <M2MtubeWorkspace />
         ) : tool.engineStatus === 'integration_pending' ? (
           <div className="flex-1 overflow-y-auto p-4 sm:p-8">
             <div className="max-w-3xl mx-auto space-y-6">
@@ -1265,10 +1402,10 @@ export function ToolWorkspacePage({
                   <Info className="w-5 h-5 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
                   <div>
                     <h2 className="text-sm font-bold text-amber-950 dark:text-amber-200">
-                      Video Storyboard &amp; Motion Engine Ready
+                      Video Storyboard &amp; Free Motion Engine Active · Upcoming Paid Gemini Rendering Model
                     </h2>
                     <p className="mt-1 text-xs sm:text-sm text-amber-900 dark:text-amber-300 leading-relaxed">
-                      M2M AI includes our Free Motion Video Renderer (in-browser canvas + WebAudio) alongside storyboard scripting below. Switch to AI Video Gen to render and download playable clips anytime.
+                      M2M AI includes our Free Motion Video Renderer (in-browser canvas + WebAudio) alongside storyboard scripting below. Paid-tier Gemini Video Rendering API models are an upcoming release and will be switched ON once post-launch public subscription plans and usage scale up. Switch to AI Video Gen (8-15s) to render and download playable clips anytime.
                     </p>
                   </div>
                 </div>
@@ -1370,25 +1507,29 @@ export function ToolWorkspacePage({
           </div>
         ) : (
           /* Active Text AI Chat & Tool Workspace (with Split Studio for Coding & Educating) */
-          <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
+          <div
+            className={`flex-1 min-h-0 flex flex-col lg:flex-row ${
+              isSplitChatPane ? 'overflow-y-auto lg:overflow-hidden' : 'overflow-hidden'
+            }`}
+          >
             <div
               className={`${
                 hideMainChatPane
                   ? 'hidden'
                   : isSplitChatPane
-                    ? 'flex-1 lg:flex-none lg:w-[46%] min-h-[300px]'
-                    : 'flex-1'
-              } min-w-0 flex flex-col min-h-0`}
+                    ? 'flex-none h-[68dvh] min-h-[380px] sm:min-h-[440px] lg:h-auto lg:flex-none lg:w-[46%] lg:min-h-0'
+                    : 'flex-1 min-h-0'
+              } min-w-0 flex flex-col`}
             >
-              <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 sm:py-6">
-                <div className="max-w-5xl mx-auto space-y-5">
+              <div className="flex-1 min-h-[160px] overflow-y-auto px-2.5 sm:px-6 py-3 sm:py-6">
+                <div className="max-w-5xl mx-auto space-y-4 sm:space-y-5">
                 {messages.length === 0 && !streamingText ? (
-                  <div className="py-8 space-y-6">
+                  <div className="py-5 sm:py-8 space-y-5 sm:space-y-6">
                     <div>
-                      <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+                      <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
                         {tool.name}
                       </h2>
-                      <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400 max-w-xl">
+                      <p className="mt-1.5 text-xs sm:text-sm text-slate-600 dark:text-slate-400 max-w-xl">
                         {tool.description}
                       </p>
                     </div>
@@ -1397,13 +1538,13 @@ export function ToolWorkspacePage({
                       <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-2.5">
                         Starter prompts
                       </p>
-                      <div className="grid sm:grid-cols-3 gap-3">
+                      <div className="grid sm:grid-cols-3 gap-2.5 sm:gap-3">
                         {tool.starterPrompts.map((starter, idx) => (
                           <button
                             key={`starter-${idx}`}
                             type="button"
                             onClick={() => setPrompt(starter)}
-                            className="text-left p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-600/60 dark:hover:border-blue-500/60 text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed transition-colors"
+                            className="text-left p-3 sm:p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-600/60 dark:hover:border-blue-500/60 text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed transition-colors"
                           >
                             {starter}
                           </button>
@@ -1423,7 +1564,8 @@ export function ToolWorkspacePage({
                       return (
                         <div
                           key={msg.id}
-                          className={`p-5 rounded-xl border ${
+                          ref={isLastAssistant ? lastAssistantCardRef : undefined}
+                          className={`p-3.5 sm:p-5 rounded-xl border ${
                             isAssistant
                               ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
                               : 'bg-slate-100 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700'
@@ -1711,8 +1853,8 @@ export function ToolWorkspacePage({
             </div>
 
             {/* Composer */}
-            <div className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 sm:px-6 py-3 sm:py-4 shrink-0">
-              <div className="max-w-5xl mx-auto space-y-2.5">
+            <div className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2.5 sm:px-6 py-2 sm:py-3.5 shrink-0">
+              <div className="max-w-5xl mx-auto space-y-2">
                 {error && (
                   <div className="flex flex-wrap items-start justify-between gap-2 p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
                     <span className="flex items-start gap-2 min-w-0 flex-1">
@@ -1767,9 +1909,9 @@ export function ToolWorkspacePage({
                   }
                 />
 
-                <form onSubmit={handleFormSubmit} className="flex items-end gap-3">
+                <form onSubmit={handleFormSubmit} className="flex items-end gap-2 sm:gap-3">
                   <textarea
-                    rows={2}
+                    rows={1}
                     value={prompt}
                     onChange={(e) => {
                       const val = e.target.value;
@@ -1792,13 +1934,13 @@ export function ToolWorkspacePage({
                     placeholder={tool.placeholder}
                     maxLength={8000}
                     disabled={isGenerating}
-                    className="flex-1 resize-none px-4 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-60"
+                    className="flex-1 min-h-[40px] sm:min-h-[54px] max-h-[110px] resize-none px-3 sm:px-4 py-2 sm:py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-60"
                   />
                   <button
                     type="submit"
                     disabled={isGenerating || !prompt.trim()}
                     aria-label="Send prompt"
-                    className="h-11 px-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors disabled:opacity-50 shrink-0"
+                    className="h-10 sm:h-11 px-3.5 sm:px-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors disabled:opacity-50 shrink-0"
                   >
                     {isGenerating ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
@@ -1835,8 +1977,8 @@ export function ToolWorkspacePage({
                 />
 
                 <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                  <span>Enter to send · Shift+Enter for new line</span>
-                  <span className="font-mono tabular-nums">
+                  <span className="hidden sm:inline">Enter to send · Shift+Enter for new line</span>
+                  <span className="font-mono tabular-nums ml-auto">
                     {prompt.length}/8000 · Daily: {effectiveRequestsToday}/{userProfile?.dailyLimit || 25}
                   </span>
                 </div>
@@ -1849,7 +1991,7 @@ export function ToolWorkspacePage({
                 className={
                   studyLayout === 'visuals'
                     ? 'flex-1 min-w-0 min-h-0'
-                    : 'flex-1 lg:flex-none lg:w-[54%] min-w-0 min-h-[340px] lg:min-h-0'
+                    : 'flex-none min-h-[420px] sm:min-h-[480px] lg:h-auto lg:flex-none lg:w-[54%] lg:min-h-0 min-w-0'
                 }
               >
                 <StudyVisualPanel
@@ -1886,7 +2028,7 @@ export function ToolWorkspacePage({
                 className={
                   videoLayout === 'player'
                     ? 'flex-1 min-w-0 min-h-0'
-                    : 'flex-1 lg:flex-none lg:w-[54%] min-w-0 min-h-[360px] lg:min-h-0'
+                    : 'flex-none min-h-[420px] sm:min-h-[480px] lg:h-auto lg:flex-none lg:w-[54%] lg:min-h-0 min-w-0'
                 }
               >
                 <YouTubeVideoPlayerPanel
@@ -1928,7 +2070,13 @@ export function ToolWorkspacePage({
       </div>
 
       {/* Right Conversation History Panel (Text Tools) */}
-      {tool.engineStatus === 'active' && tool.id !== 'image' && tool.id !== 'ultron' && tool.id !== 'browser' && tool.id !== 'music' && (
+      {tool.engineStatus === 'active' &&
+        tool.id !== 'image' &&
+        tool.id !== 'ultron' &&
+        tool.id !== 'browser' &&
+        tool.id !== 'music' &&
+        tool.id !== 'pdf' &&
+        tool.id !== 'm2mtube' && (
         <aside
           className={`${
             historyOpen

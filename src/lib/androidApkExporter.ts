@@ -11,6 +11,7 @@ export interface AndroidApkConfig {
     internet: boolean;
     camera: boolean;
     microphone: boolean;
+    location?: boolean;
   };
 }
 
@@ -192,6 +193,11 @@ export function buildAndroidApkProjectFiles(
     permissionLines.push('    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />');
     permissionLines.push('    <uses-feature android:name="android.hardware.microphone" android:required="false" />');
   }
+  if (config.permissions.location !== false) {
+    permissionLines.push('    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />');
+    permissionLines.push('    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />');
+    permissionLines.push('    <uses-feature android:name="android.hardware.location.gps" android:required="false" />');
+  }
 
   const manifestXml = `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -228,6 +234,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -240,6 +247,8 @@ import android.webkit.WebViewClient
 class MainActivity : Activity() {
     private lateinit var webView: WebView
     private var pendingWebPermissionRequest: PermissionRequest? = null
+    private var pendingGeoCallback: GeolocationPermissions.Callback? = null
+    private var pendingGeoOrigin: String? = null
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private val runtimePermissionCode = 4001
     private val fileChooserCode = 4002
@@ -249,6 +258,7 @@ class MainActivity : Activity() {
         val perms = mutableListOf<String>()
         ${config.permissions.microphone ? 'perms.add(Manifest.permission.RECORD_AUDIO)' : ''}
         ${config.permissions.camera ? 'perms.add(Manifest.permission.CAMERA)' : ''}
+        ${config.permissions.location !== false ? 'perms.add(Manifest.permission.ACCESS_FINE_LOCATION); perms.add(Manifest.permission.ACCESS_COARSE_LOCATION)' : ''}
         return perms.toTypedArray()
     }
 
@@ -275,6 +285,7 @@ class MainActivity : Activity() {
             allowFileAccess = true
             javaScriptCanOpenWindowsAutomatically = true
             setSupportMultipleWindows(false)
+            setGeolocationEnabled(true)
             mediaPlaybackRequiresUserGesture = false
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             useWideViewPort = true
@@ -362,6 +373,29 @@ class MainActivity : Activity() {
                     request.grant(request.resources)
                 }
             }
+
+            override fun onGeolocationPermissionsShowPrompt(
+                origin: String?,
+                callback: GeolocationPermissions.Callback?
+            ) {
+                if (callback == null) return
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                    checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
+                    checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    pendingGeoOrigin = origin
+                    pendingGeoCallback = callback
+                    requestPermissions(
+                        arrayOf(
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION
+                        ),
+                        runtimePermissionCode
+                    )
+                    return
+                }
+                callback.invoke(origin, true, false)
+            }
         }
 
         webView.loadUrl(liveAppUrl)
@@ -393,6 +427,14 @@ class MainActivity : Activity() {
                 } else {
                     req.deny()
                 }
+            }
+            val geoCallback = pendingGeoCallback
+            val geoOrigin = pendingGeoOrigin
+            pendingGeoCallback = null
+            pendingGeoOrigin = null
+            if (geoCallback != null) {
+                val geoGranted = grantResults.isNotEmpty() && grantResults.any { it == PackageManager.PERMISSION_GRANTED }
+                geoCallback.invoke(geoOrigin, geoGranted, false)
             }
         }
     }
@@ -567,6 +609,7 @@ export function downloadStandaloneM2mAndroidApkZip(
       internet: true,
       camera: true,
       microphone: true,
+      location: true,
     },
   });
 }

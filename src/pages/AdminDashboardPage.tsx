@@ -54,6 +54,7 @@ function formatReceivingExpiry(raw: string): string {
 
 const PLAN_DAILY_LIMITS: Record<PlanTier, number> = {
   free: 25,
+  basic: 150,
   pro: 500,
   enterprise: 5000,
 };
@@ -435,6 +436,7 @@ export function AdminDashboardPage() {
                           className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
                         >
                           <option value="free">free (25/day)</option>
+                          <option value="basic">basic (150/day)</option>
                           <option value="pro">pro (500/day)</option>
                           <option value="enterprise">enterprise (5000/day)</option>
                         </select>

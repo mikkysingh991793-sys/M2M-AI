@@ -42,7 +42,8 @@ service cloud.firestore {
     function isValidToolId(toolId) {
       return toolId in [
         'chat', 'writing', 'image', 'video', 'music',
-        'business', 'excel', 'study', 'translation', 'social', 'voice', 'ultron', 'browser'
+        'business', 'excel', 'study', 'translation', 'social', 'voice', 'ultron', 'browser',
+        'pdf', 'm2mtube'
       ];
     }
 
@@ -61,19 +62,26 @@ service cloud.firestore {
       && data.keys().hasOnly([
         'uid', 'email', 'displayName', 'role', 'plan',
         'dailyLimit', 'requestsToday', 'totalRequests',
-        'lastRequestDate', 'activeSubscriptionId', 'createdAt', 'updatedAt'
+        'lastRequestDate', 'activeSubscriptionId', 'hasUsedFirstTimeCoupon',
+        'referralCount', 'referralBonusCredits', 'referralRewardClaimed', 'referredBy',
+        'createdAt', 'updatedAt'
       ])
       && isValidId(data.uid)
       && data.uid == userId
       && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
       && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
       && data.role in ['user', 'admin']
-      && data.plan in ['free', 'pro', 'enterprise']
+      && data.plan in ['free', 'basic', 'pro', 'enterprise']
       && data.dailyLimit is int && data.dailyLimit >= 1 && data.dailyLimit <= 100000
       && data.requestsToday is int && data.requestsToday >= 0 && data.requestsToday <= 100000
       && data.totalRequests is int && data.totalRequests >= 0 && data.totalRequests <= 10000000
       && data.lastRequestDate is string && data.lastRequestDate.size() <= 20 && data.lastRequestDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
       && (!('activeSubscriptionId' in data) || (data.activeSubscriptionId is string && data.activeSubscriptionId.size() <= 128 && data.activeSubscriptionId.matches('^[a-zA-Z0-9_\\-]*$')))
+      && (!('hasUsedFirstTimeCoupon' in data) || data.hasUsedFirstTimeCoupon is bool)
+      && (!('referralCount' in data) || (data.referralCount is int && data.referralCount >= 0 && data.referralCount <= 100))
+      && (!('referralBonusCredits' in data) || (data.referralBonusCredits is int && data.referralBonusCredits >= 0 && data.referralBonusCredits <= 5))
+      && (!('referralRewardClaimed' in data) || data.referralRewardClaimed is bool)
+      && (!('referredBy' in data) || (data.referredBy is string && data.referredBy.size() <= 128 && data.referredBy.matches('^[a-zA-Z0-9_\\-]*$')))
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
     }
@@ -180,10 +188,12 @@ service cloud.firestore {
         'userId', 'plan', 'billingCycle', 'countryCode', 'currency', 'amount',
         'paymentMethod', 'paymentReference', 'status', 'provider',
         'autopayEnabled', 'autopayStatus', 'autopayMandateRef', 'nextBillingDate',
+        'couponCode', 'discountAmount', 'regularAmount',
+        'isTrial29', 'trialDays', 'renewalAmount', 'nonRefundableAccepted',
         'createdAt', 'updatedAt'
       ])
       && isValidId(data.userId)
-      && data.plan in ['free', 'pro', 'enterprise']
+      && data.plan in ['free', 'basic', 'pro', 'enterprise']
       && data.billingCycle in ['monthly', 'annual']
       && data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 10 && data.countryCode.matches('^[A-Z]{2,10}$')
       && data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 5 && data.currency.matches('^[A-Z]{3,5}$')
@@ -202,6 +212,13 @@ service cloud.firestore {
       && (!('autopayStatus' in data) || data.autopayStatus in ['active', 'paused', 'canceled', 'manual'])
       && (!('autopayMandateRef' in data) || (data.autopayMandateRef is string && data.autopayMandateRef.size() <= 120))
       && (!('nextBillingDate' in data) || (data.nextBillingDate is string && data.nextBillingDate.size() <= 20 && data.nextBillingDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
+      && (!('couponCode' in data) || (data.couponCode is string && data.couponCode.size() <= 32))
+      && (!('discountAmount' in data) || (data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 10000000))
+      && (!('regularAmount' in data) || (data.regularAmount is number && data.regularAmount >= 0 && data.regularAmount <= 10000000))
+      && (!('isTrial29' in data) || data.isTrial29 is bool)
+      && (!('trialDays' in data) || (data.trialDays is int && data.trialDays >= 0 && data.trialDays <= 365))
+      && (!('renewalAmount' in data) || (data.renewalAmount is number && data.renewalAmount >= 0 && data.renewalAmount <= 10000000))
+      && (!('nonRefundableAccepted' in data) || data.nonRefundableAccepted is bool)
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
     }
@@ -295,6 +312,10 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().requestsToday == 0
         && incoming().totalRequests == 0
+        && (!('referralCount' in incoming()) || incoming().referralCount == 0)
+        && (!('referralBonusCredits' in incoming()) || incoming().referralBonusCredits == 0)
+        && (!('referralRewardClaimed' in incoming()) || incoming().referralRewardClaimed == false)
+        && (!('referredBy' in incoming()) || incoming().referredBy == '' || (isValidId(incoming().referredBy) && incoming().referredBy != userId))
         && (
           isAdmin() ||
           (incoming().role == 'user' && incoming().plan == 'free' && incoming().dailyLimit == 25)
@@ -309,13 +330,32 @@ service cloud.firestore {
         && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'role', 'plan', 'dailyLimit', 'requestsToday', 'totalRequests',
-            'lastRequestDate', 'displayName', 'activeSubscriptionId', 'updatedAt'
+            'lastRequestDate', 'displayName', 'activeSubscriptionId', 'hasUsedFirstTimeCoupon',
+            'referralCount', 'referralBonusCredits', 'referralRewardClaimed', 'updatedAt'
           ])) ||
           (isOwner(userId)
             && incoming().role == existing().role
             && incoming().plan == existing().plan
             && incoming().dailyLimit == existing().dailyLimit
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])) ||
+          (isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().plan == existing().plan
+            && incoming().dailyLimit == existing().dailyLimit
+            && incoming().referralCount is int
+            && incoming().referralCount == (('referralCount' in existing()) ? existing().referralCount : 0) + 1
+            && incoming().referralCount <= 100
+            && incoming().diff(existing()).affectedKeys().hasOnly(['referralCount', 'updatedAt'])) ||
+          (isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().plan == existing().plan
+            && ('referralCount' in existing())
+            && existing().referralCount >= 5
+            && (!('referralRewardClaimed' in existing()) || existing().referralRewardClaimed == false)
+            && incoming().referralRewardClaimed == true
+            && incoming().referralBonusCredits == 5
+            && incoming().dailyLimit == existing().dailyLimit + 5
+            && incoming().diff(existing()).affectedKeys().hasOnly(['referralRewardClaimed', 'referralBonusCredits', 'dailyLimit', 'updatedAt'])) ||
           (isOwner(userId)
             && incoming().role == existing().role
             && incoming().plan == existing().plan
@@ -328,11 +368,20 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['requestsToday', 'totalRequests', 'lastRequestDate', 'updatedAt'])) ||
           (isOwner(userId)
             && incoming().role == existing().role
-            && incoming().plan in ['pro', 'enterprise']
-            && ((incoming().plan == 'pro' && incoming().dailyLimit == 500) || (incoming().plan == 'enterprise' && incoming().dailyLimit == 5000))
+            && incoming().plan in ['basic', 'pro', 'enterprise']
+            && (
+              (incoming().role == 'admin' && incoming().dailyLimit >= existing().dailyLimit) ||
+              (incoming().plan == 'basic' && incoming().dailyLimit == 150 + (('referralBonusCredits' in existing()) ? existing().referralBonusCredits : 0)) ||
+              (incoming().plan == 'pro' && incoming().dailyLimit == 500 + (('referralBonusCredits' in existing()) ? existing().referralBonusCredits : 0)) ||
+              (incoming().plan == 'enterprise' && incoming().dailyLimit == 5000 + (('referralBonusCredits' in existing()) ? existing().referralBonusCredits : 0))
+            )
             && ('activeSubscriptionId' in incoming())
             && isValidId(incoming().activeSubscriptionId)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['plan', 'dailyLimit', 'activeSubscriptionId', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['plan', 'dailyLimit', 'activeSubscriptionId', 'hasUsedFirstTimeCoupon', 'updatedAt'])
+            && (
+              !('hasUsedFirstTimeCoupon' in incoming().diff(existing()).affectedKeys()) ||
+              (incoming().hasUsedFirstTimeCoupon == true && (!('hasUsedFirstTimeCoupon' in existing()) || existing().hasUsedFirstTimeCoupon == false))
+            )
             && isAutoActivateEnabled()
             && getAfter(/databases/$(database)/documents/subscriptions/$(incoming().activeSubscriptionId)).data.userId == userId
             && getAfter(/databases/$(database)/documents/subscriptions/$(incoming().activeSubscriptionId)).data.plan == incoming().plan
@@ -342,7 +391,7 @@ service cloud.firestore {
             && incoming().plan == 'free'
             && (
               (incoming().role == 'admin' && incoming().dailyLimit == existing().dailyLimit) ||
-              (incoming().role == 'user' && incoming().dailyLimit == 25)
+              (incoming().role == 'user' && incoming().dailyLimit == 25 + (('referralBonusCredits' in existing()) ? existing().referralBonusCredits : 0))
             )
             && (!('activeSubscriptionId' in incoming()) || incoming().activeSubscriptionId == '')
             && incoming().diff(existing()).affectedKeys().hasOnly(['plan', 'dailyLimit', 'activeSubscriptionId', 'updatedAt']))
@@ -473,8 +522,22 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (incoming().plan == 'free' && incoming().status == 'active' && incoming().provider == 'free_tier' && incoming().paymentMethod == 'free_tier' && incoming().amount == 0) ||
-          (incoming().plan in ['pro', 'enterprise']
+          (incoming().plan in ['basic', 'pro', 'enterprise']
             && incoming().amount > 0
+            && (!('couponCode' in incoming()) || incoming().couponCode == '' || (
+              incoming().couponCode == 'M2MFAMILY99'
+              && incoming().plan == 'basic'
+              && incoming().billingCycle == 'monthly'
+              && (!('isTrial29' in incoming()) || incoming().isTrial29 == false)
+              && (!exists(/databases/$(database)/documents/users/$(request.auth.uid))
+                || !('hasUsedFirstTimeCoupon' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
+                || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.hasUsedFirstTimeCoupon == false)
+            ))
+            && (!('isTrial29' in incoming()) || incoming().isTrial29 == false || (
+              incoming().nonRefundableAccepted == true
+              && incoming().autopayEnabled == true
+              && incoming().trialDays == 30
+            ))
             && (
               (incoming().status == 'pending_payment' && incoming().provider in [
                 'stripe_pending', 'paypal', 'wise', 'payoneer', 'upi', 'phonepe', 'gpay', 'amazon_pay', 'bank_transfer'
@@ -502,7 +565,7 @@ service cloud.firestore {
           ])) ||
           (existing().userId == request.auth.uid
             && existing().status == 'active'
-            && existing().plan in ['pro', 'enterprise']
+            && existing().plan in ['basic', 'pro', 'enterprise']
             && incoming().status == existing().status
             && incoming().autopayEnabled is bool
             && incoming().autopayStatus in ['active', 'paused']

@@ -49,7 +49,8 @@ export function GmailTab({
   const [messages, setMessages] = useState<GmailMessageDetail[]>([]);
   const [loading, setLoading] = useState(false);
   const [labelId, setLabelId] = useState('INBOX');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const [submittedQuery, setSubmittedQuery] = useState('');
   const [selectedMsg, setSelectedMsg] = useState<GmailMessageDetail | null>(null);
   const [viewMode, setViewMode] = useState<'plain' | 'sandbox_html'>('plain');
 
@@ -61,6 +62,15 @@ export function GmailTab({
   const [aiBusy, setAiBusy] = useState(false);
   const [aiSummary, setAiSummary] = useState<string | null>(null);
 
+  const onUnauthorizedRef = React.useRef(onUnauthorized);
+  const onNotifyRef = React.useRef(onNotify);
+  const loadingInFlightRef = React.useRef(false);
+
+  useEffect(() => {
+    onUnauthorizedRef.current = onUnauthorized;
+    onNotifyRef.current = onNotify;
+  }, [onUnauthorized, onNotify]);
+
   useEffect(() => {
     if (initialDraftTo) {
       setComposeTo(initialDraftTo);
@@ -69,26 +79,38 @@ export function GmailTab({
     }
   }, [initialDraftTo, onClearInitialDraftTo]);
 
-  const loadMessages = useCallback(async () => {
-    setLoading(true);
-    try {
-      const list = await listGmailMessages(
-        accessToken,
-        { labelId, query: searchQuery, maxResults: 15 },
-        onUnauthorized
-      );
-      setMessages(list);
-      if (list.length > 0 && (!selectedMsg || !list.some((m) => m.id === selectedMsg.id))) {
-        setSelectedMsg(list[0]);
-      } else if (list.length === 0) {
-        setSelectedMsg(null);
+  const loadMessages = useCallback(
+    async (explicitQuery?: string) => {
+      if (!accessToken || loadingInFlightRef.current) return;
+      loadingInFlightRef.current = true;
+      setLoading(true);
+      try {
+        const activeQuery = explicitQuery !== undefined ? explicitQuery : submittedQuery;
+        const list = await listGmailMessages(
+          accessToken,
+          { labelId, query: activeQuery, maxResults: 10 },
+          () => onUnauthorizedRef.current()
+        );
+        setMessages(list);
+        setSelectedMsg((prev) => {
+          if (list.length === 0) return null;
+          if (prev && list.some((m) => m.id === prev.id)) {
+            return list.find((m) => m.id === prev.id) || list[0];
+          }
+          return list[0];
+        });
+      } catch (err) {
+        onNotifyRef.current(
+          err instanceof Error ? err.message : 'Unable to load Gmail messages.',
+          'error'
+        );
+      } finally {
+        loadingInFlightRef.current = false;
+        setLoading(false);
       }
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Unable to load Gmail messages.', 'error');
-    } finally {
-      setLoading(false);
-    }
-  }, [accessToken, labelId, searchQuery, onUnauthorized, onNotify, selectedMsg]);
+    },
+    [accessToken, labelId, submittedQuery]
+  );
 
   useEffect(() => {
     void loadMessages();
@@ -211,24 +233,47 @@ export function GmailTab({
             ))}
           </div>
 
-          <div className="relative min-w-[210px]">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void loadMessages();
-              }}
-              placeholder="Search Gmail (e.g. from:alex)..."
-              aria-label="Search Gmail messages"
-              className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
-            />
-          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const nextQ = searchInput.trim();
+              if (nextQ === submittedQuery) {
+                void loadMessages(nextQ);
+              } else {
+                setSubmittedQuery(nextQ);
+              }
+            }}
+            className="flex items-center gap-1.5"
+          >
+            <div className="relative min-w-[200px]">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchInput}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSearchInput(val);
+                  if (!val.trim() && submittedQuery) {
+                    setSubmittedQuery('');
+                  }
+                }}
+                placeholder="Search Gmail (press Enter)..."
+                aria-label="Search Gmail messages"
+                className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={loading}
+              className="px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              Find
+            </button>
+          </form>
 
           <button
             type="button"
-            onClick={() => void loadMessages()}
+            onClick={() => void loadMessages(submittedQuery)}
             disabled={loading}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
           >

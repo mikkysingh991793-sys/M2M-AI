@@ -940,11 +940,22 @@ export async function listGmailLabels(
   return data.labels || [];
 }
 
+const gmailMessageCache = new Map<string, GmailMessageDetail>();
+let gmailQuotaCooldownUntil = 0;
+
+function getGmailCacheKey(accessToken: string, messageId: string): string {
+  return `${accessToken.slice(-16)}:${messageId}`;
+}
+
 export async function getGmailMessage(
   accessToken: string,
   messageId: string,
   onUnauthorized?: () => void
 ): Promise<GmailMessageDetail> {
+  const cacheKey = getGmailCacheKey(accessToken, messageId);
+  const cached = gmailMessageCache.get(cacheKey);
+  if (cached) return cached;
+
   const msg = await workspaceFetch<{
     id: string;
     threadId: string;
@@ -966,7 +977,7 @@ export async function getGmailMessage(
   const { plainBody, htmlBody } = extractGmailBodies(msg.payload);
   const labelIds = msg.labelIds || [];
 
-  return {
+  const detail: GmailMessageDetail = {
     id: msg.id,
     threadId: msg.threadId,
     labelIds,
@@ -979,6 +990,13 @@ export async function getGmailMessage(
     plainBody: plainBody || msg.snippet || '',
     htmlBody,
   };
+
+  if (gmailMessageCache.size > 150) {
+    const firstKey = gmailMessageCache.keys().next().value;
+    if (firstKey) gmailMessageCache.delete(firstKey);
+  }
+  gmailMessageCache.set(cacheKey, detail);
+  return detail;
 }
 
 export async function listGmailMessages(
@@ -986,25 +1004,58 @@ export async function listGmailMessages(
   opts: { query?: string; labelId?: string; maxResults?: number } = {},
   onUnauthorized?: () => void
 ): Promise<GmailMessageDetail[]> {
+  const now = Date.now();
+  if (now < gmailQuotaCooldownUntil) {
+    const waitSec = Math.max(1, Math.ceil((gmailQuotaCooldownUntil - now) / 1000));
+    throw new WorkspaceApiError(
+      429,
+      `Gmail API quota cooldown active. Please wait ${waitSec}s and click Refresh.`
+    );
+  }
+
+  const limitCount = Math.max(1, Math.min(20, opts.maxResults || 10));
   const params = new URLSearchParams({
-    maxResults: String(opts.maxResults || 15),
+    maxResults: String(limitCount),
   });
   if (opts.query?.trim()) params.set('q', opts.query.trim());
   if (opts.labelId && opts.labelId !== 'ALL') params.set('labelIds', opts.labelId);
 
-  const listData = await workspaceFetch<{ messages?: Array<{ id: string }> }>(
-    `https://gmail.googleapis.com/gmail/v1/users/me/messages?${params.toString()}`,
-    accessToken,
-    { onUnauthorized }
-  );
+  try {
+    const listData = await workspaceFetch<{ messages?: Array<{ id: string }> }>(
+      `https://gmail.googleapis.com/gmail/v1/users/me/messages?${params.toString()}`,
+      accessToken,
+      { onUnauthorized }
+    );
 
-  const ids = (listData.messages || []).slice(0, opts.maxResults || 15);
-  if (ids.length === 0) return [];
+    const uniqueIds = Array.from(
+      new Set((listData.messages || []).map((m) => m.id).filter(Boolean))
+    ).slice(0, limitCount);
+    if (uniqueIds.length === 0) return [];
 
-  const details = await Promise.all(
-    ids.map((m) => getGmailMessage(accessToken, m.id, onUnauthorized))
-  );
-  return details;
+    // Fetch in small batches of 3 to avoid per-minute Gmail Total Query Cost bursts
+    const details: GmailMessageDetail[] = [];
+    for (let i = 0; i < uniqueIds.length; i += 3) {
+      const chunk = uniqueIds.slice(i, i + 3);
+      const chunkDetails = await Promise.all(
+        chunk.map((id) => getGmailMessage(accessToken, id, onUnauthorized))
+      );
+      details.push(...chunkDetails);
+    }
+    return details;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (
+      (err instanceof WorkspaceApiError && err.status === 429) ||
+      /quota exceeded|total query cost|rate limit/i.test(msg)
+    ) {
+      gmailQuotaCooldownUntil = Date.now() + 30_000;
+      throw new WorkspaceApiError(
+        429,
+        'Gmail API minute quota reached. Paused auto-requests for 30 seconds — click Refresh shortly.'
+      );
+    }
+    throw err;
+  }
 }
 
 export async function sendGmailMessage(
@@ -1058,6 +1109,7 @@ export async function toggleGmailUnread(
       onUnauthorized,
     }
   );
+  gmailMessageCache.delete(getGmailCacheKey(accessToken, messageId));
 }
 
 export async function trashGmailMessage(
@@ -1075,4 +1127,5 @@ export async function trashGmailMessage(
       onUnauthorized,
     }
   );
+  gmailMessageCache.delete(getGmailCacheKey(accessToken, messageId));
 }

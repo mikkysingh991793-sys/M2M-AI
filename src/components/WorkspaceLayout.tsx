@@ -6,6 +6,7 @@ import {
   Layers,
   LayoutDashboard,
   LogOut,
+  MapPin,
   Maximize2,
   Menu,
   Minimize2,
@@ -25,6 +26,11 @@ import { BrandMark, ToolIcon } from './BrandMark';
 import type { AppRoute } from './Navbar';
 import { PWAInstallButton } from './PWAInstallBanner';
 import { AppDownloadShareModal } from './AppDownloadShareModal';
+import {
+  getLocationPermissionState,
+  requestLocationAccess,
+  type LocationPermissionState,
+} from '../lib/locationPermission';
 
 interface WorkspaceLayoutProps {
   currentRoute: AppRoute;
@@ -49,6 +55,32 @@ export function WorkspaceLayout({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [toolFilter, setToolFilter] = useState('');
+  const [locationState, setLocationState] = useState<LocationPermissionState>('prompt');
+  const [locationBusy, setLocationBusy] = useState(false);
+  const [locationNotice, setLocationNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    void getLocationPermissionState().then(setLocationState);
+  }, []);
+
+  const handleOpenLocationPermission = async () => {
+    setLocationBusy(true);
+    setLocationNotice(null);
+    const res = await requestLocationAccess();
+    const updatedState = await getLocationPermissionState();
+    if (res.ok) {
+      setLocationState('granted');
+      setLocationNotice(
+        res.coords
+          ? `Location open (${res.coords.latitude}, ${res.coords.longitude})`
+          : 'Location permission open'
+      );
+    } else {
+      setLocationState(updatedState === 'granted' ? 'granted' : 'denied');
+      setLocationNotice(res.error || 'Enable location in browser settings.');
+    }
+    setLocationBusy(false);
+  };
 
   const isToolRoute = currentRoute.view === 'tool';
 
@@ -391,6 +423,35 @@ export function WorkspaceLayout({
             </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={locationBusy}
+                onClick={() => void handleOpenLocationPermission()}
+                title={
+                  locationNotice ||
+                  (locationState === 'granted'
+                    ? 'Location Permission Open (Click to refresh)'
+                    : 'Allow / Open Device Location Permission')
+                }
+                aria-label="Open Location Permission"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 ${
+                  locationState === 'granted'
+                    ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+                    : locationState === 'denied'
+                      ? 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <MapPin className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden md:inline">
+                  {locationBusy
+                    ? 'Locating...'
+                    : locationState === 'granted'
+                      ? 'Location On'
+                      : 'Location'}
+                </span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => void toggleFullscreenMode()}

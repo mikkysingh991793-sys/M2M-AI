@@ -21,7 +21,7 @@ import { db } from './firebase';
 import { handleFirestoreError, OperationType } from './firestoreErrors';
 
 export type UserRole = 'user' | 'admin';
-export type PlanTier = 'free' | 'pro' | 'enterprise';
+export type PlanTier = 'free' | 'basic' | 'pro' | 'enterprise';
 
 export interface UserProfile {
   uid: string;
@@ -34,6 +34,11 @@ export interface UserProfile {
   totalRequests: number;
   lastRequestDate: string;
   activeSubscriptionId?: string;
+  hasUsedFirstTimeCoupon?: boolean;
+  referralCount?: number;
+  referralBonusCredits?: number;
+  referralRewardClaimed?: boolean;
+  referredBy?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -100,6 +105,13 @@ export interface SubscriptionRecord {
   autopayStatus?: AutopayStatus;
   autopayMandateRef?: string;
   nextBillingDate?: string;
+  couponCode?: string;
+  discountAmount?: number;
+  regularAmount?: number;
+  isTrial29?: boolean;
+  trialDays?: number;
+  renewalAmount?: number;
+  nonRefundableAccepted?: boolean;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -182,8 +194,11 @@ export function getTodayUtcDate(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-export function computeDefaultNextBillingDate(billingCycle: 'monthly' | 'annual'): string {
-  const days = billingCycle === 'annual' ? 365 : 30;
+export function computeDefaultNextBillingDate(
+  billingCycle: 'monthly' | 'annual',
+  useTrial29 = false
+): string {
+  const days = useTrial29 ? 30 : billingCycle === 'annual' ? 365 : 30;
   const dt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
   return dt.toISOString().slice(0, 10);
 }
@@ -211,6 +226,16 @@ export async function ensureUserProfile(params: {
       params.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
     const today = getTodayUtcDate();
 
+    let safeReferredBy = '';
+    try {
+      const storedRef = window.localStorage.getItem('m2m_referred_by') || '';
+      if (/^[a-zA-Z0-9_-]{4,128}$/.test(storedRef) && storedRef !== params.uid) {
+        safeReferredBy = storedRef;
+      }
+    } catch {
+      // Ignore storage access failures
+    }
+
     const payload = {
       uid: params.uid,
       email: params.email.slice(0, 200),
@@ -221,6 +246,10 @@ export async function ensureUserProfile(params: {
       requestsToday: 0,
       totalRequests: 0,
       lastRequestDate: today,
+      referralCount: 0,
+      referralBonusCredits: 0,
+      referralRewardClaimed: false,
+      ...(safeReferredBy ? { referredBy: safeReferredBy } : {}),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
@@ -264,6 +293,79 @@ export async function updateDisplayName(uid: string, displayName: string): Promi
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function incrementReferralShareCount(uid: string): Promise<number> {
+  const path = `users/${uid}`;
+  const ref = doc(db, 'users', uid);
+  try {
+    const nextCount = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) {
+        throw new Error('User profile not initialized.');
+      }
+      const data = snap.data() as Partial<UserProfile>;
+      const current =
+        typeof data.referralCount === 'number' && Number.isFinite(data.referralCount) && data.referralCount >= 0
+          ? Math.trunc(data.referralCount)
+          : 0;
+      if (current >= 100) return current;
+      const updated = current + 1;
+      tx.update(ref, {
+        referralCount: updated,
+        updatedAt: serverTimestamp(),
+      });
+      return updated;
+    });
+    return nextCount;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function claimFiveReferralDailyCredits(uid: string): Promise<number> {
+  const path = `users/${uid}`;
+  const ref = doc(db, 'users', uid);
+  try {
+    const nextLimit = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) {
+        throw new Error('User profile not found.');
+      }
+      const data = snap.data() as Partial<UserProfile>;
+      const count =
+        typeof data.referralCount === 'number' && Number.isFinite(data.referralCount)
+          ? Math.trunc(data.referralCount)
+          : 0;
+      if (count < 5) {
+        throw new Error(`Share & refer ${5 - count} more people to unlock +5 free daily task credits.`);
+      }
+      if (data.referralRewardClaimed) {
+        return typeof data.dailyLimit === 'number' ? Math.trunc(data.dailyLimit) : 25;
+      }
+      const baseLimit =
+        typeof data.dailyLimit === 'number' && Number.isFinite(data.dailyLimit)
+          ? Math.trunc(data.dailyLimit)
+          : 25;
+      const upgradedLimit = Math.min(100000, baseLimit + 5);
+      tx.update(ref, {
+        referralRewardClaimed: true,
+        referralBonusCredits: 5,
+        dailyLimit: upgradedLimit,
+        updatedAt: serverTimestamp(),
+      });
+      return upgradedLimit;
+    });
+    return nextLimit;
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('Share & refer') || error.message.includes('User profile not found'))
+    ) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
@@ -489,6 +591,8 @@ const VALID_USAGE_TOOL_IDS = new Set([
   'voice',
   'ultron',
   'browser',
+  'pdf',
+  'm2mtube',
 ]);
 
 const VALID_USAGE_STATUSES = new Set([
@@ -590,6 +694,13 @@ export async function createSubscriptionIntent(params: {
   autopayStatus?: AutopayStatus;
   autopayMandateRef?: string;
   nextBillingDate?: string;
+  couponCode?: string;
+  discountAmount?: number;
+  regularAmount?: number;
+  isTrial29?: boolean;
+  trialDays?: number;
+  renewalAmount?: number;
+  nonRefundableAccepted?: boolean;
 }): Promise<string> {
   const id = generateSafeId('sub');
   const path = `subscriptions/${id}`;
@@ -616,7 +727,8 @@ export async function createSubscriptionIntent(params: {
   const resolvedStatus: SubscriptionStatus = isFree
     ? 'active'
     : params.status || (cleanRef.length >= 3 ? 'payment_submitted' : 'pending_payment');
-  const resolvedAutopayEnabled = !isFree && params.autopayEnabled !== false;
+  const isTrial29 = !isFree && Boolean(params.isTrial29);
+  const resolvedAutopayEnabled = !isFree && (isTrial29 || params.autopayEnabled !== false);
   const resolvedAutopayStatus: AutopayStatus = isFree
     ? 'manual'
     : params.autopayStatus || (resolvedAutopayEnabled ? 'active' : 'manual');
@@ -626,7 +738,10 @@ export async function createSubscriptionIntent(params: {
   const resolvedNextBillingDate =
     params.nextBillingDate && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(params.nextBillingDate)
       ? params.nextBillingDate
-      : computeDefaultNextBillingDate(params.billingCycle);
+      : computeDefaultNextBillingDate(params.billingCycle, isTrial29);
+  const cleanCoupon = isFree || isTrial29
+    ? ''
+    : (params.couponCode || '').replace(/[^a-zA-Z0-9_-]/g, '').trim().toUpperCase().slice(0, 32);
 
   try {
     await setDoc(doc(db, 'subscriptions', id), {
@@ -644,6 +759,21 @@ export async function createSubscriptionIntent(params: {
       autopayStatus: resolvedAutopayStatus,
       autopayMandateRef: cleanMandateRef,
       nextBillingDate: resolvedNextBillingDate,
+      ...(cleanCoupon
+        ? {
+            couponCode: cleanCoupon,
+            discountAmount: Math.max(0, Number(params.discountAmount) || 0),
+            regularAmount: Math.max(0, Number(params.regularAmount) || safeAmount),
+          }
+        : {}),
+      ...(isTrial29
+        ? {
+            isTrial29: true,
+            trialDays: Math.max(1, Math.min(365, Math.trunc(Number(params.trialDays) || 30))),
+            renewalAmount: Math.max(0, Number(params.renewalAmount) || safeAmount),
+            nonRefundableAccepted: Boolean(params.nonRefundableAccepted),
+          }
+        : {}),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -771,7 +901,7 @@ export async function activatePaidSubscriptionWithBatch(params: {
   uid: string;
   userRole: UserRole;
   currentDailyLimit: number;
-  plan: 'pro' | 'enterprise';
+  plan: 'basic' | 'pro' | 'enterprise';
   billingCycle: 'monthly' | 'annual';
   countryCode: string;
   currency: string;
@@ -791,6 +921,13 @@ export async function activatePaidSubscriptionWithBatch(params: {
   autopayEnabled?: boolean;
   autopayMandateRef?: string;
   nextBillingDate?: string;
+  couponCode?: string;
+  discountAmount?: number;
+  regularAmount?: number;
+  isTrial29?: boolean;
+  trialDays?: number;
+  renewalAmount?: number;
+  nonRefundableAccepted?: boolean;
 }): Promise<{ subscriptionId: string; dailyLimit: number }> {
   const subId = generateSafeId('sub');
   const cleanCountry =
@@ -804,11 +941,16 @@ export async function activatePaidSubscriptionWithBatch(params: {
     throw new Error('Transaction / UTR reference must be at least 6 characters for instant activation.');
   }
 
+  const isTrial29 = Boolean(params.isTrial29);
+  if (isTrial29 && !params.nonRefundableAccepted) {
+    throw new Error('Please confirm that the ₹29 starter fee is non-refundable and Autopay starts after 30 days.');
+  }
+
   const resolvedProvider: SubscriptionProvider =
     params.provider ||
     (params.paymentMethod === 'stripe_card' ? 'stripe_pending' : params.paymentMethod);
 
-  const resolvedAutopayEnabled = params.autopayEnabled !== false;
+  const resolvedAutopayEnabled = isTrial29 || params.autopayEnabled !== false;
   const resolvedAutopayStatus: AutopayStatus = resolvedAutopayEnabled ? 'active' : 'manual';
   const cleanMandateRef = (params.autopayMandateRef || cleanRef)
     .replace(/[\r\n\t]+/g, ' ')
@@ -817,9 +959,16 @@ export async function activatePaidSubscriptionWithBatch(params: {
   const resolvedNextBillingDate =
     params.nextBillingDate && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(params.nextBillingDate)
       ? params.nextBillingDate
-      : computeDefaultNextBillingDate(params.billingCycle);
+      : computeDefaultNextBillingDate(params.billingCycle, isTrial29);
+  const cleanCoupon = isTrial29
+    ? ''
+    : (params.couponCode || '').replace(/[^a-zA-Z0-9_-]/g, '').trim().toUpperCase().slice(0, 32);
 
-  const planLimit = PLAN_DAILY_LIMIT_MAP[params.plan];
+  const userSnap = await getDoc(doc(db, 'users', params.uid));
+  const existingBonus = userSnap.exists()
+    ? Math.max(0, Math.min(5, Math.trunc(Number((userSnap.data() as Partial<UserProfile>).referralBonusCredits) || 0)))
+    : 0;
+  const planLimit = PLAN_DAILY_LIMIT_MAP[params.plan] + existingBonus;
   const nextDailyLimit =
     params.userRole === 'admin' ? Math.max(params.currentDailyLimit, planLimit) : planLimit;
 
@@ -839,6 +988,21 @@ export async function activatePaidSubscriptionWithBatch(params: {
     autopayStatus: resolvedAutopayStatus,
     autopayMandateRef: cleanMandateRef,
     nextBillingDate: resolvedNextBillingDate,
+    ...(cleanCoupon
+      ? {
+          couponCode: cleanCoupon,
+          discountAmount: Math.max(0, Number(params.discountAmount) || 0),
+          regularAmount: Math.max(0, Number(params.regularAmount) || safeAmount),
+        }
+      : {}),
+    ...(isTrial29
+      ? {
+          isTrial29: true,
+          trialDays: Math.max(1, Math.min(365, Math.trunc(Number(params.trialDays) || 30))),
+          renewalAmount: Math.max(0, Number(params.renewalAmount) || safeAmount),
+          nonRefundableAccepted: true,
+        }
+      : {}),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -847,6 +1011,7 @@ export async function activatePaidSubscriptionWithBatch(params: {
     plan: params.plan,
     dailyLimit: nextDailyLimit,
     activeSubscriptionId: subId,
+    ...(cleanCoupon === 'M2MFAMILY99' ? { hasUsedFirstTimeCoupon: true } : {}),
     updatedAt: serverTimestamp(),
   });
 
@@ -898,9 +1063,13 @@ export async function cancelUserSubscriptionAnytime(params: {
   }
 
   if (params.revertUserPlan) {
+    const userSnap = await getDoc(doc(db, 'users', params.uid));
+    const existingBonus = userSnap.exists()
+      ? Math.max(0, Math.min(5, Math.trunc(Number((userSnap.data() as Partial<UserProfile>).referralBonusCredits) || 0)))
+      : 0;
     batch.update(doc(db, 'users', params.uid), {
       plan: 'free' as PlanTier,
-      dailyLimit: params.userRole === 'admin' ? params.currentDailyLimit : 25,
+      dailyLimit: params.userRole === 'admin' ? params.currentDailyLimit : 25 + existingBonus,
       activeSubscriptionId: '',
       updatedAt: serverTimestamp(),
     });
@@ -996,6 +1165,7 @@ export async function adminListSubscriptions(): Promise<SubscriptionRecord[]> {
 
 const PLAN_DAILY_LIMIT_MAP: Record<PlanTier, number> = {
   free: 25,
+  basic: 150,
   pro: 500,
   enterprise: 5000,
 };
@@ -1035,10 +1205,11 @@ export async function adminUpdateSubscriptionStatus(params: {
       const userSnap = await getDoc(doc(db, 'users', sub.userId));
       if (userSnap.exists()) {
         const userData = userSnap.data() as UserProfile;
+        const existingBonus = Math.max(0, Math.min(5, Math.trunc(Number(userData.referralBonusCredits) || 0)));
         const targetLimit =
           userData.role === 'admin'
-            ? Math.max(userData.dailyLimit, PLAN_DAILY_LIMIT_MAP[sub.plan])
-            : PLAN_DAILY_LIMIT_MAP[sub.plan];
+            ? Math.max(userData.dailyLimit, PLAN_DAILY_LIMIT_MAP[sub.plan] + existingBonus)
+            : PLAN_DAILY_LIMIT_MAP[sub.plan] + existingBonus;
         await updateDoc(doc(db, 'users', sub.userId), {
           plan: sub.plan,
           role: userData.role,
@@ -1057,10 +1228,11 @@ export async function adminUpdateSubscriptionStatus(params: {
       const userSnap = await getDoc(doc(db, 'users', sub.userId));
       if (userSnap.exists()) {
         const userData = userSnap.data() as UserProfile;
+        const existingBonus = Math.max(0, Math.min(5, Math.trunc(Number(userData.referralBonusCredits) || 0)));
         if (userData.activeSubscriptionId === sub.id || userData.plan === sub.plan) {
           await updateDoc(doc(db, 'users', sub.userId), {
             plan: 'free',
-            dailyLimit: userData.role === 'admin' ? userData.dailyLimit : 25,
+            dailyLimit: userData.role === 'admin' ? userData.dailyLimit : 25 + existingBonus,
             activeSubscriptionId: '',
             updatedAt: serverTimestamp(),
           });

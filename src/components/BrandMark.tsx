@@ -2,6 +2,7 @@ import {
   Briefcase,
   Cpu,
   FileSpreadsheet,
+  FileText,
   Film,
   Globe,
   GraduationCap,
@@ -11,6 +12,7 @@ import {
   Mic,
   Music,
   PenTool,
+  PlaySquare,
   Share2,
 } from 'lucide-react';
 import type { AiToolDefinition } from '../data/tools';
@@ -84,5 +86,9 @@ export function ToolIcon({
       return <Cpu className={className} />;
     case 'browser':
       return <Globe className={className} />;
+    case 'pdf':
+      return <FileText className={className} />;
+    case 'm2mtube':
+      return <PlaySquare className={className} />;
   }
 }

@@ -18,17 +18,24 @@ import {
   Settings2,
   ShieldCheck,
   Smartphone,
+  Sparkles,
+  Tag,
   Wallet,
   XCircle,
 } from 'lucide-react';
 import { SUBSCRIPTION_PLANS } from '../data/tools';
 import {
   COUNTRY_CURRENCIES,
+  FIRST_TIME_BASIC_COUPON_CODE,
   PAYMENT_METHODS,
+  TRIAL_29_DURATION_DAYS,
+  evaluateCouponCode,
   formatCurrencyAmount,
   getCountryConfig,
+  getEffectiveCheckoutPricing,
   getPaymentMethodDefinition,
   getPlanChargeAmount,
+  getTrial29ChargeAmount,
   type PaymentMethodId,
 } from '../../shared/paymentsCatalog';
 import { useAuth } from '../context/AuthContext';
@@ -51,7 +58,7 @@ import {
 interface BillingPageProps {
   onNavigate?: (route: AppRoute) => void;
   onOpenAuth: (mode: 'login' | 'signup') => void;
-  preselectPlan?: 'pro' | 'enterprise';
+  preselectPlan?: 'basic' | 'pro' | 'enterprise';
   preselectCycle?: 'monthly' | 'annual';
 }
 
@@ -151,8 +158,13 @@ export function BillingPage({
       return 'IN';
     }
   });
-  const [selectedPlan, setSelectedPlan] = useState<'pro' | 'enterprise'>(
-    preselectPlan || (userProfile?.plan === 'pro' ? 'enterprise' : 'pro')
+  const [selectedPlan, setSelectedPlan] = useState<'basic' | 'pro' | 'enterprise'>(
+    preselectPlan ||
+      (userProfile?.plan === 'pro'
+        ? 'enterprise'
+        : userProfile?.plan === 'basic'
+          ? 'pro'
+          : 'basic')
   );
   const [selectedMethod, setSelectedMethod] = useState<PaymentMethodId>(() => {
     try {
@@ -162,6 +174,14 @@ export function BillingPage({
       return 'upi';
     }
   });
+  const [useTrial29, setUseTrial29] = useState<boolean>(false);
+  const [nonRefundableAccepted, setNonRefundableAccepted] = useState<boolean>(false);
+  const [couponInput, setCouponInput] = useState<string>('');
+  const [appliedCouponCode, setAppliedCouponCode] = useState<string>('');
+  const [couponFeedback, setCouponFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const [paymentReceivedConfirmed, setPaymentReceivedConfirmed] = useState<boolean>(false);
   const [paymentReference, setPaymentReference] = useState<string>('');
   const [autopayEnabled, setAutopayEnabled] = useState<boolean>(true);
@@ -323,11 +343,18 @@ export function BillingPage({
           });
           const data = (await resp.json()) as {
             paid?: boolean;
-            planId?: 'pro' | 'enterprise';
+            planId?: 'basic' | 'pro' | 'enterprise';
             billingCycle?: 'monthly' | 'annual';
             countryCode?: string;
             currency?: string;
             amount?: number;
+            couponCode?: string;
+            discountAmount?: number;
+            regularAmount?: number;
+            isTrial29?: boolean;
+            trialDays?: number;
+            renewalAmount?: number;
+            nonRefundableAccepted?: boolean;
             paymentReference?: string;
             error?: string;
           };
@@ -338,6 +365,7 @@ export function BillingPage({
             );
             if (!existingMatch && merchantSettings.autoActivatePayments) {
               const verifiedCycle = data.billingCycle || 'monthly';
+              const verifiedTrial29 = Boolean(data.isTrial29);
               await activatePaidSubscriptionWithBatch({
                 uid: firebaseUser.uid,
                 userRole: userProfile.role,
@@ -346,17 +374,26 @@ export function BillingPage({
                 billingCycle: verifiedCycle,
                 countryCode: data.countryCode || 'IN',
                 currency: data.currency || 'INR',
-                amount: data.amount || 299,
+                amount: data.amount || 199,
                 paymentMethod: 'stripe_card',
                 paymentReference: sessionId,
                 provider: 'stripe_pending',
                 autopayEnabled: true,
                 autopayMandateRef: sessionId,
-                nextBillingDate: computeDefaultNextBillingDate(verifiedCycle),
+                nextBillingDate: computeDefaultNextBillingDate(verifiedCycle, verifiedTrial29),
+                couponCode: data.couponCode,
+                discountAmount: data.discountAmount,
+                regularAmount: data.regularAmount,
+                isTrial29: verifiedTrial29,
+                trialDays: data.trialDays,
+                renewalAmount: data.renewalAmount,
+                nonRefundableAccepted: Boolean(data.nonRefundableAccepted || verifiedTrial29),
               });
             }
             setStatusMessage(
-              `Stripe payment confirmed! Your ${data.planId.toUpperCase()} plan and Autopay are now active.`
+              data.isTrial29
+                ? `Starter payment confirmed! Your ${data.planId.toUpperCase()} 30-day starter and Autopay are now active (auto-renews after 30 days).`
+                : `Stripe payment confirmed! Your ${data.planId.toUpperCase()} plan and Autopay are now active.`
             );
           } else if (data.error) {
             setError(data.error);
@@ -451,15 +488,66 @@ export function BillingPage({
     });
   }, [activeCountry]);
 
+  const hasRedeemedFirstTimeCoupon = Boolean(userProfile?.hasUsedFirstTimeCoupon);
+  const hasPriorPaidSubscription = useMemo(
+    () =>
+      subscriptions.some(
+        (s) =>
+          s.plan !== 'free' &&
+          (s.status === 'active' ||
+            s.status === 'payment_submitted' ||
+            Boolean(s.couponCode))
+      ),
+    [subscriptions]
+  );
+  const isFirstTimeUser = !hasRedeemedFirstTimeCoupon && !hasPriorPaidSubscription;
+
   const selectedPlanPricing = useMemo(
     () => getPlanChargeAmount(selectedPlan, billingCycle, countryCode),
     [selectedPlan, billingCycle, countryCode]
   );
 
-  const inrPlanPricing = useMemo(
-    () => getPlanChargeAmount(selectedPlan, billingCycle, 'IN'),
-    [selectedPlan, billingCycle]
+  const effectivePricing = useMemo(
+    () =>
+      getEffectiveCheckoutPricing({
+        planId: selectedPlan,
+        billingCycle,
+        countryCode,
+        couponCode: appliedCouponCode,
+        isFirstTimeUser,
+        useTrial29,
+      }),
+    [selectedPlan, billingCycle, countryCode, appliedCouponCode, isFirstTimeUser, useTrial29]
   );
+
+  const inrEffectivePricing = useMemo(
+    () =>
+      getEffectiveCheckoutPricing({
+        planId: selectedPlan,
+        billingCycle,
+        countryCode: 'IN',
+        couponCode: appliedCouponCode,
+        isFirstTimeUser,
+        useTrial29,
+      }),
+    [selectedPlan, billingCycle, appliedCouponCode, isFirstTimeUser, useTrial29]
+  );
+
+  useEffect(() => {
+    if (!appliedCouponCode) return;
+    const check = evaluateCouponCode({
+      code: appliedCouponCode,
+      planId: selectedPlan,
+      billingCycle,
+      countryCode,
+      isFirstTimeUser,
+      useTrial29,
+    });
+    if (!check.applied) {
+      setAppliedCouponCode('');
+      setCouponFeedback(check.error ? { type: 'error', text: check.error } : null);
+    }
+  }, [appliedCouponCode, selectedPlan, billingCycle, countryCode, isFirstTimeUser, useTrial29]);
 
   // Build live UPI URI whenever a UPI-compatible method (or Amazon Pay UPI ID) has a payee VPA
   const liveUpiUri = useMemo(() => {
@@ -474,11 +562,22 @@ export function BillingPage({
         : effectiveReceivers.upiId;
     if (!targetVpa) return null;
 
-    const note = `M2M ${selectedPlan.toUpperCase()} ${billingCycle}`;
+    const note = inrEffectivePricing.isTrial29
+      ? `M2M ${selectedPlan.toUpperCase()} 30D TRIAL29`
+      : inrEffectivePricing.appliedCouponCode
+        ? `M2M ${selectedPlan.toUpperCase()} ${inrEffectivePricing.appliedCouponCode}`
+        : `M2M ${selectedPlan.toUpperCase()} ${billingCycle}`;
     return `upi://pay?pa=${encodeURIComponent(targetVpa)}&pn=${encodeURIComponent(
       effectiveReceivers.merchantName
-    )}&am=${inrPlanPricing.chargeTotal}&cu=INR&tn=${encodeURIComponent(note)}`;
-  }, [selectedMethod, selectedMethodDef, effectiveReceivers, selectedPlan, billingCycle, inrPlanPricing.chargeTotal]);
+    )}&am=${inrEffectivePricing.chargeTotal}&cu=INR&tn=${encodeURIComponent(note)}`;
+  }, [
+    selectedMethod,
+    selectedMethodDef,
+    effectiveReceivers,
+    selectedPlan,
+    billingCycle,
+    inrEffectivePricing,
+  ]);
 
   // Generate local scannable QR code data URL via `qrcode` package
   useEffect(() => {
@@ -525,6 +624,40 @@ export function BillingPage({
     } catch {
       // Ignore clipboard failure
     }
+  };
+
+  const handleApplyCoupon = (overrideCode?: string) => {
+    const raw = (overrideCode ?? couponInput).trim();
+    if (!raw) {
+      setAppliedCouponCode('');
+      setCouponFeedback({ type: 'error', text: 'Enter coupon code M2Mfamily99 to apply.' });
+      return;
+    }
+    if (useTrial29) {
+      setUseTrial29(false);
+    }
+    const res = evaluateCouponCode({
+      code: raw,
+      planId: selectedPlan,
+      billingCycle,
+      countryCode,
+      isFirstTimeUser,
+      useTrial29: false,
+    });
+    if (!res.applied) {
+      setAppliedCouponCode('');
+      setCouponFeedback({
+        type: 'error',
+        text: res.error || 'Unable to apply coupon code.',
+      });
+      return;
+    }
+    setCouponInput(res.normalizedCode);
+    setAppliedCouponCode(res.normalizedCode);
+    setCouponFeedback({
+      type: 'success',
+      text: `${res.description} (${formatCurrencyAmount(res.regularAmount, countryCode)} → ${formatCurrencyAmount(res.finalAmount, countryCode)})`,
+    });
   };
 
   const handleActivateFree = async () => {
@@ -734,9 +867,24 @@ export function BillingPage({
       return;
     }
 
+    if (useTrial29 && !nonRefundableAccepted) {
+      setError(
+        'Please confirm the non-refundable notice: ₹29 is non-refundable to your account, and your chosen plan + Autopay starts automatically after 30 days.'
+      );
+      return;
+    }
+
+    const effectiveAutopayEnabled = useTrial29 ? true : autopayEnabled;
+
     setLoadingSubmit(true);
-    const nextBillingDate = computeDefaultNextBillingDate(billingCycle);
+    const nextBillingDate = computeDefaultNextBillingDate(billingCycle, useTrial29);
     const cleanMandateRef = (autopayMandateRef.trim() || derivedCardMandate || effectiveRef).slice(0, 120);
+    const selectedPlanLabel =
+      selectedPlan === 'basic'
+        ? 'Basic'
+        : selectedPlan === 'pro'
+          ? 'Pro'
+          : 'Enterprise';
 
     try {
       // 1. Live Stripe redirect when configured and no inline card or manual reference entered
@@ -755,8 +903,12 @@ export function BillingPage({
             paymentMethod: selectedMethod,
             paymentReceivedConfirmed: false,
             paymentReference: '',
-            autopayEnabled,
+            autopayEnabled: effectiveAutopayEnabled,
             autopayMandateRef: cleanMandateRef,
+            couponCode: effectivePricing.appliedCouponCode,
+            isFirstTimeUser,
+            useTrial29,
+            nonRefundableAccepted: useTrial29 ? nonRefundableAccepted : false,
           }),
         });
         const data = (await resp.json()) as {
@@ -779,15 +931,22 @@ export function BillingPage({
           amount:
             typeof data.amount === 'number' && data.amount > 0
               ? data.amount
-              : selectedPlanPricing.chargeTotal,
+              : effectivePricing.chargeTotal,
           paymentMethod: 'stripe_card',
           paymentReference: '',
           status: 'pending_payment',
           provider: 'stripe_pending',
-          autopayEnabled,
-          autopayStatus: autopayEnabled ? 'active' : 'manual',
+          autopayEnabled: effectiveAutopayEnabled,
+          autopayStatus: effectiveAutopayEnabled ? 'active' : 'manual',
           autopayMandateRef: cleanMandateRef,
           nextBillingDate,
+          couponCode: effectivePricing.appliedCouponCode,
+          discountAmount: effectivePricing.discountAmount,
+          regularAmount: effectivePricing.regularAmount,
+          isTrial29: useTrial29,
+          trialDays: useTrial29 ? TRIAL_29_DURATION_DAYS : 0,
+          renewalAmount: effectivePricing.renewalAmount,
+          nonRefundableAccepted: useTrial29 ? nonRefundableAccepted : false,
         });
 
         if (data.mode === 'live' && data.checkoutUrl) {
@@ -806,25 +965,38 @@ export function BillingPage({
           billingCycle,
           countryCode: activeCountry.countryCode,
           currency: activeCountry.currency,
-          amount: selectedPlanPricing.chargeTotal,
+          amount: effectivePricing.chargeTotal,
           paymentMethod: selectedMethod,
           paymentReference: effectiveRef,
           provider: selectedMethod === 'stripe_card' ? 'stripe_pending' : selectedMethod,
-          autopayEnabled,
+          autopayEnabled: effectiveAutopayEnabled,
           autopayMandateRef: cleanMandateRef,
           nextBillingDate,
+          couponCode: effectivePricing.appliedCouponCode,
+          discountAmount: effectivePricing.discountAmount,
+          regularAmount: effectivePricing.regularAmount,
+          isTrial29: useTrial29,
+          trialDays: useTrial29 ? TRIAL_29_DURATION_DAYS : 0,
+          renewalAmount: effectivePricing.renewalAmount,
+          nonRefundableAccepted: useTrial29 ? nonRefundableAccepted : false,
         });
 
         setPaymentReference('');
         setCardNumberInput('');
         setCardExpiry('');
         setPaymentReceivedConfirmed(false);
+        setAppliedCouponCode('');
+        setCouponInput('');
         setStatusMessage(
-          `Payment confirmed (${effectiveRef})! Your M2M ${
-            selectedPlan === 'pro' ? 'Pro' : 'Enterprise'
-          } plan is now active with ${activated.dailyLimit.toLocaleString()} requests/day${
-            autopayEnabled ? ` · Autopay started (next renewal ${nextBillingDate})` : ''
-          }.`
+          useTrial29
+            ? `₹29 30-Day Starter confirmed (${effectiveRef})! M2M ${selectedPlanLabel} (${activated.dailyLimit.toLocaleString()} requests/day) & Autopay are active now. After 30 days (${nextBillingDate}), it automatically renews at ${formatCurrencyAmount(effectivePricing.renewalAmount, countryCode)} ${activeCountry.currency}. Starter fee is non-refundable; cancel anytime.`
+            : `Payment confirmed (${effectiveRef})! Your M2M ${selectedPlanLabel} plan${
+                effectivePricing.appliedCouponCode
+                  ? ` (with coupon ${effectivePricing.appliedCouponCode})`
+                  : ''
+              } is now active with ${activated.dailyLimit.toLocaleString()} requests/day${
+                effectiveAutopayEnabled ? ` · Autopay started (next renewal ${nextBillingDate})` : ''
+              }.`
         );
         return;
       }
@@ -844,8 +1016,12 @@ export function BillingPage({
           paymentMethod: selectedMethod,
           paymentReceivedConfirmed: confirmedPayment,
           paymentReference: effectiveRef,
-          autopayEnabled,
+          autopayEnabled: effectiveAutopayEnabled,
           autopayMandateRef: cleanMandateRef,
+          couponCode: effectivePricing.appliedCouponCode,
+          isFirstTimeUser,
+          useTrial29,
+          nonRefundableAccepted: useTrial29 ? nonRefundableAccepted : false,
         }),
       });
 
@@ -872,15 +1048,22 @@ export function BillingPage({
         amount:
           typeof data.amount === 'number' && data.amount > 0
             ? data.amount
-            : selectedPlanPricing.chargeTotal,
+            : effectivePricing.chargeTotal,
         paymentMethod: selectedMethod,
         paymentReference: effectiveRef,
         status: firestoreStatus,
         provider: selectedMethod === 'stripe_card' ? 'stripe_pending' : selectedMethod,
-        autopayEnabled,
-        autopayStatus: autopayEnabled ? 'active' : 'manual',
+        autopayEnabled: effectiveAutopayEnabled,
+        autopayStatus: effectiveAutopayEnabled ? 'active' : 'manual',
         autopayMandateRef: cleanMandateRef,
         nextBillingDate,
+        couponCode: effectivePricing.appliedCouponCode,
+        discountAmount: effectivePricing.discountAmount,
+        regularAmount: effectivePricing.regularAmount,
+        isTrial29: useTrial29,
+        trialDays: useTrial29 ? TRIAL_29_DURATION_DAYS : 0,
+        renewalAmount: effectivePricing.renewalAmount,
+        nonRefundableAccepted: useTrial29 ? nonRefundableAccepted : false,
       });
 
       if (firestoreStatus === 'payment_submitted') {
@@ -1005,13 +1188,24 @@ export function BillingPage({
                   </p>
                   <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                     {primarySub
-                      ? isAutopayRunning
-                        ? `Autopay Active (${primarySub.billingCycle})${
+                      ? primarySub.isTrial29
+                        ? `30-Day Starter Active (₹29 non-refundable) · Autopay ${isAutopayRunning ? 'Active' : 'Paused'}${
                             primarySub.nextBillingDate
-                              ? ` · Next renewal ${primarySub.nextBillingDate}`
+                              ? ` · Switches to regular ${formatCurrencyAmount(
+                                  primarySub.renewalAmount || primarySub.amount || 0,
+                                  primarySub.currency || 'INR'
+                                )} ${primarySub.currency || 'INR'} on ${primarySub.nextBillingDate}`
                               : ''
-                          }. Your daily quota applies across all AI workspaces.`
-                        : 'Autopay Paused · Your active quota remains available until the end of this billing period.'
+                          }. Cancel anytime.`
+                        : isAutopayRunning
+                          ? `Autopay Active (${primarySub.billingCycle})${
+                              primarySub.couponCode ? ` · Coupon ${primarySub.couponCode}` : ''
+                            }${
+                              primarySub.nextBillingDate
+                                ? ` · Next renewal ${primarySub.nextBillingDate}`
+                                : ''
+                            }. Your daily quota applies across all AI workspaces.`
+                          : 'Autopay Paused · Your active quota remains available until the end of this billing period.'
                       : 'No long-term lock-in. You can cancel your subscription anytime and switch back to the Free tier immediately.'}
                   </p>
                 </div>
@@ -1048,7 +1242,7 @@ export function BillingPage({
         })()}
 
       {/* Step 1: Plan Comparison Cards */}
-      <div className="grid md:grid-cols-3 gap-6">
+      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
         {SUBSCRIPTION_PLANS.map((plan) => {
           const pricing = getPlanChargeAmount(plan.id, billingCycle, countryCode);
           const formattedMonthly = formatCurrencyAmount(
@@ -1139,7 +1333,7 @@ export function BillingPage({
                 <button
                   type="button"
                   onClick={() => {
-                    setSelectedPlan(plan.id as 'pro' | 'enterprise');
+                    setSelectedPlan(plan.id as 'basic' | 'pro' | 'enterprise');
                     checkoutSectionRef.current?.scrollIntoView({
                       behavior: 'smooth',
                       block: 'nearest',
@@ -1182,26 +1376,62 @@ export function BillingPage({
 
           <div className="text-left sm:text-right shrink-0">
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              {selectedPlan === 'pro' ? 'M2M Pro' : 'M2M Enterprise'} ·{' '}
-              <span className="capitalize">{billingCycle}</span>
+              {selectedPlan === 'basic'
+                ? 'M2M Basic'
+                : selectedPlan === 'pro'
+                  ? 'M2M Pro'
+                  : 'M2M Enterprise'}{' '}
+              · <span className="capitalize">{billingCycle}</span>
+              {effectivePricing.isTrial29
+                ? ' · 30-Day Starter'
+                : effectivePricing.appliedCouponCode
+                  ? ` · ${effectivePricing.appliedCouponCode}`
+                  : ''}
             </p>
             <p className="font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
-              {formatCurrencyAmount(selectedPlanPricing.chargeTotal, countryCode)}{' '}
+              {effectivePricing.chargeTotal < effectivePricing.regularAmount && (
+                <span className="line-through text-sm font-normal text-slate-400 mr-2">
+                  {formatCurrencyAmount(effectivePricing.regularAmount, countryCode)}
+                </span>
+              )}
+              {formatCurrencyAmount(effectivePricing.chargeTotal, countryCode)}{' '}
               <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
                 {activeCountry.currency}
               </span>
             </p>
-            {billingCycle === 'annual' && selectedPlanPricing.savingsAmount > 0 && (
-              <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                Save {formatCurrencyAmount(selectedPlanPricing.savingsAmount, countryCode)} ({selectedPlanPricing.discountPercent}% Off)
+            {effectivePricing.isTrial29 ? (
+              <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                30 days starter (non-refundable) · Auto-renews {formatCurrencyAmount(effectivePricing.renewalAmount, countryCode)} / {billingCycle === 'annual' ? 'yr' : 'mo'}
               </p>
+            ) : effectivePricing.appliedCouponCode ? (
+              <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                1st-Time Coupon Applied · Save {formatCurrencyAmount(effectivePricing.discountAmount, countryCode)}
+              </p>
+            ) : (
+              billingCycle === 'annual' &&
+              effectivePricing.savingsAmount > 0 && (
+                <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                  Save {formatCurrencyAmount(effectivePricing.savingsAmount, countryCode)} ({effectivePricing.discountPercent}% Off)
+                </p>
+              )
             )}
           </div>
         </div>
 
         {/* Plan & Cycle Quick Selector inside Checkout */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+            <button
+              type="button"
+              onClick={() => setSelectedPlan('basic')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                selectedPlan === 'basic'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              M2M Basic (150/day)
+            </button>
             <button
               type="button"
               onClick={() => setSelectedPlan('pro')}
@@ -1227,9 +1457,165 @@ export function BillingPage({
           </div>
 
           <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-            Base USD: ${selectedPlanPricing.usdBase}{' '}
-            {billingCycle === 'annual' ? '/ year' : '/ month'} · Cancel anytime
+            Base USD: ${effectivePricing.usdBase}{' '}
+            {effectivePricing.isTrial29
+              ? '/ 30-day starter'
+              : billingCycle === 'annual'
+                ? '/ year'
+                : '/ month'}{' '}
+            · Cancel anytime
           </p>
+        </div>
+
+        {/* ₹29 30-Day Starter Offer + First-Time Coupon (M2Mfamily99) */}
+        <div className="grid lg:grid-cols-2 gap-4">
+          {/* Option 1: ₹29 30-Day Starter Trial */}
+          <div
+            className={`p-4 rounded-xl border transition-colors space-y-3 ${
+              useTrial29
+                ? 'border-amber-500 bg-amber-50/70 dark:bg-amber-950/25'
+                : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60'
+            }`}
+          >
+            <label className="flex items-start gap-3 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={useTrial29}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setUseTrial29(checked);
+                  if (checked) {
+                    setAutopayEnabled(true);
+                    setAppliedCouponCode('');
+                    setCouponFeedback(null);
+                  } else {
+                    setNonRefundableAccepted(false);
+                  }
+                }}
+                className="mt-0.5 w-4 h-4 rounded border-slate-300 dark:border-slate-700 text-amber-600 focus:ring-amber-600"
+              />
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-1.5 text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
+                  <Sparkles className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span>
+                    Start {selectedPlan === 'basic' ? 'Basic' : selectedPlan === 'pro' ? 'Pro' : 'Enterprise'} for {formatCurrencyAmount(getTrial29ChargeAmount(countryCode), countryCode)} (30 Days)
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                  Use full chosen plan AI features immediately for 30 days at {formatCurrencyAmount(getTrial29ChargeAmount(countryCode), countryCode)}. After 30 days, Autopay automatically activates and charges {formatCurrencyAmount(selectedPlanPricing.chargeTotal, countryCode)} ({activeCountry.currency} / {billingCycle === 'annual' ? 'year' : 'month'}).
+                </p>
+              </div>
+            </label>
+
+            {useTrial29 && (
+              <div className="p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900 space-y-2">
+                <p className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                  Non-Refundable Policy: ₹29 will NOT be refunded to your account. You can cancel your plan anytime before the 30-day auto-switch date.
+                </p>
+                <label className="flex items-start gap-2 cursor-pointer text-xs text-slate-800 dark:text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={nonRefundableAccepted}
+                    onChange={(e) => setNonRefundableAccepted(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 rounded border-amber-400 text-amber-600"
+                  />
+                  <span>
+                    I agree that {formatCurrencyAmount(getTrial29ChargeAmount(countryCode), countryCode)} is non-refundable, Autopay will auto-charge {formatCurrencyAmount(selectedPlanPricing.chargeTotal, countryCode)} after 30 days, and I can cancel anytime.
+                  </span>
+                </label>
+              </div>
+            )}
+          </div>
+
+          {/* Option 2: First-Time Public Coupon M2Mfamily99 */}
+          <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
+                <Tag className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>Public 1st-Time Coupon Code</span>
+              </div>
+              {isFirstTimeUser && !useTrial29 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedPlan('basic');
+                    setBillingCycle('monthly');
+                    setCouponInput(FIRST_TIME_BASIC_COUPON_CODE);
+                    const evalRes = evaluateCouponCode({
+                      code: FIRST_TIME_BASIC_COUPON_CODE,
+                      planId: 'basic',
+                      billingCycle: 'monthly',
+                      countryCode,
+                      isFirstTimeUser: true,
+                      useTrial29: false,
+                    });
+                    if (evalRes.applied) {
+                      setAppliedCouponCode(evalRes.normalizedCode);
+                      setCouponFeedback({
+                        type: 'success',
+                        text: `${evalRes.description} (${formatCurrencyAmount(evalRes.regularAmount, countryCode)} → ${formatCurrencyAmount(evalRes.finalAmount, countryCode)})`,
+                      });
+                    }
+                  }}
+                  className="text-[11px] font-semibold text-blue-700 dark:text-blue-400 hover:underline"
+                >
+                  Apply M2Mfamily99 (₹199 → ₹99)
+                </button>
+              ) : (
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {!isFirstTimeUser ? 'Already used (1-time limit)' : 'Disabled during ₹29 trial'}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={couponInput}
+                onChange={(e) => setCouponInput(e.target.value)}
+                disabled={useTrial29}
+                placeholder="Enter M2Mfamily99 (1st-time Basic 1-month)"
+                aria-label="Coupon code"
+                className="flex-1 min-w-0 px-3 py-2 text-xs sm:text-sm font-mono uppercase rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 disabled:opacity-50"
+              />
+              {appliedCouponCode ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAppliedCouponCode('');
+                    setCouponFeedback(null);
+                  }}
+                  className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  Remove
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={useTrial29}
+                  onClick={() => handleApplyCoupon()}
+                  className="px-3.5 py-2 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
+                >
+                  Apply
+                </button>
+              )}
+            </div>
+
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Valid once per account for first-time public users on M2M Basic (₹199) Monthly plan (1 month @ ₹99).
+            </p>
+            {couponFeedback && (
+              <p
+                className={`text-xs font-medium ${
+                  couponFeedback.type === 'success'
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : 'text-red-600 dark:text-red-400'
+                }`}
+              >
+                {couponFeedback.text}
+              </p>
+            )}
+          </div>
         </div>
 
         {/* Payment Method Selector Grid */}
@@ -1347,7 +1733,7 @@ export function BillingPage({
                           href={liveUpiUri}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold"
                         >
-                          <span>Open UPI App ({formatCurrencyAmount(inrPlanPricing.chargeTotal, 'IN')})</span>
+                          <span>Open UPI App ({formatCurrencyAmount(inrEffectivePricing.chargeTotal, 'IN')})</span>
                           <ExternalLink className="w-3.5 h-3.5" />
                         </a>
                       )}
@@ -1541,7 +1927,7 @@ export function BillingPage({
                 </div>
                 {liveUpiUri && (
                   <p className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
-                    Amount: {formatCurrencyAmount(inrPlanPricing.chargeTotal, 'IN')} INR · PhonePe / GPay / UPI
+                    Amount: {formatCurrencyAmount(inrEffectivePricing.chargeTotal, 'IN')} INR · PhonePe / GPay / UPI
                   </p>
                 )}
               </div>
@@ -1553,19 +1939,24 @@ export function BillingPage({
             <label className="flex items-start gap-3 cursor-pointer select-none">
               <input
                 type="checkbox"
-                checked={autopayEnabled}
+                checked={useTrial29 ? true : autopayEnabled}
+                disabled={useTrial29}
                 onChange={(e) => setAutopayEnabled(e.target.checked)}
-                className="mt-0.5 w-4 h-4 rounded border-slate-300 dark:border-slate-700 text-blue-700 focus:ring-blue-600"
+                className="mt-0.5 w-4 h-4 rounded border-slate-300 dark:border-slate-700 text-blue-700 focus:ring-blue-600 disabled:opacity-70"
               />
               <div>
                 <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-white">
                   <Repeat className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
                   <span>
-                    Start Autopay automatically ({formatCurrencyAmount(selectedPlanPricing.chargeTotal, countryCode)} / {billingCycle === 'annual' ? 'year' : 'month'})
+                    {useTrial29
+                      ? `Autopay required for 30-day starter (${formatCurrencyAmount(effectivePricing.chargeTotal, countryCode)} now → ${formatCurrencyAmount(effectivePricing.renewalAmount, countryCode)} / ${billingCycle === 'annual' ? 'year' : 'month'} after 30 days)`
+                      : `Start Autopay automatically (${formatCurrencyAmount(effectivePricing.renewalAmount, countryCode)} / ${billingCycle === 'annual' ? 'year' : 'month'})`}
                   </span>
                 </span>
                 <span className="block text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                  Automatically renews your active subscription quota without interruption. Pause or cancel anytime.
+                  {useTrial29
+                    ? 'Chosen plan features stay active immediately; Autopay auto-charges the chosen plan rate after 30 days. Starter ₹29 is non-refundable; cancel anytime.'
+                    : 'Automatically renews your active subscription quota without interruption. Pause or cancel anytime.'}
                 </span>
               </div>
             </label>
@@ -1602,7 +1993,7 @@ export function BillingPage({
               />
               <div>
                 <span className="block text-sm font-semibold text-slate-900 dark:text-white">
-                  I have completed the payment ({formatCurrencyAmount(selectedPlanPricing.chargeTotal, countryCode)} {activeCountry.currency})
+                  I have completed the payment ({formatCurrencyAmount(effectivePricing.chargeTotal, countryCode)} {activeCountry.currency})
                 </span>
                 <span className="block text-xs text-slate-600 dark:text-slate-400">
                   {effectiveReceivers.autoActivatePayments
@@ -1653,7 +2044,7 @@ export function BillingPage({
 
           <div className="flex flex-wrap items-center justify-between gap-4">
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Pro unlocks 500 daily requests · Enterprise unlocks 5,000 daily requests · Cancel anytime.
+              Basic: 150/day (limited features) · Pro: 500/day · Enterprise: 5,000/day · ₹29 starter non-refundable · Cancel anytime.
             </p>
 
             <button
@@ -1668,9 +2059,11 @@ export function BillingPage({
                 !inlineCardReady &&
                 !paymentReceivedConfirmed &&
                 trimmedRefLength === 0
-                  ? `Pay ${formatCurrencyAmount(selectedPlanPricing.chargeTotal, countryCode)} with Stripe`
+                  ? `Pay ${formatCurrencyAmount(effectivePricing.chargeTotal, countryCode)} with Stripe`
                   : willAutoActivate
-                    ? `Activate ${selectedPlan === 'pro' ? 'Pro' : 'Enterprise'} & Start Autopay`
+                    ? useTrial29
+                      ? `Start ${selectedPlan === 'basic' ? 'Basic' : selectedPlan === 'pro' ? 'Pro' : 'Enterprise'} (${formatCurrencyAmount(effectivePricing.chargeTotal, countryCode)} · 30 Days + Autopay)`
+                      : `Activate ${selectedPlan === 'basic' ? 'Basic' : selectedPlan === 'pro' ? 'Pro' : 'Enterprise'} & Start Autopay`
                     : paymentReceivedConfirmed || trimmedRefLength >= 3 || inlineCardReady
                       ? `Submit Payment Reference (${selectedMethodDef.shortName})`
                       : `Save ${selectedMethodDef.shortName} Payment Intent`}
@@ -1955,7 +2348,7 @@ export function BillingPage({
                     }
                     className="w-4 h-4 rounded border-slate-300 text-blue-600"
                   />
-                  <span>Automatically activate Pro/Enterprise plans &amp; start Autopay upon payment confirmation</span>
+                  <span>Automatically activate Basic/Pro/Enterprise plans &amp; start Autopay upon payment confirmation</span>
                 </label>
 
                 <div className="flex justify-end">
@@ -2016,13 +2409,25 @@ export function BillingPage({
                   return (
                     <tr key={sub.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                       <td className="py-3 px-4 font-semibold capitalize text-slate-900 dark:text-white">
-                        {sub.plan}
+                        <p>{sub.plan}</p>
+                        {sub.isTrial29 && (
+                          <span className="inline-block mt-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-400">
+                            30D Starter · Non-refundable
+                          </span>
+                        )}
+                        {sub.couponCode && (
+                          <span className="inline-block mt-0.5 text-[10px] font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                            {sub.couponCode}
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-4 capitalize text-slate-700 dark:text-slate-300">
                         <p>{sub.billingCycle}</p>
                         {sub.nextBillingDate && sub.status === 'active' && sub.plan !== 'free' && (
                           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                            Next: {sub.nextBillingDate}
+                            {sub.isTrial29 && typeof sub.renewalAmount === 'number'
+                              ? `Auto-switch ${formatCurrencyAmount(sub.renewalAmount, subCurrency)} on ${sub.nextBillingDate}`
+                              : `Next: ${sub.nextBillingDate}`}
                           </p>
                         )}
                       </td>

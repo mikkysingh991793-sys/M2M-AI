@@ -282,6 +282,19 @@ export function AiVideoGeneratorPanel({ onOpenAuth }: AiVideoGeneratorPanelProps
             </span>
           </div>
 
+          {/* Important Launch Notice: Free Motion Active · Paid Gemini Video Rendering Upcoming */}
+          <div className="p-3.5 rounded-xl border border-amber-400/40 bg-amber-500/10 flex items-start gap-2.5 text-amber-100">
+            <AlertCircle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-xs font-bold text-amber-200">
+                Important Launch Note: Upcoming Paid Gemini Video Rendering Model
+              </p>
+              <p className="text-[11px] sm:text-xs text-amber-100/90 leading-relaxed">
+                Free AI Motion Video (8–15s) &amp; Shot Storyboard generation are active right now for everyone. As our new app launch tracks public usage and paid subscription plans grow, the paid-tier Gemini Video Rendering API model will be switched ON for subscribers.
+              </p>
+            </div>
+          </div>
+
           {/* Engine Picker */}
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
             <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mr-1">

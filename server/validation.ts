@@ -18,6 +18,9 @@ export const VALID_TOOL_IDS = [
   'social',
   'voice',
   'ultron',
+  'browser',
+  'pdf',
+  'm2mtube',
 ] as const;
 
 export type ToolId = (typeof VALID_TOOL_IDS)[number];
@@ -229,8 +232,10 @@ export function validateAiRequest(body: unknown): { ok: true; data: ValidatedAiR
   };
 }
 
+export type PaidPlanTierId = 'basic' | 'pro' | 'enterprise';
+
 export interface ValidatedCheckoutRequest {
-  planId: 'pro' | 'enterprise';
+  planId: PaidPlanTierId;
   billingCycle: BillingCycleId;
   countryCode: string;
   paymentMethod: PaymentMethodId;
@@ -238,6 +243,10 @@ export interface ValidatedCheckoutRequest {
   paymentReference: string;
   autopayEnabled: boolean;
   autopayMandateRef: string;
+  couponCode: string;
+  isFirstTimeUser: boolean;
+  useTrial29: boolean;
+  nonRefundableAccepted: boolean;
 }
 
 const VALID_COUNTRY_CODES = new Set(COUNTRY_CURRENCIES.map((c) => c.countryCode));
@@ -257,9 +266,13 @@ export function validateCheckoutRequest(
     paymentReference,
     autopayEnabled,
     autopayMandateRef,
+    couponCode,
+    isFirstTimeUser,
+    useTrial29,
+    nonRefundableAccepted,
   } = body;
-  if (planId !== 'pro' && planId !== 'enterprise') {
-    return { ok: false, error: 'Plan must be either "pro" or "enterprise".' };
+  if (planId !== 'basic' && planId !== 'pro' && planId !== 'enterprise') {
+    return { ok: false, error: 'Plan must be "basic", "pro", or "enterprise".' };
   }
   if (billingCycle !== 'monthly' && billingCycle !== 'annual') {
     return { ok: false, error: 'Billing cycle must be either "monthly" or "annual".' };
@@ -281,11 +294,32 @@ export function validateCheckoutRequest(
     typeof paymentReference === 'string'
       ? paymentReference.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120)
       : '';
-  const autopay = autopayEnabled === undefined ? true : Boolean(autopayEnabled);
+  const trial29 = Boolean(useTrial29);
+  const acceptedNonRefundable = Boolean(nonRefundableAccepted);
+  const autopay = trial29 ? true : autopayEnabled === undefined ? true : Boolean(autopayEnabled);
   const cleanMandateRef =
     typeof autopayMandateRef === 'string'
       ? autopayMandateRef.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120)
       : '';
+  const cleanCoupon =
+    typeof couponCode === 'string'
+      ? couponCode.replace(/[^a-zA-Z0-9_-]/g, '').trim().toUpperCase().slice(0, 32)
+      : '';
+  const firstTime = isFirstTimeUser === undefined ? true : Boolean(isFirstTimeUser);
+
+  if (trial29 && cleanCoupon) {
+    return {
+      ok: false,
+      error: 'The ₹29 30-day starter trial cannot be combined with a coupon code.',
+    };
+  }
+
+  if (trial29 && !acceptedNonRefundable) {
+    return {
+      ok: false,
+      error: 'Please accept that the ₹29 starter charge is non-refundable and Autopay starts after 30 days.',
+    };
+  }
 
   if (confirmed && cleanRef.length < 3) {
     return {
@@ -305,6 +339,10 @@ export function validateCheckoutRequest(
       paymentReference: cleanRef,
       autopayEnabled: autopay,
       autopayMandateRef: cleanMandateRef,
+      couponCode: cleanCoupon,
+      isFirstTimeUser: firstTime,
+      useTrial29: trial29,
+      nonRefundableAccepted: acceptedNonRefundable,
     },
   };
 }

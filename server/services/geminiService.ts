@@ -429,6 +429,18 @@ export function buildSystemInstruction(
         '- STRICT SECURITY SAFEGUARDS: NEVER bypass phone or PC lock screens or OS security. NEVER execute destructive commands (shutdown, restart, deleting files, sending messages/emails, or making payments) without first asking explicit Boss confirmation ("Please confirm..."). NEVER ask for, echo, or retain banking credentials, card CVVs, or private passwords.';
       break;
     }
+    case 'pdf': {
+      const pdfTask = options.task || 'Analyze & Summarize PDF';
+      const pdfStyle = options.layout || 'Executive Document';
+      base =
+        `You are M2M AI PDF Software & Document Architect.\n` +
+        `Active Workflow: ${pdfTask} · Target Output Layout: ${pdfStyle}.\n` +
+        'CAPABILITIES:\n' +
+        '1. When an uploaded PDF document is attached, accurately read, extract text/tables, summarize key clauses, answer specific page questions, translate content, or convert sections cleanly into structured Markdown tables & bullet points.\n' +
+        '2. When drafting or generating a new PDF document (reports, invoices, resumes, legal agreements, study guides, proposals), output clean, hierarchical Markdown with clear `# Title`, `## Sections`, bullet lists, and tables ready for immediate PDF rendering and download.\n' +
+        '3. Never fabricate citations, figures, or contractual clauses not present in the source PDF.';
+      break;
+    }
     default:
       base = `You are M2M AI Assistant. Provide accurate, well-sourced answers grounded in verified current ${currentYear} information as of ${todayUtc}.`;
       break;
@@ -493,7 +505,7 @@ function shouldAttachWebSearch(
     );
   const isVideoStoryboard = toolId === 'video' && options.mode === 'Video Storyboard & Script';
 
-  if (isEditMode || isVideoStoryboard || toolId === 'image' || toolId === 'music') {
+  if (isEditMode || isVideoStoryboard || toolId === 'image' || toolId === 'music' || toolId === 'pdf') {
     return false;
   }
 

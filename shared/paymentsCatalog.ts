@@ -1,5 +1,10 @@
-export type PlanTierId = 'free' | 'pro' | 'enterprise';
+export type PlanTierId = 'free' | 'basic' | 'pro' | 'enterprise';
 export type BillingCycleId = 'monthly' | 'annual';
+
+export const FIRST_TIME_BASIC_COUPON_CODE = 'M2MFAMILY99';
+export const TRIAL_29_INR_AMOUNT = 29;
+export const TRIAL_29_USD_AMOUNT = 0.35;
+export const TRIAL_29_DURATION_DAYS = 30;
 
 export type PaymentMethodId =
   | 'stripe_card'
@@ -60,6 +65,22 @@ export const PLAN_USD_CATALOG: Record<PlanTierId, PlanUsdBase> = {
     annualMonthlyUsd: 0,
     annualTotalUsd: 0,
     dailyLimit: 25,
+  },
+  basic: {
+    planId: 'basic',
+    name: 'M2M Basic',
+    monthlyUsd: 3,
+    annualMonthlyUsd: 2.5,
+    annualTotalUsd: 30,
+    dailyLimit: 150,
+    regionalOverrides: {
+      IN: {
+        monthly: 199,
+        annualMonthly: 167,
+        annualTotal: 1999,
+        regularAnnualTotal: 2388,
+      },
+    },
   },
   pro: {
     planId: 'pro',
@@ -442,4 +463,218 @@ export function toStripeMinorUnits(amount: number, country: CountryCurrencyConfi
     return Math.round(amount);
   }
   return Math.round(amount * 100);
+}
+
+function roundForCountry(value: number, country: CountryCurrencyConfig): number {
+  if (country.decimals === 0) {
+    return Math.max(1, Math.round(value));
+  }
+  return Math.max(0.01, Math.round(value * 100) / 100);
+}
+
+export function getTrial29ChargeAmount(countryCode?: string): number {
+  const country = getCountryConfig(countryCode);
+  if (country.countryCode === 'IN') {
+    return TRIAL_29_INR_AMOUNT;
+  }
+  return roundForCountry(convertUsdAmount(TRIAL_29_USD_AMOUNT, country), country);
+}
+
+export interface CouponEvaluationResult {
+  valid: boolean;
+  applied: boolean;
+  normalizedCode: string;
+  discountAmount: number;
+  finalAmount: number;
+  regularAmount: number;
+  description: string;
+  error?: string;
+}
+
+export function evaluateCouponCode(params: {
+  code?: string;
+  planId: Exclude<PlanTierId, 'free'>;
+  billingCycle: BillingCycleId;
+  countryCode?: string;
+  isFirstTimeUser: boolean;
+  useTrial29?: boolean;
+}): CouponEvaluationResult {
+  const pricing = getPlanChargeAmount(params.planId, params.billingCycle, params.countryCode);
+  const regularAmount = pricing.chargeTotal;
+  const normalizedCode = (params.code || '')
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .trim()
+    .toUpperCase()
+    .slice(0, 32);
+
+  if (!normalizedCode) {
+    return {
+      valid: true,
+      applied: false,
+      normalizedCode: '',
+      discountAmount: 0,
+      finalAmount: regularAmount,
+      regularAmount,
+      description: '',
+    };
+  }
+
+  if (params.useTrial29) {
+    return {
+      valid: false,
+      applied: false,
+      normalizedCode,
+      discountAmount: 0,
+      finalAmount: regularAmount,
+      regularAmount,
+      description: '',
+      error: 'Coupon codes cannot be stacked with the ₹29 30-day starter trial.',
+    };
+  }
+
+  if (normalizedCode === FIRST_TIME_BASIC_COUPON_CODE) {
+    if (!params.isFirstTimeUser) {
+      return {
+        valid: false,
+        applied: false,
+        normalizedCode,
+        discountAmount: 0,
+        finalAmount: regularAmount,
+        regularAmount,
+        description: '',
+        error: 'M2Mfamily99 is valid only one time for first-time subscribers.',
+      };
+    }
+    if (params.planId !== 'basic' || params.billingCycle !== 'monthly') {
+      return {
+        valid: false,
+        applied: false,
+        normalizedCode,
+        discountAmount: 0,
+        finalAmount: regularAmount,
+        regularAmount,
+        description: '',
+        error: 'Coupon M2Mfamily99 is valid only on the M2M Basic (₹199) 1-month plan.',
+      };
+    }
+
+    if (pricing.country.countryCode === 'IN') {
+      return {
+        valid: true,
+        applied: true,
+        normalizedCode,
+        discountAmount: 100,
+        finalAmount: 99,
+        regularAmount: 199,
+        description: '1st-time 1-month discount applied: ₹199 -> ₹99 (Save ₹100 once)',
+      };
+    }
+
+    const discountAmount = roundForCountry(regularAmount * (100 / 199), pricing.country);
+    const finalAmount = roundForCountry(Math.max(0.5, regularAmount - discountAmount), pricing.country);
+    return {
+      valid: true,
+      applied: true,
+      normalizedCode,
+      discountAmount,
+      finalAmount,
+      regularAmount,
+      description: '1st-time 1-month Basic coupon applied (single-use)',
+    };
+  }
+
+  return {
+    valid: false,
+    applied: false,
+    normalizedCode,
+    discountAmount: 0,
+    finalAmount: regularAmount,
+    regularAmount,
+    description: '',
+    error: 'Invalid coupon code. Public first-time users can use M2Mfamily99 on Basic Monthly.',
+  };
+}
+
+export interface EffectiveCheckoutPricing {
+  country: CountryCurrencyConfig;
+  regularAmount: number;
+  chargeTotal: number;
+  discountAmount: number;
+  appliedCouponCode: string;
+  couponError?: string;
+  isTrial29: boolean;
+  trialDays: number;
+  renewalAmount: number;
+  savingsAmount: number;
+  discountPercent: number;
+  usdBase: number;
+}
+
+export function getEffectiveCheckoutPricing(params: {
+  planId: Exclude<PlanTierId, 'free'>;
+  billingCycle: BillingCycleId;
+  countryCode?: string;
+  couponCode?: string;
+  isFirstTimeUser?: boolean;
+  useTrial29?: boolean;
+}): EffectiveCheckoutPricing {
+  const basePricing = getPlanChargeAmount(params.planId, params.billingCycle, params.countryCode);
+  const useTrial29 = Boolean(params.useTrial29);
+
+  if (useTrial29) {
+    const trialAmount = getTrial29ChargeAmount(params.countryCode);
+    return {
+      country: basePricing.country,
+      regularAmount: basePricing.chargeTotal,
+      chargeTotal: trialAmount,
+      discountAmount: 0,
+      appliedCouponCode: '',
+      isTrial29: true,
+      trialDays: TRIAL_29_DURATION_DAYS,
+      renewalAmount: basePricing.chargeTotal,
+      savingsAmount: basePricing.savingsAmount,
+      discountPercent: basePricing.discountPercent,
+      usdBase: TRIAL_29_USD_AMOUNT,
+    };
+  }
+
+  const couponEval = evaluateCouponCode({
+    code: params.couponCode,
+    planId: params.planId,
+    billingCycle: params.billingCycle,
+    countryCode: params.countryCode,
+    isFirstTimeUser: params.isFirstTimeUser !== false,
+    useTrial29: false,
+  });
+
+  if (couponEval.applied) {
+    return {
+      country: basePricing.country,
+      regularAmount: basePricing.chargeTotal,
+      chargeTotal: couponEval.finalAmount,
+      discountAmount: couponEval.discountAmount,
+      appliedCouponCode: couponEval.normalizedCode,
+      isTrial29: false,
+      trialDays: 0,
+      renewalAmount: basePricing.chargeTotal,
+      savingsAmount: basePricing.savingsAmount + couponEval.discountAmount,
+      discountPercent: Math.round((couponEval.discountAmount / Math.max(1, basePricing.chargeTotal)) * 100),
+      usdBase: basePricing.usdBase,
+    };
+  }
+
+  return {
+    country: basePricing.country,
+    regularAmount: basePricing.chargeTotal,
+    chargeTotal: basePricing.chargeTotal,
+    discountAmount: 0,
+    appliedCouponCode: '',
+    couponError: couponEval.valid ? undefined : couponEval.error,
+    isTrial29: false,
+    trialDays: 0,
+    renewalAmount: basePricing.chargeTotal,
+    savingsAmount: basePricing.savingsAmount,
+    discountPercent: basePricing.discountPercent,
+    usdBase: basePricing.usdBase,
+  };
 }

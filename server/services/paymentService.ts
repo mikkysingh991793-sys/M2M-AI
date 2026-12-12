@@ -3,7 +3,9 @@ import {
   COUNTRY_CURRENCIES,
   PAYMENT_METHODS,
   PLAN_USD_CATALOG,
+  TRIAL_29_DURATION_DAYS,
   formatCurrencyAmount,
+  getEffectiveCheckoutPricing,
   getPaymentMethodDefinition,
   getPlanChargeAmount,
   toStripeMinorUnits,
@@ -61,16 +63,17 @@ export function getPaymentGatewayStatus() {
   };
 }
 
-export function computeNextBillingDate(billingCycle: BillingCycleId): string {
+export function computeNextBillingDate(billingCycle: BillingCycleId, useTrial29 = false): string {
   const d = new Date();
-  d.setUTCDate(d.getUTCDate() + (billingCycle === 'annual' ? 365 : 30));
+  const days = useTrial29 ? TRIAL_29_DURATION_DAYS : billingCycle === 'annual' ? 365 : 30;
+  d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
 
 export async function createCheckoutSession(params: {
   uid: string;
   email: string;
-  planId: 'pro' | 'enterprise';
+  planId: 'basic' | 'pro' | 'enterprise';
   billingCycle: BillingCycleId;
   countryCode: string;
   paymentMethod: PaymentMethodId;
@@ -78,19 +81,46 @@ export async function createCheckoutSession(params: {
   paymentReference: string;
   autopayEnabled?: boolean;
   autopayMandateRef?: string;
+  couponCode?: string;
+  isFirstTimeUser?: boolean;
+  useTrial29?: boolean;
+  nonRefundableAccepted?: boolean;
   appUrl: string;
 }) {
   const plan = PLAN_USD_CATALOG[params.planId];
-  const { country, chargeTotal, usdBase, savingsAmount, discountPercent } = getPlanChargeAmount(
-    params.planId,
-    params.billingCycle,
-    params.countryCode
-  );
+  const effectivePricing = getEffectiveCheckoutPricing({
+    planId: params.planId,
+    billingCycle: params.billingCycle,
+    countryCode: params.countryCode,
+    couponCode: params.couponCode,
+    isFirstTimeUser: params.isFirstTimeUser !== false,
+    useTrial29: params.useTrial29,
+  });
+
+  if (effectivePricing.couponError) {
+    throw new Error(effectivePricing.couponError);
+  }
+
+  const {
+    country,
+    chargeTotal,
+    regularAmount,
+    discountAmount,
+    appliedCouponCode,
+    isTrial29,
+    trialDays,
+    renewalAmount,
+    usdBase,
+    savingsAmount,
+    discountPercent,
+  } = effectivePricing;
+
   const formattedAmount = formatCurrencyAmount(chargeTotal, country.countryCode);
+  const formattedRenewal = formatCurrencyAmount(renewalAmount, country.countryCode);
   const methodDef = getPaymentMethodDefinition(params.paymentMethod);
-  const autopayEnabled = params.autopayEnabled !== false;
+  const autopayEnabled = isTrial29 ? true : params.autopayEnabled !== false;
   const autopayStatus = autopayEnabled ? ('active' as const) : ('manual' as const);
-  const nextBillingDate = computeNextBillingDate(params.billingCycle);
+  const nextBillingDate = computeNextBillingDate(params.billingCycle, isTrial29);
   const autopayMandateRef =
     params.autopayMandateRef?.trim() ||
     (autopayEnabled
@@ -112,6 +142,12 @@ export async function createCheckoutSession(params: {
           countryCode: country.countryCode,
           currency: country.currency,
           amount: chargeTotal,
+          regularAmount,
+          discountAmount,
+          couponCode: appliedCouponCode,
+          isTrial29,
+          trialDays,
+          renewalAmount,
           formattedAmount,
           savingsAmount,
           discountPercent,
@@ -122,9 +158,11 @@ export async function createCheckoutSession(params: {
           autopayStatus,
           autopayMandateRef,
           nextBillingDate,
-          message: `Card payment reference (${params.paymentReference}) recorded for ${formattedAmount} ${country.currency}.${
-            autopayEnabled ? ' Autopay auto-renewal starts once confirmed.' : ''
-          }`,
+          message: isTrial29
+            ? `30-day starter payment (${params.paymentReference}) recorded for ${formattedAmount} (non-refundable). After ${trialDays} days, Autopay switches to ${formattedRenewal} ${country.currency}.`
+            : `Card payment reference (${params.paymentReference}) recorded for ${formattedAmount} ${country.currency}.${
+                autopayEnabled ? ' Autopay auto-renewal starts once confirmed.' : ''
+              }`,
         };
       }
 
@@ -138,6 +176,12 @@ export async function createCheckoutSession(params: {
         countryCode: country.countryCode,
         currency: country.currency,
         amount: chargeTotal,
+        regularAmount,
+        discountAmount,
+        couponCode: appliedCouponCode,
+        isTrial29,
+        trialDays,
+        renewalAmount,
         formattedAmount,
         savingsAmount,
         discountPercent,
@@ -164,12 +208,39 @@ export async function createCheckoutSession(params: {
     form.set('cancel_url', `${params.appUrl}/?checkout=canceled`);
     form.set('line_items[0][quantity]', '1');
     form.set('line_items[0][price_data][currency]', country.currency.toLowerCase());
-    form.set('line_items[0][price_data][unit_amount]', String(minorAmount));
-    form.set(
-      'line_items[0][price_data][recurring][interval]',
-      params.billingCycle === 'annual' ? 'year' : 'month'
-    );
-    form.set('line_items[0][price_data][product_data][name]', `M2M AI — ${plan.name}`);
+    if (isTrial29) {
+      const renewalMinor = toStripeMinorUnits(renewalAmount, country);
+      form.set('line_items[0][price_data][unit_amount]', String(renewalMinor));
+      form.set(
+        'line_items[0][price_data][recurring][interval]',
+        params.billingCycle === 'annual' ? 'year' : 'month'
+      );
+      form.set(
+        'line_items[0][price_data][product_data][name]',
+        `M2M AI — ${plan.name} (30-Day ${formattedAmount} Non-Refundable Starter)`
+      );
+      form.set('subscription_data[trial_period_days]', String(trialDays));
+      // Add non-refundable upfront ₹29 starter fee line item
+      form.set('line_items[1][quantity]', '1');
+      form.set('line_items[1][price_data][currency]', country.currency.toLowerCase());
+      form.set('line_items[1][price_data][unit_amount]', String(minorAmount));
+      form.set(
+        'line_items[1][price_data][product_data][name]',
+        `M2M 30-Day Starter Access Fee (Non-Refundable)`
+      );
+    } else {
+      form.set('line_items[0][price_data][unit_amount]', String(minorAmount));
+      form.set(
+        'line_items[0][price_data][recurring][interval]',
+        params.billingCycle === 'annual' ? 'year' : 'month'
+      );
+      form.set(
+        'line_items[0][price_data][product_data][name]',
+        appliedCouponCode
+          ? `M2M AI — ${plan.name} (Coupon ${appliedCouponCode})`
+          : `M2M AI — ${plan.name}`
+      );
+    }
     form.set('metadata[uid]', params.uid);
     form.set('metadata[planId]', params.planId);
     form.set('metadata[billingCycle]', params.billingCycle);
@@ -177,6 +248,9 @@ export async function createCheckoutSession(params: {
     form.set('metadata[currency]', country.currency);
     form.set('metadata[paymentMethod]', params.paymentMethod);
     form.set('metadata[autopayEnabled]', autopayEnabled ? 'true' : 'false');
+    form.set('metadata[couponCode]', appliedCouponCode);
+    form.set('metadata[isTrial29]', isTrial29 ? 'true' : 'false');
+    form.set('metadata[renewalAmount]', String(renewalAmount));
 
     const response = await fetch('https://api.stripe.com/v1/checkout/sessions', {
       method: 'POST',
@@ -202,6 +276,12 @@ export async function createCheckoutSession(params: {
       countryCode: country.countryCode,
       currency: country.currency,
       amount: chargeTotal,
+      regularAmount,
+      discountAmount,
+      couponCode: appliedCouponCode,
+      isTrial29,
+      trialDays,
+      renewalAmount,
       formattedAmount,
       savingsAmount,
       discountPercent,
@@ -220,12 +300,22 @@ export async function createCheckoutSession(params: {
   const receiverHandle = getReceiverConfigForMethod(params.paymentMethod);
   let upiUri: string | null = null;
   if (methodDef.upiCompatible && receiverHandle) {
-    const inrPricing = getPlanChargeAmount(params.planId, params.billingCycle, 'IN');
+    const inrEffective = getEffectiveCheckoutPricing({
+      planId: params.planId,
+      billingCycle: params.billingCycle,
+      countryCode: 'IN',
+      couponCode: params.couponCode,
+      isFirstTimeUser: params.isFirstTimeUser !== false,
+      useTrial29: params.useTrial29,
+    });
+    const upiNote = isTrial29
+      ? `M2M 30D Trial ${plan.name} Autopay`
+      : appliedCouponCode
+        ? `M2M ${plan.name} ${appliedCouponCode}`
+        : `M2M ${plan.name} ${params.billingCycle}${autopayEnabled ? ' Autopay' : ''}`;
     upiUri = `upi://pay?pa=${encodeURIComponent(receiverHandle)}&pn=${encodeURIComponent(
       'M2M AI'
-    )}&am=${inrPricing.chargeTotal}&cu=INR&tn=${encodeURIComponent(
-      `M2M ${plan.name} ${params.billingCycle}${autopayEnabled ? ' Autopay' : ''}`
-    )}`;
+    )}&am=${inrEffective.chargeTotal}&cu=INR&tn=${encodeURIComponent(upiNote)}`;
   }
 
   if (params.paymentReceivedConfirmed && params.paymentReference.length >= 3) {
@@ -239,6 +329,12 @@ export async function createCheckoutSession(params: {
       countryCode: country.countryCode,
       currency: country.currency,
       amount: chargeTotal,
+      regularAmount,
+      discountAmount,
+      couponCode: appliedCouponCode,
+      isTrial29,
+      trialDays,
+      renewalAmount,
       formattedAmount,
       savingsAmount,
       discountPercent,
@@ -249,9 +345,11 @@ export async function createCheckoutSession(params: {
       autopayStatus,
       autopayMandateRef,
       nextBillingDate,
-      message: `${methodDef.name} payment confirmation (${params.paymentReference}) submitted for ${formattedAmount} ${country.currency}.${
-        autopayEnabled ? ` Autopay mandate starts automatically (next billing ${nextBillingDate}).` : ''
-      }`,
+      message: isTrial29
+        ? `${methodDef.name} 30-day starter payment (${params.paymentReference}) submitted for ${formattedAmount} (non-refundable). Autopay activates ${formattedRenewal} ${country.currency} on ${nextBillingDate}.`
+        : `${methodDef.name} payment confirmation (${params.paymentReference}) submitted for ${formattedAmount} ${country.currency}.${
+            autopayEnabled ? ` Autopay mandate starts automatically (next billing ${nextBillingDate}).` : ''
+          }`,
     };
   }
 
@@ -265,6 +363,12 @@ export async function createCheckoutSession(params: {
     countryCode: country.countryCode,
     currency: country.currency,
     amount: chargeTotal,
+    regularAmount,
+    discountAmount,
+    couponCode: appliedCouponCode,
+    isTrial29,
+    trialDays,
+    renewalAmount,
     formattedAmount,
     savingsAmount,
     discountPercent,
@@ -317,14 +421,27 @@ export async function verifyStripeCheckoutSession(sessionId: string, uid: string
     throw new Error('This checkout session does not belong to your account.');
   }
 
+  const resolvedPlanId =
+    payload.metadata?.planId === 'basic' ||
+    payload.metadata?.planId === 'pro' ||
+    payload.metadata?.planId === 'enterprise'
+      ? payload.metadata.planId
+      : 'pro';
+  const isTrial29 = payload.metadata?.isTrial29 === 'true';
+  const couponCode = payload.metadata?.couponCode || '';
+  const renewalAmount = Number(payload.metadata?.renewalAmount || 0) || undefined;
+
   if (payload.payment_status !== 'paid' && payload.status !== 'complete') {
     return {
       paid: false,
-      planId: (payload.metadata?.planId as 'pro' | 'enterprise') || 'pro',
+      planId: resolvedPlanId,
       billingCycle: (payload.metadata?.billingCycle as BillingCycleId) || 'monthly',
       countryCode: payload.metadata?.countryCode || 'US',
       currency: (payload.metadata?.currency || payload.currency || 'USD').toUpperCase(),
       paymentReference: payload.id,
+      couponCode,
+      isTrial29,
+      renewalAmount,
     };
   }
 
@@ -336,12 +453,15 @@ export async function verifyStripeCheckoutSession(sessionId: string, uid: string
 
   return {
     paid: true,
-    planId: (payload.metadata?.planId as 'pro' | 'enterprise') || 'pro',
+    planId: resolvedPlanId,
     billingCycle: (payload.metadata?.billingCycle as BillingCycleId) || 'monthly',
     countryCode,
     currency,
     amount,
     paymentReference: payload.id,
+    couponCode,
+    isTrial29,
+    renewalAmount,
   };
 }
 

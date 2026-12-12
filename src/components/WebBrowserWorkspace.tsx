@@ -9,9 +9,12 @@ import {
   Camera,
   ChevronDown,
   Columns2,
+  Cookie,
+  Database,
   Download,
   ExternalLink,
   EyeOff,
+  FileDown,
   FileText,
   Film,
   FolderOpen,
@@ -23,6 +26,10 @@ import {
   LayoutGrid,
   Loader2,
   Lock,
+  LogIn,
+  LogOut,
+  Mail,
+  MapPin,
   Maximize2,
   Menu,
   Mic,
@@ -47,14 +54,21 @@ import {
   Trash2,
   Tv,
   User,
+  UserPlus,
   Volume2,
   X,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import {
   IntegratedVideoPlayer,
   type IntegratedMediaItem,
 } from './IntegratedVideoPlayer';
 import { buildYouTubeEmbedUrl } from '../../shared/youtubeUtils';
+import {
+  getLocationPermissionState,
+  requestLocationAccess,
+  type LocationPermissionState,
+} from '../lib/locationPermission';
 
 export type SearchEngineId = 'google' | 'bing' | 'baidu' | 'yahoo' | 'yandex' | 'naver';
 type BrowserThemeId = 'cosmic' | 'midnight' | 'light';
@@ -327,16 +341,75 @@ interface CustomShortcutItem {
   badgeBg: string;
 }
 
+interface BrowserDownloadItem {
+  id: string;
+  url: string;
+  filename: string;
+  downloadUrl: string;
+  mimeType: string;
+  host: string;
+  startedAt: number;
+  status: 'downloaded' | 'queued';
+}
+
+interface SessionCookieSummary {
+  key: string;
+  name: string;
+  domain: string;
+  path: string;
+  secure: boolean;
+  httpOnly: boolean;
+  valuePreview: string;
+  expiresAt: number | null;
+}
+
+interface SessionStorageOriginSummary {
+  origin: string;
+  localKeys: string[];
+  sessionKeys: string[];
+  localCount: number;
+  sessionCount: number;
+}
+
+interface SessionDataPayload {
+  isIncognito: boolean;
+  uaMode: 'mobile' | 'desktop';
+  safeMode: boolean;
+  cookies: SessionCookieSummary[];
+  storage: SessionStorageOriginSummary[];
+}
+
 interface WebBrowserWorkspaceProps {
   userLabel?: string;
   onOpenTool?: (toolId: string) => void;
+  onOpenAuth?: (mode: 'login' | 'signup') => void;
 }
 
 const HISTORY_STORAGE_KEY = 'm2m_browser_history_v1';
 const BOOKMARKS_STORAGE_KEY = 'm2m_browser_bookmarks_v1';
 const SHORTCUTS_STORAGE_KEY = 'm2m_browser_shortcuts_v1';
+const DOWNLOADS_STORAGE_KEY = 'm2m_browser_downloads_v1';
+
+const GMAIL_INBOX_URL = 'https://mail.google.com/mail/';
+const GMAIL_LOGIN_URL =
+  'https://accounts.google.com/ServiceLogin?service=mail&continue=https%3A%2F%2Fmail.google.com%2Fmail%2F';
+const GMAIL_SIGNUP_URL = 'https://accounts.google.com/SignUp?service=mail';
 
 const DEFAULT_SHORTCUTS: CustomShortcutItem[] = [
+  {
+    id: 'sc_gmail',
+    name: 'Gmail',
+    url: GMAIL_INBOX_URL,
+    badge: 'M',
+    badgeBg: 'bg-red-600 text-white',
+  },
+  {
+    id: 'sc_google_login',
+    name: 'Gmail Login',
+    url: GMAIL_LOGIN_URL,
+    badge: 'G',
+    badgeBg: 'bg-white text-blue-600 border border-slate-200',
+  },
   {
     id: 'sc_yt',
     name: 'YouTube',
@@ -354,9 +427,23 @@ const DEFAULT_SHORTCUTS: CustomShortcutItem[] = [
   {
     id: 'sc_fb',
     name: 'Facebook',
-    url: 'https://m.facebook.com/',
+    url: 'https://www.facebook.com/login/',
     badge: 'f',
     badgeBg: 'bg-blue-600 text-white',
+  },
+  {
+    id: 'sc_flipkart',
+    name: 'Flipkart',
+    url: 'https://www.flipkart.com/',
+    badge: 'FK',
+    badgeBg: 'bg-blue-600 text-amber-300',
+  },
+  {
+    id: 'sc_amazon',
+    name: 'Amazon',
+    url: 'https://www.amazon.in/',
+    badge: 'a',
+    badgeBg: 'bg-slate-900 text-amber-400 border border-amber-500/40',
   },
   {
     id: 'sc_tt',
@@ -375,12 +462,16 @@ const DEFAULT_SHORTCUTS: CustomShortcutItem[] = [
 ];
 
 const DEFAULT_BOOKMARKS: BrowserBookmarkItem[] = [
+  { id: 'bm_gmail', url: GMAIL_INBOX_URL, title: 'Gmail', createdAt: 1699999999998 },
+  { id: 'bm_gmail_login', url: GMAIL_LOGIN_URL, title: 'Gmail Login', createdAt: 1699999999999 },
   { id: 'bm_yt', url: 'https://www.youtube.com', title: 'YouTube', createdAt: 1700000000000 },
   { id: 'bm_ig', url: 'https://www.instagram.com/accounts/login/', title: 'Instagram', createdAt: 1700000000001 },
-  { id: 'bm_fb', url: 'https://m.facebook.com/', title: 'Facebook', createdAt: 1700000000002 },
-  { id: 'bm_tt', url: 'https://www.tiktok.com/', title: 'TikTok', createdAt: 1700000000003 },
-  { id: 'bm_wiki', url: 'https://en.wikipedia.org/wiki/Main_Page', title: 'Wikipedia', createdAt: 1700000000004 },
-  { id: 'bm_arch', url: 'https://archive.org', title: 'Archive.org', createdAt: 1700000000005 },
+  { id: 'bm_fb', url: 'https://www.facebook.com/login/', title: 'Facebook', createdAt: 1700000000002 },
+  { id: 'bm_flipkart', url: 'https://www.flipkart.com/', title: 'Flipkart', createdAt: 1700000000003 },
+  { id: 'bm_amazon', url: 'https://www.amazon.in/', title: 'Amazon', createdAt: 1700000000004 },
+  { id: 'bm_tt', url: 'https://www.tiktok.com/', title: 'TikTok', createdAt: 1700000000005 },
+  { id: 'bm_wiki', url: 'https://en.wikipedia.org/wiki/Main_Page', title: 'Wikipedia', createdAt: 1700000000006 },
+  { id: 'bm_arch', url: 'https://archive.org', title: 'Archive.org', createdAt: 1700000000007 },
 ];
 
 const DISCOVER_TOPICS = [
@@ -678,7 +769,9 @@ function renderEngineWordmark(engine: SearchEngineId, isLightBg: boolean) {
 export function WebBrowserWorkspace({
   userLabel = 'M2M User',
   onOpenTool,
+  onOpenAuth,
 }: WebBrowserWorkspaceProps) {
+  const { firebaseUser, signInWithGoogle, signOut } = useAuth();
   const [selectedEngine, setSelectedEngine] = useState<SearchEngineId>('google');
   const [enginePickerWinId, setEnginePickerWinId] = useState<string | null>(null);
   const [theme, setTheme] = useState<BrowserThemeId>('cosmic');
@@ -694,19 +787,78 @@ export function WebBrowserWorkspace({
   const [showBookmarksBar, setShowBookmarksBar] = useState(true);
   const [uaMode, setUaMode] = useState<'mobile' | 'desktop'>('mobile');
 
-  // Mobile-inspired overlays (Tab Switcher Grid + 3-Dot Menu Drawer + Add Shortcut Modal)
+  // Mobile-inspired overlays (Tab Switcher Grid + 3-Dot Menu Drawer + Add Shortcut Modal + Gmail Hub)
   const [tabGridOpen, setTabGridOpen] = useState(false);
   const [tabGridFilter, setTabGridFilter] = useState<'regular' | 'incognito'>('regular');
   const [menuDrawerOpen, setMenuDrawerOpen] = useState(false);
+  const [gmailHubOpen, setGmailHubOpen] = useState(false);
+  const [googleAuthBusy, setGoogleAuthBusy] = useState(false);
+  const [googleAuthError, setGoogleAuthError] = useState<string | null>(null);
   const [addShortcutOpen, setAddShortcutOpen] = useState(false);
   const [newShortcutName, setNewShortcutName] = useState('');
   const [newShortcutUrl, setNewShortcutUrl] = useState('');
+  const [safeBrowsing, setSafeBrowsing] = useState(true);
+  const [locationPermState, setLocationPermState] = useState<LocationPermissionState>('prompt');
+  const [locationHint, setLocationHint] = useState<string | null>(null);
+  const [downloadsDrawerOpen, setDownloadsDrawerOpen] = useState(false);
+  const [mobileWebToolsOpen, setMobileWebToolsOpen] = useState(false);
+  const [dismissedHelperTabs, setDismissedHelperTabs] = useState<Record<string, boolean>>({});
+
+  const handleM2mGoogleSignIn = async () => {
+    setGoogleAuthError(null);
+    setGoogleAuthBusy(true);
+    try {
+      await signInWithGoogle();
+      setGmailHubOpen(false);
+    } catch (err) {
+      setGoogleAuthError(
+        err instanceof Error ? err.message : 'Unable to complete Google sign-in right now.'
+      );
+    } finally {
+      setGoogleAuthBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    void getLocationPermissionState().then(setLocationPermState);
+  }, []);
+
+  const handleOpenBrowserLocation = async () => {
+    const res = await requestLocationAccess();
+    const state = await getLocationPermissionState();
+    if (res.ok) {
+      setLocationPermState('granted');
+      setLocationHint(
+        res.coords ? `GPS: ${res.coords.latitude}, ${res.coords.longitude}` : 'Location open'
+      );
+    } else {
+      setLocationPermState(state === 'granted' ? 'granted' : 'denied');
+      setLocationHint(res.error || 'Enable location in browser settings');
+    }
+  };
+  const [siteDataOpen, setSiteDataOpen] = useState(false);
+  const [manualDownloadUrl, setManualDownloadUrl] = useState('');
+  const [downloadsList, setDownloadsList] = useState<BrowserDownloadItem[]>(() => {
+    try {
+      const raw = localStorage.getItem(DOWNLOADS_STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.slice(0, 60) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [siteDataLoading, setSiteDataLoading] = useState(false);
+  const [siteDataError, setSiteDataError] = useState<string | null>(null);
+  const [siteDataPayload, setSiteDataPayload] = useState<SessionDataPayload | null>(null);
+  const [siteDataTargetIncognito, setSiteDataTargetIncognito] = useState(false);
 
   // Isolated proxy sessions for Regular vs Incognito browsing
   const [regularProxySession, setRegularProxySession] = useState<ProxySessionInfo | null>(null);
   const [incognitoProxySession, setIncognitoProxySession] = useState<ProxySessionInfo | null>(null);
   const regularSessionPromiseRef = useRef<Promise<ProxySessionInfo> | null>(null);
   const incognitoSessionPromiseRef = useRef<Promise<ProxySessionInfo> | null>(null);
+  const iframeSrcCacheRef = useRef<Record<string, string>>({});
   const iframeRefs = useRef<Record<string, HTMLIFrameElement | null>>({});
   const rootContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -726,7 +878,19 @@ export function WebBrowserWorkspace({
       const raw = localStorage.getItem(BOOKMARKS_STORAGE_KEY);
       if (!raw) return DEFAULT_BOOKMARKS;
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_BOOKMARKS;
+      if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_BOOKMARKS;
+      const merged: BrowserBookmarkItem[] = parsed.map((bm: BrowserBookmarkItem) =>
+        bm.id === 'bm_fb' && bm.url === 'https://m.facebook.com/'
+          ? { ...bm, url: 'https://www.facebook.com/login/' }
+          : bm
+      );
+      for (const reqId of ['bm_flipkart', 'bm_amazon']) {
+        if (!merged.some((bm) => bm.id === reqId)) {
+          const defItem = DEFAULT_BOOKMARKS.find((d) => d.id === reqId);
+          if (defItem) merged.push(defItem);
+        }
+      }
+      return merged;
     } catch {
       return DEFAULT_BOOKMARKS;
     }
@@ -736,7 +900,19 @@ export function WebBrowserWorkspace({
       const raw = localStorage.getItem(SHORTCUTS_STORAGE_KEY);
       if (!raw) return DEFAULT_SHORTCUTS;
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_SHORTCUTS;
+      if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_SHORTCUTS;
+      const merged: CustomShortcutItem[] = parsed.map((sc: CustomShortcutItem) =>
+        sc.id === 'sc_fb' && sc.url === 'https://m.facebook.com/'
+          ? { ...sc, url: 'https://www.facebook.com/login/' }
+          : sc
+      );
+      for (const reqId of ['sc_flipkart', 'sc_amazon']) {
+        if (!merged.some((sc) => sc.id === reqId)) {
+          const defItem = DEFAULT_SHORTCUTS.find((d) => d.id === reqId);
+          if (defItem) merged.push(defItem);
+        }
+      }
+      return merged;
     } catch {
       return DEFAULT_SHORTCUTS;
     }
@@ -791,18 +967,34 @@ export function WebBrowserWorkspace({
   );
 
   const ensureProxySession = useCallback(
-    async (isIncognito: boolean): Promise<ProxySessionInfo> => {
-      if (isIncognito && incognitoProxySession) return incognitoProxySession;
-      if (!isIncognito && regularProxySession) return regularProxySession;
-
+    async (isIncognito: boolean, forceRefresh = false): Promise<ProxySessionInfo> => {
+      const currentSession = isIncognito ? incognitoProxySession : regularProxySession;
       const existingRef = isIncognito ? incognitoSessionPromiseRef : regularSessionPromiseRef;
-      if (existingRef.current) return existingRef.current;
+      if (!forceRefresh && existingRef.current) return existingRef.current;
 
       const promise = (async () => {
+        if (!forceRefresh && currentSession) {
+          try {
+            const checkResp = await fetch(
+              `/api/browser/session/check?ctx=${encodeURIComponent(
+                currentSession.sessionId
+              )}&sig=${encodeURIComponent(currentSession.sig)}`
+            );
+            if (checkResp.ok) {
+              const checkData = (await checkResp.json()) as { valid?: boolean };
+              if (checkData.valid) {
+                return currentSession;
+              }
+            }
+          } catch {
+            // Fall through to fresh session creation
+          }
+        }
+
         const resp = await fetch('/api/browser/session', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ isIncognito, uaMode }),
+          body: JSON.stringify({ isIncognito, uaMode, safeMode: safeBrowsing }),
         });
         const data = (await resp.json()) as ProxySessionInfo & { error?: string };
         if (!resp.ok || !data.sessionId || !data.sig) {
@@ -820,10 +1012,12 @@ export function WebBrowserWorkspace({
       try {
         return await promise;
       } finally {
-        existingRef.current = null;
+        if (existingRef.current === promise) {
+          existingRef.current = null;
+        }
       }
     },
-    [incognitoProxySession, regularProxySession, uaMode]
+    [incognitoProxySession, regularProxySession, uaMode, safeBrowsing]
   );
 
   useEffect(() => {
@@ -853,6 +1047,14 @@ export function WebBrowserWorkspace({
       // Ignore storage quota issues
     }
   }, [shortcuts]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(DOWNLOADS_STORAGE_KEY, JSON.stringify(downloadsList.slice(0, 60)));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [downloadsList]);
 
   useEffect(() => {
     return () => {
@@ -1406,7 +1608,6 @@ export function WebBrowserWorkspace({
           historyIndex: nextIdx,
           loading: true,
           error: null,
-          reloadNonce: t.reloadNonce + 1,
           playerMediaId: null,
           ytState: { ...t.ytState, activeVideo: null },
         };
@@ -1423,6 +1624,10 @@ export function WebBrowserWorkspace({
         }));
         return;
       }
+
+      updateTabInWindow(windowId, tabId, (t) =>
+        t.url === directUrl ? { ...t, reloadNonce: t.reloadNonce + 1 } : t
+      );
 
       if (!isIncognito) {
         setBrowsingHistory((prev) => {
@@ -1493,14 +1698,25 @@ export function WebBrowserWorkspace({
     [windows, selectedEngine, navigateTabToUrl, runSearchInTab]
   );
 
-  // Sync URL, title, and window.open events from proxied pages inside the sandboxed iframe
+  // Sync URL, title, downloads, session recovery, and window.open events from proxied pages inside the sandboxed iframe
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const data = event.data as {
         __m2mBrowser?: boolean;
-        type?: 'loaded' | 'nav' | 'title' | 'open_tab';
+        type?:
+          | 'loaded'
+          | 'nav'
+          | 'title'
+          | 'open_tab'
+          | 'session_refreshed'
+          | 'session_expired'
+          | 'download_file';
         url?: string;
         title?: string;
+        filename?: string;
+        mimeType?: string;
+        sessionId?: string;
+        sig?: string;
       } | null;
       if (!data || data.__m2mBrowser !== true) return;
 
@@ -1516,12 +1732,91 @@ export function WebBrowserWorkspace({
       const ownerWin = windows.find((w) => w.tabs.some((t) => t.id === matchedTabId));
       if (!ownerWin) return;
 
+      if (
+        data.type === 'session_refreshed' &&
+        typeof data.sessionId === 'string' &&
+        typeof data.sig === 'string'
+      ) {
+        const nextInfo: ProxySessionInfo = {
+          sessionId: data.sessionId,
+          sig: data.sig,
+          isIncognito: ownerWin.isIncognito,
+          uaMode,
+        };
+        if (ownerWin.isIncognito) {
+          setIncognitoProxySession(nextInfo);
+        } else {
+          setRegularProxySession(nextInfo);
+        }
+        return;
+      }
+
+      if (data.type === 'session_expired') {
+        void (async () => {
+          try {
+            await ensureProxySession(ownerWin.isIncognito, true);
+            updateTabInWindow(ownerWin.id, matchedTabId, (t) => ({
+              ...t,
+              reloadNonce: t.reloadNonce + 1,
+              loading: true,
+              error: null,
+            }));
+          } catch {
+            // ignore
+          }
+        })();
+        return;
+      }
+
       const safeTitle =
         typeof data.title === 'string' && data.title.trim()
           ? data.title.trim().slice(0, 80)
           : '';
       const nextUrl =
         typeof data.url === 'string' && isSafeHttpUrl(data.url) ? data.url : '';
+
+      if (data.type === 'download_file' && nextUrl) {
+        const activeSess = ownerWin.isIncognito ? incognitoProxySession : regularProxySession;
+        const fname =
+          typeof data.filename === 'string' && data.filename.trim()
+            ? data.filename.trim().slice(0, 120)
+            : nextUrl.split('/').pop()?.split('?')[0] || 'download';
+        const dlHref = `/api/browser/download?${
+          activeSess
+            ? `ctx=${encodeURIComponent(activeSess.sessionId)}&sig=${encodeURIComponent(activeSess.sig)}&`
+            : ''
+        }u=${encodeURIComponent(nextUrl)}&filename=${encodeURIComponent(fname)}`;
+        let host = 'web';
+        try {
+          host = new URL(nextUrl).hostname;
+        } catch {
+          // ignore
+        }
+        setDownloadsList((prev) => [
+          {
+            id: makeUid('dl'),
+            url: nextUrl,
+            filename: fname,
+            downloadUrl: dlHref,
+            mimeType: typeof data.mimeType === 'string' ? data.mimeType : 'file',
+            host,
+            startedAt: Date.now(),
+            status: 'downloaded',
+          },
+          ...prev.filter((d) => d.url !== nextUrl).slice(0, 59),
+        ]);
+        try {
+          const a = document.createElement('a');
+          a.href = dlHref;
+          a.download = fname;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+        } catch {
+          // fallback available in Downloads Drawer
+        }
+        return;
+      }
 
       if (data.type === 'open_tab' && nextUrl) {
         handleOpenNewTab(ownerWin.id, 'web', nextUrl);
@@ -1576,10 +1871,21 @@ export function WebBrowserWorkspace({
 
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [windows, updateTabInWindow, handleOpenNewTab]);
+  }, [
+    windows,
+    uaMode,
+    regularProxySession,
+    incognitoProxySession,
+    ensureProxySession,
+    updateTabInWindow,
+    handleOpenNewTab,
+  ]);
 
   const handleCloseTab = (windowId: string, tabId: string) => {
     delete iframeRefs.current[tabId];
+    for (const k of Object.keys(iframeSrcCacheRef.current)) {
+      if (k.startsWith(`${tabId}:`)) delete iframeSrcCacheRef.current[k];
+    }
     setWindows((prev) =>
       prev.map((w) => {
         if (w.id !== windowId) return w;
@@ -1696,8 +2002,33 @@ export function WebBrowserWorkspace({
     setTabGridFilter('regular');
   };
 
+  const reloadWebTabWithValidSession = useCallback(
+    async (win: BrowserWindowState, tab: BrowserTab) => {
+      updateTabInWindow(win.id, tab.id, (t) => ({
+        ...t,
+        loading: tab.viewMode === 'proxy' || tab.viewMode === 'live',
+        error: null,
+      }));
+      try {
+        await ensureProxySession(win.isIncognito);
+      } catch {
+        // ignore; iframe GET also auto-recovers
+      }
+      updateTabInWindow(win.id, tab.id, (t) => ({
+        ...t,
+        reloadNonce: t.reloadNonce + 1,
+        loading: t.viewMode === 'proxy' || t.viewMode === 'live',
+      }));
+      if (tab.viewMode === 'reader') {
+        void inspectTabReaderData(win.id, tab.id, tab.url);
+      }
+    },
+    [ensureProxySession, inspectTabReaderData, updateTabInWindow]
+  );
+
   const handleToggleUaMode = async (windowId: string, nextUa: 'mobile' | 'desktop') => {
     setUaMode(nextUa);
+    const targetWin = windows.find((w) => w.id === windowId);
     updateWindowState(windowId, (w) => ({
       ...w,
       viewportMode: nextUa === 'mobile' ? 'mobile' : 'desktop',
@@ -1705,15 +2036,24 @@ export function WebBrowserWorkspace({
     const targets = [regularProxySession, incognitoProxySession].filter(
       (s): s is ProxySessionInfo => Boolean(s)
     );
+    let needsRefresh = targets.length === 0;
     await Promise.all(
-      targets.map((s) =>
-        fetch('/api/browser/session', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sessionId: s.sessionId, sig: s.sig, uaMode: nextUa }),
-        }).catch(() => {})
-      )
+      targets.map(async (s) => {
+        try {
+          const resp = await fetch('/api/browser/session', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sessionId: s.sessionId, sig: s.sig, uaMode: nextUa }),
+          });
+          if (!resp.ok) needsRefresh = true;
+        } catch {
+          needsRefresh = true;
+        }
+      })
     );
+    if (needsRefresh && targetWin) {
+      await ensureProxySession(targetWin.isIncognito, true).catch(() => {});
+    }
     setWindows((prev) =>
       prev.map((w) =>
         w.id !== windowId
@@ -1728,6 +2068,126 @@ export function WebBrowserWorkspace({
             }
       )
     );
+  };
+
+  const handleToggleSafeBrowsing = async () => {
+    const nextSafe = !safeBrowsing;
+    setSafeBrowsing(nextSafe);
+    const targets = [regularProxySession, incognitoProxySession].filter(
+      (s): s is ProxySessionInfo => Boolean(s)
+    );
+    await Promise.all(
+      targets.map((s) =>
+        fetch('/api/browser/session', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sessionId: s.sessionId,
+            sig: s.sig,
+            uaMode: s.uaMode,
+            safeMode: nextSafe,
+          }),
+        }).catch(() => {})
+      )
+    );
+  };
+
+  const triggerUniversalDownload = useCallback(
+    (rawUrl: string, isIncognito = false, filenameOverride?: string) => {
+      const normalized = looksLikeDomainOrUrl(rawUrl) || rawUrl.trim();
+      if (!isSafeHttpUrl(normalized)) return;
+      const activeSess = isIncognito ? incognitoProxySession : regularProxySession;
+      let fallbackName = 'm2m_download';
+      let host = 'web';
+      try {
+        const parsed = new URL(normalized);
+        host = parsed.hostname;
+        fallbackName =
+          decodeURIComponent(parsed.pathname.split('/').pop()?.split('?')[0] || '') ||
+          `${parsed.hostname.replace(/\./g, '_')}.html`;
+      } catch {
+        // ignore
+      }
+      const fname = (filenameOverride || fallbackName).slice(0, 120);
+      const dlHref = `/api/browser/download?${
+        activeSess
+          ? `ctx=${encodeURIComponent(activeSess.sessionId)}&sig=${encodeURIComponent(activeSess.sig)}&`
+          : ''
+      }u=${encodeURIComponent(normalized)}&filename=${encodeURIComponent(fname)}`;
+      setDownloadsList((prev) => [
+        {
+          id: makeUid('dl'),
+          url: normalized,
+          filename: fname,
+          downloadUrl: dlHref,
+          mimeType: 'download',
+          host,
+          startedAt: Date.now(),
+          status: 'downloaded',
+        },
+        ...prev.filter((d) => d.url !== normalized).slice(0, 59),
+      ]);
+      try {
+        const a = document.createElement('a');
+        a.href = dlHref;
+        a.download = fname;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      } catch {
+        // user can click directly inside drawer
+      }
+    },
+    [incognitoProxySession, regularProxySession]
+  );
+
+  const loadSiteDataForSession = useCallback(
+    async (isIncognito: boolean) => {
+      setSiteDataTargetIncognito(isIncognito);
+      setSiteDataLoading(true);
+      setSiteDataError(null);
+      try {
+        const sess = await ensureProxySession(isIncognito);
+        const resp = await fetch(
+          `/api/browser/session/data?ctx=${encodeURIComponent(sess.sessionId)}&sig=${encodeURIComponent(sess.sig)}`
+        );
+        const data = (await resp.json()) as SessionDataPayload & { error?: string };
+        if (!resp.ok) {
+          throw new Error(data.error || 'Unable to inspect site data.');
+        }
+        setSiteDataPayload(data);
+      } catch (err) {
+        setSiteDataError(err instanceof Error ? err.message : 'Unable to load cookies and site data.');
+      } finally {
+        setSiteDataLoading(false);
+      }
+    },
+    [ensureProxySession]
+  );
+
+  const clearSiteDataEntry = async (params: {
+    domain?: string;
+    origin?: string;
+    clearCookies?: boolean;
+    clearStorage?: boolean;
+  }) => {
+    const sess = siteDataTargetIncognito ? incognitoProxySession : regularProxySession;
+    if (!sess) return;
+    setSiteDataLoading(true);
+    try {
+      const qs = new URLSearchParams({
+        ctx: sess.sessionId,
+        sig: sess.sig,
+        cookies: params.clearCookies === false ? '0' : '1',
+        storage: params.clearStorage === false ? '0' : '1',
+      });
+      if (params.domain) qs.set('domain', params.domain);
+      if (params.origin) qs.set('origin', params.origin);
+      await fetch(`/api/browser/session/data?${qs.toString()}`, { method: 'DELETE' });
+      await loadSiteDataForSession(siteDataTargetIncognito);
+    } finally {
+      setSiteDataLoading(false);
+    }
   };
 
   const toggleBookmark = (url: string, title: string) => {
@@ -2591,14 +3051,21 @@ export function WebBrowserWorkspace({
       tab.inspected?.embedSuggestion ||
       (tab.url ? clientResolveMedia(tab.url) : null);
     const activeProxySession = win.isIncognito ? incognitoProxySession : regularProxySession;
-    const proxiedSrc =
-      activeProxySession && isSafeHttpUrl(tab.url)
-        ? `/api/browser/p?ctx=${encodeURIComponent(
-            activeProxySession.sessionId
-          )}&sig=${encodeURIComponent(activeProxySession.sig)}&u=${encodeURIComponent(
-            tab.url
-          )}`
-        : '';
+    const uaQueryParam = win.viewportMode === 'desktop' ? 'desktop' : 'mobile';
+    const safeQueryParam = safeBrowsing ? '1' : '0';
+    const srcCacheKey = `${tab.id}:${tab.reloadNonce}:${activeProxySession?.sessionId || 'none'}:${tab.url}:${uaQueryParam}:${safeQueryParam}`;
+    if (activeProxySession && isSafeHttpUrl(tab.url) && !iframeSrcCacheRef.current[srcCacheKey]) {
+      const cacheKeys = Object.keys(iframeSrcCacheRef.current);
+      if (cacheKeys.length > 40) {
+        delete iframeSrcCacheRef.current[cacheKeys[0]];
+      }
+      iframeSrcCacheRef.current[srcCacheKey] = `/api/browser/p?ctx=${encodeURIComponent(
+        activeProxySession.sessionId
+      )}&sig=${encodeURIComponent(activeProxySession.sig)}&ua=${uaQueryParam}&safe=${safeQueryParam}&u=${encodeURIComponent(
+        tab.url
+      )}`;
+    }
+    const proxiedSrc = isSafeHttpUrl(tab.url) ? iframeSrcCacheRef.current[srcCacheKey] || '' : '';
 
     if (tab.kind === 'newtab') {
       return (
@@ -2667,7 +3134,29 @@ export function WebBrowserWorkspace({
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-3 sm:gap-4">
+            <div className="flex flex-wrap items-center justify-end gap-2.5 sm:gap-4">
+              <button
+                type="button"
+                onClick={() => void navigateTabToUrl(win.id, tab.id, GMAIL_INBOX_URL)}
+                className="inline-flex items-center gap-1 hover:underline opacity-90 whitespace-nowrap"
+              >
+                <Mail className="w-3.5 h-3.5 text-red-400" />
+                <span>Gmail</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void navigateTabToUrl(win.id, tab.id, GMAIL_LOGIN_URL)}
+                className="hover:underline opacity-85 whitespace-nowrap"
+              >
+                Gmail Login
+              </button>
+              <button
+                type="button"
+                onClick={() => void navigateTabToUrl(win.id, tab.id, GMAIL_SIGNUP_URL)}
+                className="hover:underline opacity-85 whitespace-nowrap"
+              >
+                Create Gmail ID
+              </button>
               <button
                 type="button"
                 onClick={() => handleOpenNewTab(win.id, 'discover')}
@@ -2693,9 +3182,22 @@ export function WebBrowserWorkspace({
               >
                 <LayoutGrid className="w-4 h-4" />
               </button>
-              <span className="w-7 h-7 rounded-full bg-gradient-to-tr from-blue-600 to-violet-600 text-white text-xs font-bold flex items-center justify-center uppercase shrink-0">
-                {userLabel.slice(0, 1)}
-              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setFocusedWindowId(win.id);
+                  setGmailHubOpen(true);
+                }}
+                title={firebaseUser?.email ? `Gmail / Google Account: ${firebaseUser.email}` : 'Gmail ID Login & Sign Up'}
+                className="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-0.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 transition-colors shrink-0"
+              >
+                <span className="w-6 h-6 rounded-full bg-gradient-to-tr from-blue-600 to-violet-600 text-white text-[11px] font-bold flex items-center justify-center uppercase shrink-0">
+                  {(firebaseUser?.email || userLabel).slice(0, 1)}
+                </span>
+                <span className="text-[11px] font-semibold max-w-[115px] truncate hidden sm:inline">
+                  {firebaseUser?.email ? firebaseUser.email : 'Gmail Sign In'}
+                </span>
+              </button>
             </div>
           </div>
 
@@ -2848,6 +3350,51 @@ export function WebBrowserWorkspace({
                   </p>
                 </div>
               </button>
+            </div>
+
+            {/* Gmail ID Login & Sign Up Quick Strip */}
+            <div className="w-full max-w-lg rounded-2xl border border-white/15 bg-white/10 backdrop-blur-md p-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-8 h-8 rounded-full bg-red-600 text-white flex items-center justify-center shrink-0">
+                  <Mail className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold truncate">
+                    {firebaseUser?.email ? `Signed in: ${firebaseUser.email}` : 'Gmail ID Login & Sign Up'}
+                  </p>
+                  <p className="text-[11px] opacity-80 truncate">
+                    Open Gmail inbox, sign in to your Google account, or create a new Gmail ID
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void navigateTabToUrl(win.id, tab.id, GMAIL_LOGIN_URL)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold whitespace-nowrap"
+                >
+                  <LogIn className="w-3 h-3" />
+                  <span>Gmail Login</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void navigateTabToUrl(win.id, tab.id, GMAIL_SIGNUP_URL)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-[11px] font-semibold whitespace-nowrap"
+                >
+                  <UserPlus className="w-3 h-3" />
+                  <span>Sign Up</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFocusedWindowId(win.id);
+                    setGmailHubOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white text-slate-900 hover:bg-slate-100 text-[11px] font-bold whitespace-nowrap"
+                >
+                  <span>Google ID Hub</span>
+                </button>
+              </div>
             </div>
 
             {/* Circular Shortcuts Row */}
@@ -3481,40 +4028,97 @@ export function WebBrowserWorkspace({
     return (
       /* ACTIVE WEBSITE / MEDIA RENDERING VIEWPORT */
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-slate-100 dark:bg-slate-950">
-        {/* Compact Page Mode Sub-Bar */}
-        <div className="px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800">
-            {(
-              [
-                { id: 'proxy', label: 'In-App Browser' },
-                { id: 'live', label: 'Direct Frame' },
-                { id: 'reader', label: 'Text Mode' },
-              ] as const
-            ).map((mode) => (
+        {/* Compact Page Mode Sub-Bar (1 sleek row on mobile, collapsible extra tools) */}
+        <div className="shrink-0 px-2 sm:px-3 py-1 sm:py-1.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 flex flex-col gap-1.5 text-xs">
+          <div className="flex items-center justify-between gap-1.5 min-w-0">
+            <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 shrink-0">
+              {(
+                [
+                  { id: 'proxy', label: 'Browser', fullLabel: 'In-App Browser' },
+                  { id: 'live', label: 'Direct', fullLabel: 'Direct Frame' },
+                  { id: 'reader', label: 'Text', fullLabel: 'Text Mode' },
+                ] as const
+              ).map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => {
+                    updateTabInWindow(win.id, tab.id, (t) => ({
+                      ...t,
+                      viewMode: mode.id,
+                    }));
+                    if (mode.id === 'reader' && tab.url) {
+                      void inspectTabReaderData(win.id, tab.id, tab.url);
+                    }
+                  }}
+                  className={`px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                    tab.viewMode === mode.id
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  <span className="sm:hidden">{mode.label}</span>
+                  <span className="hidden sm:inline">{mode.fullLabel}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <div className="flex items-center gap-0.5 p-0.5 rounded-md border border-slate-200 dark:border-slate-700 text-[10px] sm:text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => void handleToggleUaMode(win.id, 'mobile')}
+                  className={`px-1.5 sm:px-2 py-0.5 rounded font-medium ${
+                    uaMode === 'mobile' ? 'bg-blue-700 text-white' : ''
+                  }`}
+                >
+                  Mob
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleToggleUaMode(win.id, 'desktop')}
+                  className={`px-1.5 sm:px-2 py-0.5 rounded font-medium ${
+                    uaMode === 'desktop' ? 'bg-blue-700 text-white' : ''
+                  }`}
+                >
+                  Desk
+                </button>
+              </div>
+
+              {isSafeHttpUrl(tab.url) && (
+                <a
+                  href={tab.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Open External in Browser Tab"
+                  className="md:hidden inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[10px] font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  <span>Tab</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+
               <button
-                key={mode.id}
                 type="button"
-                onClick={() => {
-                  updateTabInWindow(win.id, tab.id, (t) => ({
-                    ...t,
-                    viewMode: mode.id,
-                  }));
-                  if (mode.id === 'reader' && tab.url) {
-                    void inspectTabReaderData(win.id, tab.id, tab.url);
-                  }
-                }}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                  tab.viewMode === mode.id
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400'
+                onClick={() => setMobileWebToolsOpen((p) => !p)}
+                aria-label="Toggle webpage tools"
+                className={`md:hidden inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[10px] font-semibold whitespace-nowrap ${
+                  mobileWebToolsOpen
+                    ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
                 }`}
               >
-                {mode.label}
+                <Settings className="w-3 h-3" />
+                <span>Tools</span>
               </button>
-            ))}
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div
+            className={`${
+              mobileWebToolsOpen ? 'flex' : 'hidden md:flex'
+            } flex-wrap items-center gap-1.5 pt-1 md:pt-0 border-t md:border-t-0 border-slate-200 dark:border-slate-800`}
+          >
             {localMediaCandidate && (
               <button
                 type="button"
@@ -3526,28 +4130,7 @@ export function WebBrowserWorkspace({
               </button>
             )}
 
-            <div className="flex items-center gap-0.5 p-0.5 rounded-md border border-slate-200 dark:border-slate-700 text-[11px]">
-              <button
-                type="button"
-                onClick={() => void handleToggleUaMode(win.id, 'mobile')}
-                className={`px-2 py-0.5 rounded font-medium ${
-                  uaMode === 'mobile' ? 'bg-blue-700 text-white' : ''
-                }`}
-              >
-                Mobile
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleToggleUaMode(win.id, 'desktop')}
-                className={`px-2 py-0.5 rounded font-medium ${
-                  uaMode === 'desktop' ? 'bg-blue-700 text-white' : ''
-                }`}
-              >
-                Desktop
-              </button>
-            </div>
-
-            <div className="hidden sm:flex items-center gap-0.5 p-0.5 rounded-md border border-slate-200 dark:border-slate-700">
+            <div className="hidden md:flex items-center gap-0.5 p-0.5 rounded-md border border-slate-200 dark:border-slate-700">
               <button
                 type="button"
                 onClick={() =>
@@ -3590,6 +4173,54 @@ export function WebBrowserWorkspace({
               <option value={115}>115%</option>
             </select>
 
+            <button
+              type="button"
+              onClick={() => void handleToggleSafeBrowsing()}
+              title={safeBrowsing ? 'Fast & Safe Browsing Enabled' : 'Fast & Safe Browsing Paused'}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                safeBrowsing
+                  ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <ShieldCheck className="w-3 h-3" />
+              <span>{safeBrowsing ? 'Safe & Fast' : 'Shield Off'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleOpenBrowserLocation()}
+              title={
+                locationHint ||
+                (locationPermState === 'granted'
+                  ? 'Location Permission Open for Browser & Websites'
+                  : 'Open Location Permission for Websites')
+              }
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                locationPermState === 'granted'
+                  ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <MapPin className="w-3 h-3" />
+              <span>{locationPermState === 'granted' ? 'Location On' : 'Location'}</span>
+            </button>
+
+            {isSafeHttpUrl(tab.url) && (
+              <button
+                type="button"
+                onClick={() => {
+                  triggerUniversalDownload(tab.url, win.isIncognito);
+                  setDownloadsDrawerOpen(true);
+                }}
+                title="Download current file or webpage"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-700 hover:bg-blue-800 text-white text-[11px] font-semibold whitespace-nowrap"
+              >
+                <Download className="w-3 h-3" />
+                <span>Download</span>
+              </button>
+            )}
+
             {isSafeHttpUrl(tab.url) && (
               <a
                 href={tab.url}
@@ -3605,14 +4236,14 @@ export function WebBrowserWorkspace({
         </div>
 
         {tab.error && (
-          <div className="mx-4 mt-3 p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-800 dark:text-amber-300 flex items-center justify-between gap-2">
-            <span>{tab.error}</span>
+          <div className="mx-3 mt-2 p-2.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-800 dark:text-amber-300 flex items-center justify-between gap-2">
+            <span className="truncate">{tab.error}</span>
             {isSafeHttpUrl(tab.url) && (
               <a
                 href={tab.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="font-semibold underline whitespace-nowrap"
+                className="font-semibold underline whitespace-nowrap shrink-0"
               >
                 Open External
               </a>
@@ -3620,54 +4251,109 @@ export function WebBrowserWorkspace({
           </div>
         )}
 
-        {/* Compact Helper Strip for Social & OAuth / Account Login sites */}
+        {/* Slim Dismissible Quick Actions for Login / Shopping / Social sites */}
         {tab.url &&
-          /(?:instagram\.com|facebook\.com|fb\.com|tiktok\.com|accounts\.google\.com)/i.test(
+          !dismissedHelperTabs[tab.id] &&
+          /(?:instagram\.com|facebook\.com|fb\.com|tiktok\.com|flipkart\.com|amazon\.|accounts\.google\.com|mail\.google\.com|gmail\.com)/i.test(
             tab.url
           ) && (
-            <div className="px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/90 text-[11px] text-slate-600 dark:text-slate-300 flex flex-wrap items-center justify-between gap-2">
-              <span>
-                Account / Social View: Use <strong>Mobile / Desktop</strong>,{' '}
-                <strong>Text Mode</strong>, or <strong>Open in Browser Tab</strong> if a site blocks embedded sign-in.
-              </span>
-              <div className="flex items-center gap-1.5">
+            <div className="shrink-0 px-2.5 py-1 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/90 text-[11px] text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0">
+                <span className="font-semibold shrink-0 hidden sm:inline">
+                  {/(?:accounts\.google\.com|mail\.google\.com|gmail\.com)/i.test(tab.url)
+                    ? 'Google Sign-In:'
+                    : 'Login & View Helpers:'}
+                </span>
+                {/(?:accounts\.google\.com|mail\.google\.com|gmail\.com)/i.test(tab.url) && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void navigateTabToUrl(win.id, tab.id, GMAIL_LOGIN_URL)}
+                      className="px-2 py-0.5 rounded bg-blue-700 text-white font-semibold whitespace-nowrap shrink-0"
+                    >
+                      Gmail Login
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void navigateTabToUrl(win.id, tab.id, GMAIL_SIGNUP_URL)}
+                      className="px-2 py-0.5 rounded bg-emerald-700 text-white font-semibold whitespace-nowrap shrink-0"
+                    >
+                      Create Gmail ID
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFocusedWindowId(win.id);
+                        setGmailHubOpen(true);
+                      }}
+                      className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 font-semibold hover:bg-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                    >
+                      Google Sync
+                    </button>
+                  </>
+                )}
                 {tab.url.includes('facebook.com') &&
-                  !tab.url.includes('mbasic.facebook.com') && (
+                  !tab.url.includes('www.facebook.com/login') && (
                     <button
                       type="button"
                       onClick={() =>
                         void navigateTabToUrl(
                           win.id,
                           tab.id,
-                          'https://mbasic.facebook.com/',
+                          'https://www.facebook.com/login/',
                           { forceWebProxy: true }
                         )
                       }
-                      className="px-2 py-0.5 rounded bg-blue-700 text-white font-semibold whitespace-nowrap"
+                      className="px-2 py-0.5 rounded bg-blue-700 text-white font-semibold whitespace-nowrap shrink-0"
                     >
-                      Load Lite Facebook
+                      FB Web Login
                     </button>
                   )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleToggleUaMode(win.id, uaMode === 'mobile' ? 'desktop' : 'mobile')
+                  }
+                  className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 font-semibold hover:bg-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                >
+                  {uaMode === 'mobile' ? 'Switch Desktop View' : 'Switch Mobile View'}
+                </button>
                 {isSafeHttpUrl(tab.url) && (
                   <a
                     href={tab.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 font-semibold hover:bg-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 font-semibold hover:bg-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
                   >
-                    <span>Open in Browser Tab</span>
+                    <span>Open Tab</span>
                     <ExternalLink className="w-3 h-3" />
                   </a>
                 )}
               </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setDismissedHelperTabs((prev) => ({ ...prev, [tab.id]: true }))
+                }
+                aria-label="Hide helper bar"
+                className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
 
-        <div className="flex-1 min-h-0 overflow-auto flex justify-center">
+        <div
+          className={`flex-1 min-h-0 w-full flex justify-center ${
+            tab.viewMode === 'reader' ? 'overflow-y-auto' : 'overflow-hidden'
+          }`}
+        >
           <div
             className={`${
-              win.viewportMode === 'mobile' ? 'w-[410px] max-w-full my-2' : 'w-full'
-            } h-full min-h-[380px] flex flex-col`}
+              win.viewportMode === 'mobile'
+                ? 'w-full md:w-[410px] md:max-w-full md:my-2 md:rounded-xl md:overflow-hidden md:border md:border-slate-700 md:shadow-xl'
+                : 'w-full'
+            } flex-1 min-h-0 h-full flex flex-col`}
           >
             {localMediaCandidate &&
             tab.viewMode === 'proxy' &&
@@ -3675,7 +4361,7 @@ export function WebBrowserWorkspace({
               localMediaCandidate.platform === 'youtube' ||
               localMediaCandidate.platform === 'vimeo' ||
               localMediaCandidate.platform === 'dailymotion') ? (
-              <div className="flex-1 min-h-[380px] bg-black flex flex-col">
+              <div className="flex-1 min-h-[380px] h-full bg-black flex flex-col">
                 {localMediaCandidate.playableInHtmlVideo ? (
                   <video
                     src={localMediaCandidate.embedUrl}
@@ -3697,13 +4383,13 @@ export function WebBrowserWorkspace({
                 )}
               </div>
             ) : tab.viewMode === 'proxy' ? (
-              <div className="flex-1 min-h-[420px] bg-white relative flex flex-col">
+              <div className="flex-1 min-h-[55dvh] md:min-h-[420px] h-full w-full bg-white relative flex flex-col">
                 {proxiedSrc ? (
                   <iframe
                     ref={(el) => {
                       iframeRefs.current[tab.id] = el;
                     }}
-                    key={`${tab.id}-${tab.reloadNonce}-${activeProxySession?.sessionId || 's'}`}
+                    key={`${tab.id}-${tab.reloadNonce}-${win.viewportMode}`}
                     src={proxiedSrc}
                     title={tab.title}
                     onLoad={() =>
@@ -3712,7 +4398,7 @@ export function WebBrowserWorkspace({
                         loading: false,
                       }))
                     }
-                    allow="autoplay; fullscreen; picture-in-picture; encrypted-media; clipboard-write"
+                    allow="geolocation; autoplay; fullscreen; picture-in-picture; encrypted-media; clipboard-write"
                     allowFullScreen
                     sandbox="allow-scripts allow-forms allow-popups allow-modals allow-presentation"
                     referrerPolicy="strict-origin-when-cross-origin"
@@ -3721,7 +4407,7 @@ export function WebBrowserWorkspace({
                         ? 'w-[111.11%] h-[111.11%] scale-90'
                         : win.zoomPct === 115
                           ? 'w-[86.96%] h-[86.96%] scale-[1.15]'
-                          : 'w-full h-full'
+                          : 'w-full h-full flex-1'
                     }`}
                   />
                 ) : (
@@ -3732,7 +4418,7 @@ export function WebBrowserWorkspace({
                 )}
               </div>
             ) : tab.viewMode === 'live' ? (
-              <div className="flex-1 min-h-[420px] bg-white">
+              <div className="flex-1 min-h-[55dvh] md:min-h-[420px] h-full w-full bg-white flex flex-col">
                 <iframe
                   key={`${tab.id}-${tab.reloadNonce}-${tab.url}`}
                   src={tab.url}
@@ -3743,7 +4429,7 @@ export function WebBrowserWorkspace({
                       loading: false,
                     }))
                   }
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+                  allow="geolocation; accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
                   allowFullScreen
                   sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-presentation"
                   referrerPolicy="strict-origin-when-cross-origin"
@@ -3752,7 +4438,7 @@ export function WebBrowserWorkspace({
                       ? 'w-[111.11%] h-[111.11%] scale-90'
                       : win.zoomPct === 115
                         ? 'w-[86.96%] h-[86.96%] scale-[1.15]'
-                        : 'w-full h-full'
+                        : 'w-full h-full flex-1'
                   }`}
                 />
               </div>
@@ -4029,7 +4715,29 @@ export function WebBrowserWorkspace({
 
         {/* NAVIGATION & OMNIBOX BAR (Desktop + Mobile unified responsive bar; hidden in Full Half-Screen) */}
         {!isFullHalfScreen && (
-        <div className={`px-2.5 sm:px-3 py-2 border-b flex items-center gap-1.5 ${winChromeBarBg}`}>
+        <div className={`px-2 sm:px-3 py-1.5 sm:py-2 border-b flex items-center gap-1 sm:gap-1.5 ${winChromeBarBg}`}>
+          {/* Mobile quick Back & Home buttons */}
+          <div className="flex sm:hidden items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              disabled={!canGoBack}
+              onClick={() => {
+                if (!canGoBack) return;
+                const nextIdx = activeTab.historyIndex - 1;
+                const targetUrl = activeTab.historyStack[nextIdx];
+                if (targetUrl) {
+                  void navigateTabToUrl(win.id, activeTab.id, targetUrl, {
+                    pushHistory: false,
+                    targetHistoryIndex: nextIdx,
+                  });
+                }
+              }}
+              aria-label="Back"
+              className="p-1.5 rounded-full hover:bg-white/10 disabled:opacity-30"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+          </div>
           {/* Back / Forward / Reload / Home on Desktop */}
           <div className="hidden sm:flex items-center gap-0.5 shrink-0">
             <button
@@ -4074,14 +4782,7 @@ export function WebBrowserWorkspace({
               type="button"
               onClick={() => {
                 if (activeTab.kind === 'web' && activeTab.url) {
-                  updateTabInWindow(win.id, activeTab.id, (t) => ({
-                    ...t,
-                    reloadNonce: t.reloadNonce + 1,
-                    loading: activeTab.viewMode === 'proxy' || activeTab.viewMode === 'live',
-                  }));
-                  if (activeTab.viewMode === 'reader') {
-                    void inspectTabReaderData(win.id, activeTab.id, activeTab.url);
-                  }
+                  void reloadWebTabWithValidSession(win, activeTab);
                 } else if (activeTab.kind === 'youtube') {
                   if (activeTab.ytState.activeVideo) {
                     updateTabInWindow(win.id, activeTab.id, (t) => ({
@@ -4230,6 +4931,51 @@ export function WebBrowserWorkspace({
                 className="flex-1 min-w-0 bg-transparent px-2 text-xs sm:text-sm focus:outline-none"
               />
 
+              {/* Reload button inside Omnibox on mobile */}
+              {activeTab.kind !== 'newtab' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (activeTab.kind === 'web' && activeTab.url) {
+                      void reloadWebTabWithValidSession(win, activeTab);
+                    } else if (activeTab.kind === 'youtube') {
+                      if (activeTab.ytState.activeVideo) {
+                        updateTabInWindow(win.id, activeTab.id, (t) => ({
+                          ...t,
+                          ytState: { ...t.ytState, embedNonce: t.ytState.embedNonce + 1 },
+                        }));
+                      } else {
+                        void loadYouTubeHomeOrSearch(
+                          win.id,
+                          activeTab.id,
+                          activeTab.ytState.category,
+                          activeTab.ytState.searchDraft
+                        );
+                      }
+                    } else if (activeTab.searchQuery) {
+                      void runSearchInTab(
+                        win.id,
+                        activeTab.id,
+                        activeTab.searchQuery,
+                        activeTab.searchEngine,
+                        activeTab.searchAiMode,
+                        activeTab.kind === 'discover' ? 'discover' : 'search'
+                      );
+                    }
+                  }}
+                  aria-label="Reload page"
+                  className="sm:hidden p-1.5 rounded-full hover:bg-white/10 shrink-0 opacity-85"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${
+                      activeTab.loading || (activeTab.kind === 'youtube' && activeTab.ytState.loading)
+                        ? 'animate-spin'
+                        : ''
+                    }`}
+                  />
+                </button>
+              )}
+
               {/* Voice Mic */}
               <button
                 type="button"
@@ -4295,7 +5041,7 @@ export function WebBrowserWorkspace({
               onClick={() => handleCreateWindow(true)}
               title="New Incognito Window"
               aria-label="New Incognito Window"
-              className={`p-1.5 rounded-full hover:bg-white/10 ${
+              className={`hidden sm:inline-flex p-1.5 rounded-full hover:bg-white/10 ${
                 win.isIncognito ? 'text-violet-400' : ''
               }`}
             >
@@ -4319,6 +5065,38 @@ export function WebBrowserWorkspace({
 
             <button
               type="button"
+              onClick={() => {
+                setFocusedWindowId(win.id);
+                setDownloadsDrawerOpen(true);
+              }}
+              title="Downloads Manager"
+              aria-label="Downloads Manager"
+              className="hidden sm:inline-flex relative p-1.5 rounded-full hover:bg-white/10"
+            >
+              <Download className="w-4 h-4" />
+              {downloadsList.length > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-blue-500 text-white text-[9px] font-bold tabular-nums flex items-center justify-center">
+                  {downloadsList.length > 9 ? '9+' : downloadsList.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setFocusedWindowId(win.id);
+                setSiteDataOpen(true);
+                void loadSiteDataForSession(win.isIncognito);
+              }}
+              title="Cookies & Site Data"
+              aria-label="Cookies & Site Data"
+              className="hidden sm:inline-flex p-1.5 rounded-full hover:bg-white/10"
+            >
+              <Cookie className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
               onClick={() => handleOpenNewTab(win.id, 'player')}
               title="Integrated Video Player"
               aria-label="Integrated Video Player"
@@ -4329,10 +5107,26 @@ export function WebBrowserWorkspace({
 
             <button
               type="button"
+              onClick={() => {
+                setFocusedWindowId(win.id);
+                setGmailHubOpen(true);
+              }}
+              title={firebaseUser?.email ? `Gmail Account: ${firebaseUser.email}` : 'Gmail ID Login & Sign Up'}
+              aria-label="Gmail ID Login and Sign Up"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-red-600/20 hover:bg-red-600/35 border border-red-500/40 text-[11px] font-semibold text-red-200 shrink-0"
+            >
+              <Mail className="w-3.5 h-3.5 text-red-400" />
+              <span className="hidden lg:inline">
+                {firebaseUser?.email ? 'Gmail ID' : 'Gmail Login'}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => void toggleFullscreen()}
               title={isFullscreen ? 'Exit Full Screen' : 'Full Screen'}
               aria-label="Full screen browser"
-              className="md:hidden p-1.5 rounded-full hover:bg-white/10"
+              className="hidden sm:inline-flex md:hidden p-1.5 rounded-full hover:bg-white/10"
             >
               {isFullscreen ? (
                 <Minimize2 className="w-4 h-4" />
@@ -4425,6 +5219,22 @@ export function WebBrowserWorkspace({
             </button>
             <button
               type="button"
+              onClick={() => void navigateTabToUrl(win.id, activeTab.id, GMAIL_INBOX_URL)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded hover:bg-white/10 whitespace-nowrap shrink-0"
+            >
+              <Mail className="w-3 h-3 text-red-400" />
+              <span>Gmail</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void navigateTabToUrl(win.id, activeTab.id, GMAIL_SIGNUP_URL)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded hover:bg-white/10 whitespace-nowrap shrink-0"
+            >
+              <UserPlus className="w-3 h-3 text-emerald-400" />
+              <span>Create Gmail</span>
+            </button>
+            <button
+              type="button"
               onClick={() => handleOpenNewTab(win.id, 'discover')}
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded hover:bg-white/10 whitespace-nowrap shrink-0"
             >
@@ -4494,25 +5304,15 @@ export function WebBrowserWorkspace({
             );
           })}
 
-          {/* FLOATING RELOAD FAB ON MOBILE */}
+          {/* FLOATING RELOAD FAB ON MOBILE (hidden on live web pages so site buttons are never covered) */}
           {!isFullHalfScreen &&
-            (activeTab.kind === 'web' ||
-              activeTab.kind === 'youtube' ||
+            (activeTab.kind === 'youtube' ||
               activeTab.kind === 'search' ||
               activeTab.kind === 'discover') && (
             <button
               type="button"
               onClick={() => {
-                if (activeTab.kind === 'web' && activeTab.url) {
-                  updateTabInWindow(win.id, activeTab.id, (t) => ({
-                    ...t,
-                    reloadNonce: t.reloadNonce + 1,
-                    loading: activeTab.viewMode === 'proxy' || activeTab.viewMode === 'live',
-                  }));
-                  if (activeTab.viewMode === 'reader') {
-                    void inspectTabReaderData(win.id, activeTab.id, activeTab.url);
-                  }
-                } else if (activeTab.kind === 'youtube') {
+                if (activeTab.kind === 'youtube') {
                   if (activeTab.ytState.activeVideo) {
                     updateTabInWindow(win.id, activeTab.id, (t) => ({
                       ...t,
@@ -4551,8 +5351,8 @@ export function WebBrowserWorkspace({
           )}
         </div>
 
-        {/* MOBILE BOTTOM NAVIGATION BAR */}
-        {!isFullHalfScreen && (
+        {/* MOBILE BOTTOM NAVIGATION BAR (hidden during active webpage browsing so phone screen opens full-height) */}
+        {!isFullHalfScreen && activeTab.kind !== 'web' && (
         <div
           className={`md:hidden border-t px-2 py-1.5 grid grid-cols-5 gap-1 text-[10px] font-medium shrink-0 ${winChromeTopBg}`}
         >
@@ -4668,20 +5468,63 @@ export function WebBrowserWorkspace({
             onClick={() => setMenuDrawerOpen(false)}
           />
           <aside className="w-72 max-w-[85vw] h-full bg-[#1a1d26] text-slate-100 border-l border-slate-800 flex flex-col overflow-y-auto shadow-2xl">
-            {/* User Header */}
-            <div className="px-4 py-4 border-b border-slate-800 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-9 h-9 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center shrink-0">
-                  <User className="w-4 h-4 text-slate-300" />
-                </span>
-                <span className="text-sm font-semibold truncate">{userLabel}</span>
+            {/* User & Gmail Account Header */}
+            <div className="px-4 py-4 border-b border-slate-800 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-9 h-9 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center shrink-0">
+                    <User className="w-4 h-4 text-slate-300" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold truncate">{userLabel}</p>
+                    <p className="text-[11px] text-slate-400 truncate">
+                      {firebaseUser?.email || 'Not signed in with Gmail'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMenuDrawerOpen(false)}
+                  className="p-1.5 rounded-lg hover:bg-slate-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetTab = focusedWin.tabs.find((t) => t.id === focusedWin.activeTabId) || focusedWin.tabs[0];
+                    setMenuDrawerOpen(false);
+                    if (targetTab) void navigateTabToUrl(focusedWin.id, targetTab.id, GMAIL_LOGIN_URL);
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-600 text-white font-semibold inline-flex items-center justify-center gap-1"
+                >
+                  <Mail className="w-3.5 h-3.5" />
+                  <span>Gmail Login</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetTab = focusedWin.tabs.find((t) => t.id === focusedWin.activeTabId) || focusedWin.tabs[0];
+                    setMenuDrawerOpen(false);
+                    if (targetTab) void navigateTabToUrl(focusedWin.id, targetTab.id, GMAIL_SIGNUP_URL);
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-slate-200 font-semibold inline-flex items-center justify-center gap-1"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Gmail Sign Up</span>
+                </button>
               </div>
               <button
                 type="button"
-                onClick={() => setMenuDrawerOpen(false)}
-                className="p-1.5 rounded-lg hover:bg-slate-800"
+                onClick={() => {
+                  setMenuDrawerOpen(false);
+                  setGmailHubOpen(true);
+                }}
+                className="w-full px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 text-center"
               >
-                <X className="w-4 h-4" />
+                Manage Gmail &amp; M2M Google Account
               </button>
             </div>
 
@@ -4745,11 +5588,69 @@ export function WebBrowserWorkspace({
               </button>
               <button
                 type="button"
-                onClick={() => handleOpenNewTab(focusedWin.id, 'player')}
+                onClick={() => {
+                  setMenuDrawerOpen(false);
+                  setDownloadsDrawerOpen(true);
+                }}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
+              >
+                <span className="flex items-center gap-3">
+                  <Download className="w-4 h-4 text-blue-400" />
+                  <span>Downloads Manager</span>
+                </span>
+                {downloadsList.length > 0 && (
+                  <span className="text-[11px] font-mono tabular-nums text-blue-400">
+                    {downloadsList.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuDrawerOpen(false);
+                  setSiteDataOpen(true);
+                  void loadSiteDataForSession(focusedWin.isIncognito);
+                }}
                 className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
               >
-                <Download className="w-4 h-4 text-slate-400" />
-                <span>Downloads &amp; Saved Queue</span>
+                <Cookie className="w-4 h-4 text-amber-400" />
+                <span>Cookies &amp; Site Data</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleToggleSafeBrowsing()}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
+              >
+                <span className="flex items-center gap-3">
+                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                  <span>Fast &amp; Safe Browsing</span>
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                    safeBrowsing ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-slate-300'
+                  }`}
+                >
+                  {safeBrowsing ? 'ON' : 'OFF'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleOpenBrowserLocation()}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
+              >
+                <span className="flex items-center gap-3">
+                  <MapPin className="w-4 h-4 text-blue-400" />
+                  <span>Location Permission</span>
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                    locationPermState === 'granted'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-slate-700 text-slate-300'
+                  }`}
+                >
+                  {locationPermState === 'granted' ? 'OPEN' : 'ALLOW'}
+                </span>
               </button>
               <button
                 type="button"
@@ -4757,7 +5658,7 @@ export function WebBrowserWorkspace({
                 className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
               >
                 <FolderOpen className="w-4 h-4 text-slate-400" />
-                <span>Files</span>
+                <span>Files &amp; Media Queue</span>
               </button>
               <button
                 type="button"
@@ -5090,6 +5991,537 @@ export function WebBrowserWorkspace({
               </button>
             </div>
           </form>
+        </div>
+      )}
+      {/* DOWNLOADS MANAGER DRAWER */}
+      {downloadsDrawerOpen && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs">
+          <div className="flex-1" onClick={() => setDownloadsDrawerOpen(false)} />
+          <aside className="w-96 max-w-[92vw] h-full bg-[#141720] text-slate-100 border-l border-slate-800 flex flex-col shadow-2xl">
+            <div className="px-4 py-4 border-b border-slate-800 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Download className="w-4 h-4 text-blue-400" />
+                <h3 className="text-sm font-bold">Downloads</h3>
+                <span className="text-xs font-mono tabular-nums text-slate-400">
+                  ({downloadsList.length})
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {downloadsList.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setDownloadsList([])}
+                    className="px-2 py-1 rounded-lg border border-slate-700 hover:bg-slate-800 text-[11px] text-slate-300"
+                  >
+                    Clear List
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDownloadsDrawerOpen(false)}
+                  aria-label="Close downloads"
+                  className="p-1.5 rounded-lg hover:bg-slate-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!manualDownloadUrl.trim()) return;
+                triggerUniversalDownload(manualDownloadUrl, Boolean(focusedWin?.isIncognito));
+                setManualDownloadUrl('');
+              }}
+              className="p-3 border-b border-slate-800 space-y-2 bg-slate-900/50"
+            >
+              <label className="block text-[11px] font-semibold text-slate-300">
+                Download Any File / PDF / APK / Video / Audio URL
+              </label>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="url"
+                  value={manualDownloadUrl}
+                  onChange={(e) => setManualDownloadUrl(e.target.value)}
+                  placeholder="https://example.com/file.pdf"
+                  className="flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-700 bg-slate-950 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <button
+                  type="submit"
+                  className="px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                >
+                  Save
+                </button>
+              </div>
+            </form>
+
+            <div className="flex-1 overflow-y-auto p-3 space-y-2">
+              {downloadsList.length === 0 ? (
+                <div className="py-12 text-center space-y-2 text-xs text-slate-400">
+                  <FileDown className="w-8 h-8 mx-auto text-slate-600" />
+                  <p className="font-semibold text-slate-300">No browser downloads yet</p>
+                  <p>
+                    Click any download link on a webpage, tap Download in the toolbar, or paste a direct file URL above.
+                  </p>
+                </div>
+              ) : (
+                downloadsList.map((dl) => (
+                  <div
+                    key={dl.id}
+                    className="p-3 rounded-xl border border-slate-800 bg-slate-900/70 space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-white truncate">{dl.filename}</p>
+                        <p className="text-[11px] text-slate-400 truncate mt-0.5">
+                          {dl.host} · {new Date(dl.startedAt).toLocaleTimeString()}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDownloadsList((prev) => prev.filter((item) => item.id !== dl.id))
+                        }
+                        aria-label="Remove download record"
+                        className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-red-400 shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <a
+                        href={dl.downloadUrl}
+                        download={dl.filename}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold whitespace-nowrap"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>Download Again</span>
+                      </a>
+                      {focusedWin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const activeTab =
+                              focusedWin.tabs.find((t) => t.id === focusedWin.activeTabId) ||
+                              focusedWin.tabs[0];
+                            if (activeTab) {
+                              void handleAddMediaUrl(dl.url, focusedWin.id, dl.filename);
+                              setDownloadsDrawerOpen(false);
+                            }
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-[11px] font-medium text-slate-200 whitespace-nowrap"
+                        >
+                          Open in Player
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* COOKIES & SITE DATA MANAGER MODAL */}
+      {siteDataOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+          <div className="w-full max-w-2xl max-h-[85vh] rounded-2xl border border-slate-700 bg-[#141720] text-slate-100 flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-5 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <Cookie className="w-5 h-5 text-amber-400" />
+                <div>
+                  <h3 className="text-sm font-bold">Cookies &amp; Site Data</h3>
+                  <p className="text-[11px] text-slate-400">
+                    Inspect and clear isolated browser cookies, localStorage, and sessionStorage
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void loadSiteDataForSession(false)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${
+                    !siteDataTargetIncognito
+                      ? 'bg-blue-600 text-white'
+                      : 'border border-slate-700 text-slate-300'
+                  }`}
+                >
+                  Regular
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void loadSiteDataForSession(true)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${
+                    siteDataTargetIncognito
+                      ? 'bg-violet-600 text-white'
+                      : 'border border-slate-700 text-slate-300'
+                  }`}
+                >
+                  Incognito
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSiteDataOpen(false)}
+                  aria-label="Close site data modal"
+                  className="p-1.5 rounded-lg hover:bg-slate-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              {siteDataError && (
+                <div className="p-3 rounded-lg border border-red-800 bg-red-950/50 text-xs text-red-200 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{siteDataError}</span>
+                </div>
+              )}
+
+              {siteDataLoading && !siteDataPayload ? (
+                <div className="py-12 flex items-center justify-center gap-2 text-xs text-slate-400">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Loading stored cookies and origin storage...</span>
+                </div>
+              ) : siteDataPayload ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl border border-slate-800 bg-slate-900/60">
+                    <div className="flex flex-wrap items-center gap-4 text-xs">
+                      <span className="font-mono tabular-nums">
+                        <strong className="text-white">{siteDataPayload.cookies.length}</strong> Cookies
+                      </span>
+                      <span className="font-mono tabular-nums">
+                        <strong className="text-white">{siteDataPayload.storage.length}</strong> Site Origins
+                      </span>
+                      <span className="font-mono tabular-nums">
+                        <strong className="text-white">{browsingHistory.length}</strong> History Items
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={siteDataLoading}
+                        onClick={() =>
+                          void clearSiteDataEntry({ clearCookies: true, clearStorage: true })
+                        }
+                        className="px-3 py-1.5 rounded-lg bg-red-700 hover:bg-red-600 text-white text-xs font-semibold whitespace-nowrap disabled:opacity-50"
+                      >
+                        Clear All Cookies &amp; Storage
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBrowsingHistory([])}
+                        className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs font-medium whitespace-nowrap"
+                      >
+                        Clear History
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Site Storage Origins */}
+                  <div className="space-y-2">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                      <Database className="w-3.5 h-3.5" />
+                      <span>Site Storage (localStorage &amp; sessionStorage)</span>
+                    </h4>
+                    {siteDataPayload.storage.length === 0 ? (
+                      <p className="text-xs text-slate-400 p-3 rounded-lg border border-slate-800 bg-slate-900/40">
+                        No persistent site storage recorded in this session yet.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {siteDataPayload.storage.map((st) => (
+                          <div
+                            key={st.origin}
+                            className="p-3 rounded-xl border border-slate-800 bg-slate-900/60 flex items-start justify-between gap-3"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-white truncate">{st.origin}</p>
+                              <p className="text-[11px] text-slate-400 font-mono tabular-nums mt-0.5">
+                                {st.localCount} local keys · {st.sessionCount} session keys
+                              </p>
+                              {st.localKeys.length > 0 && (
+                                <p className="text-[11px] text-slate-400 truncate mt-1">
+                                  Keys: {st.localKeys.slice(0, 6).join(', ')}
+                                </p>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void clearSiteDataEntry({
+                                  origin: st.origin,
+                                  clearCookies: false,
+                                  clearStorage: true,
+                                })
+                              }
+                              className="px-2.5 py-1 rounded-lg border border-slate-700 hover:bg-red-950/60 hover:text-red-300 text-[11px] shrink-0"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Cookies List */}
+                  <div className="space-y-2">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                      <Cookie className="w-3.5 h-3.5" />
+                      <span>Stored Cookies</span>
+                    </h4>
+                    {siteDataPayload.cookies.length === 0 ? (
+                      <p className="text-xs text-slate-400 p-3 rounded-lg border border-slate-800 bg-slate-900/40">
+                        No cookies stored in this session yet. Visit any website to inspect its cookies here.
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {siteDataPayload.cookies.map((ck) => (
+                          <div
+                            key={ck.key}
+                            className="p-2.5 rounded-lg border border-slate-800 bg-slate-900/50 flex items-center justify-between gap-3 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-semibold text-white">{ck.name}</span>
+                                <span className="text-[11px] font-mono text-blue-400">
+                                  {ck.domain}
+                                </span>
+                                {ck.httpOnly && (
+                                  <span className="text-[10px] font-mono text-amber-400">
+                                    HttpOnly
+                                  </span>
+                                )}
+                                {ck.secure && (
+                                  <span className="text-[10px] font-mono text-emerald-400">
+                                    Secure
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] font-mono text-slate-400 truncate mt-0.5">
+                                {ck.valuePreview || '(empty)'}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void clearSiteDataEntry({
+                                  domain: ck.domain,
+                                  clearCookies: true,
+                                  clearStorage: false,
+                                })
+                              }
+                              className="px-2.5 py-1 rounded-lg border border-slate-700 hover:bg-red-950/60 hover:text-red-300 text-[11px] whitespace-nowrap shrink-0"
+                            >
+                              Clear Domain
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* GMAIL ID LOGIN & GOOGLE SIGN UP HUB MODAL */}
+      {gmailHubOpen && focusedWin && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-[#141720] text-slate-100 p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="w-9 h-9 rounded-full bg-red-600 text-white flex items-center justify-center shrink-0">
+                  <Mail className="w-4 h-4" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-bold">Gmail ID Login &amp; Sign Up</h3>
+                  <p className="text-[11px] text-slate-400">
+                    Sign in to Gmail, create a new Gmail ID, or sync your M2M Google account
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGmailHubOpen(false)}
+                aria-label="Close Gmail account hub"
+                className="p-1.5 rounded-lg hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {googleAuthError && (
+              <div className="p-3 rounded-xl border border-red-800 bg-red-950/50 text-xs text-red-200 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{googleAuthError}</span>
+              </div>
+            )}
+
+            {/* M2M App Google Account Section */}
+            <div className="p-3.5 rounded-xl border border-slate-800 bg-slate-900/70 space-y-2.5">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                M2M App Account (Google ID)
+              </p>
+              {firebaseUser ? (
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-white truncate">
+                      {firebaseUser.displayName || 'M2M User'}
+                    </p>
+                    <p className="text-[11px] text-emerald-400 truncate">{firebaseUser.email}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void signOut()}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs text-slate-200 shrink-0"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Sign Out</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    disabled={googleAuthBusy}
+                    onClick={() => void handleM2mGoogleSignIn()}
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-slate-100 text-slate-900 text-xs font-bold disabled:opacity-60"
+                  >
+                    {googleAuthBusy ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <span className="w-4 h-4 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center">
+                        G
+                      </span>
+                    )}
+                    <span>Continue with Google (Gmail ID Login)</span>
+                  </button>
+                  {onOpenAuth && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGmailHubOpen(false);
+                          onOpenAuth('login');
+                        }}
+                        className="px-3 py-2 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs font-semibold"
+                      >
+                        Email Login
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGmailHubOpen(false);
+                          onOpenAuth('signup');
+                        }}
+                        className="px-3 py-2 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs font-semibold"
+                      >
+                        M2M Sign Up
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Web Browser Gmail Actions */}
+            <div className="p-3.5 rounded-xl border border-slate-800 bg-slate-900/70 space-y-2.5">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                Web Browser Gmail &amp; Google Account
+              </p>
+              <div className="grid grid-cols-1 gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const activeTab =
+                      focusedWin.tabs.find((t) => t.id === focusedWin.activeTabId) ||
+                      focusedWin.tabs[0];
+                    setGmailHubOpen(false);
+                    if (activeTab) {
+                      void navigateTabToUrl(focusedWin.id, activeTab.id, GMAIL_LOGIN_URL);
+                    }
+                  }}
+                  className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-600 text-white font-semibold"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <LogIn className="w-4 h-4" />
+                    <span>Sign In to Gmail (In Browser)</span>
+                  </span>
+                  <span className="text-[10px] opacity-85">accounts.google.com</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const activeTab =
+                      focusedWin.tabs.find((t) => t.id === focusedWin.activeTabId) ||
+                      focusedWin.tabs[0];
+                    setGmailHubOpen(false);
+                    if (activeTab) {
+                      void navigateTabToUrl(focusedWin.id, activeTab.id, GMAIL_SIGNUP_URL);
+                    }
+                  }}
+                  className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-semibold"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <UserPlus className="w-4 h-4" />
+                    <span>Create New Gmail ID (Sign Up)</span>
+                  </span>
+                  <span className="text-[10px] opacity-85">Free Google ID</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const activeTab =
+                      focusedWin.tabs.find((t) => t.id === focusedWin.activeTabId) ||
+                      focusedWin.tabs[0];
+                    setGmailHubOpen(false);
+                    if (activeTab) {
+                      void navigateTabToUrl(focusedWin.id, activeTab.id, GMAIL_INBOX_URL);
+                    }
+                  }}
+                  className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-slate-700 hover:bg-slate-800 font-semibold"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Mail className="w-4 h-4 text-red-400" />
+                    <span>Open Gmail Inbox</span>
+                  </span>
+                  <span className="text-[10px] text-slate-400">mail.google.com</span>
+                </button>
+              </div>
+
+              <div className="pt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                <span>If Google security blocks embedded frame:</span>
+                <div className="flex items-center gap-2">
+                  <a
+                    href={GMAIL_LOGIN_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-blue-400 hover:underline font-semibold"
+                  >
+                    <span>Login in Tab</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                  <a
+                    href={GMAIL_SIGNUP_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-emerald-400 hover:underline font-semibold"
+                  >
+                    <span>Sign Up in Tab</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

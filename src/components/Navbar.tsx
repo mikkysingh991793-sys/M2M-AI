@@ -11,7 +11,7 @@ export type AppRoute =
   | { view: 'tool'; toolId: string }
   | { view: 'workspace' }
   | { view: 'dashboard' }
-  | { view: 'billing'; preselectPlan?: 'pro' | 'enterprise'; preselectCycle?: 'monthly' | 'annual' }
+  | { view: 'billing'; preselectPlan?: 'basic' | 'pro' | 'enterprise'; preselectCycle?: 'monthly' | 'annual' }
   | { view: 'admin' }
   | { view: 'privacy' }
   | { view: 'terms' }

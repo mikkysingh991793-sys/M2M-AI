@@ -38,11 +38,18 @@ import {
 } from './server/services/youtubeService.ts';
 import { inspectWebPage } from './server/services/webBrowserService.ts';
 import {
+  checkBrowserProxySession,
+  clearBrowserProxySessionData,
   createBrowserProxySession,
   destroyBrowserProxySession,
+  getBrowserProxySessionData,
+  handleBrowserDownloadRequest,
   handleBrowserProxyRequest,
+  syncBrowserProxyClientCookies,
+  syncBrowserProxyOriginStorage,
   updateBrowserProxySessionUa,
 } from './server/services/browserProxyService.ts';
+import { resolveM2MtubeUrl } from './server/services/m2mtubeService.ts';
 import { runAdvancedBrowserSearch } from './server/services/browserSearchService.ts';
 import {
   validateAiRequest,
@@ -85,7 +92,7 @@ async function bootstrap() {
   // In-App Browser Proxy route must receive raw unparsed request bodies before express.json()
   const browserProxyRateLimiter = createRateLimiter({
     windowMs: 60 * 1000,
-    maxRequests: 400,
+    maxRequests: 2500,
     prefix: 'browser_proxy',
   });
   app.all(
@@ -96,6 +103,9 @@ async function bootstrap() {
       void handleBrowserProxyRequest(req, res);
     }
   );
+  app.get('/api/browser/download', browserProxyRateLimiter, (req, res) => {
+    void handleBrowserDownloadRequest(req, res);
+  });
 
   // JSON body limit allowing high-res compressed camera/photo/PDF uploads while staying bounded
   app.use(express.json({ limit: '25mb' }));
@@ -505,25 +515,32 @@ async function bootstrap() {
     }
   });
 
-  // In-App Browser isolated Cookie Jar session management (Regular vs Incognito)
+  // In-App Browser isolated Cookie Jar session management (Regular vs Incognito + Fast/Safe Browsing)
   app.post('/api/browser/session', aiRateLimiter, (req, res) => {
-    const body = (req.body || {}) as { isIncognito?: unknown; uaMode?: unknown };
+    const body = (req.body || {}) as { isIncognito?: unknown; uaMode?: unknown; safeMode?: unknown };
     const isIncognito = Boolean(body.isIncognito);
     const uaMode = body.uaMode === 'desktop' ? 'desktop' : 'mobile';
-    res.json(createBrowserProxySession(isIncognito, uaMode));
+    const safeMode = body.safeMode === false ? false : true;
+    res.json(createBrowserProxySession(isIncognito, uaMode, safeMode));
   });
 
   app.patch('/api/browser/session', aiRateLimiter, (req, res) => {
-    const body = (req.body || {}) as { sessionId?: unknown; sig?: unknown; uaMode?: unknown };
+    const body = (req.body || {}) as {
+      sessionId?: unknown;
+      sig?: unknown;
+      uaMode?: unknown;
+      safeMode?: unknown;
+    };
     const sessionId = typeof body.sessionId === 'string' ? body.sessionId : '';
     const sig = typeof body.sig === 'string' ? body.sig : '';
     const uaMode = body.uaMode === 'desktop' ? 'desktop' : 'mobile';
-    const ok = updateBrowserProxySessionUa(sessionId, sig, uaMode);
+    const safeMode = typeof body.safeMode === 'boolean' ? body.safeMode : undefined;
+    const ok = updateBrowserProxySessionUa(sessionId, sig, uaMode, safeMode);
     if (!ok) {
       res.status(404).json({ error: 'Browser session not found.' });
       return;
     }
-    res.json({ ok: true, uaMode });
+    res.json({ ok: true, uaMode, safeMode });
   });
 
   app.delete('/api/browser/session', (req, res) => {
@@ -531,6 +548,113 @@ async function bootstrap() {
     const sig = typeof req.query.sig === 'string' ? req.query.sig : '';
     const removed = destroyBrowserProxySession(sessionId, sig);
     res.json({ ok: removed });
+  });
+
+  app.get('/api/browser/session/check', (req, res) => {
+    const sessionId = typeof req.query.ctx === 'string' ? req.query.ctx.trim() : '';
+    const sig = typeof req.query.sig === 'string' ? req.query.sig.trim() : '';
+    res.json({ valid: checkBrowserProxySession(sessionId, sig) });
+  });
+
+  app.get('/api/browser/session/data', (req, res) => {
+    const sessionId = typeof req.query.ctx === 'string' ? req.query.ctx.trim() : '';
+    const sig = typeof req.query.sig === 'string' ? req.query.sig.trim() : '';
+    const data = getBrowserProxySessionData(sessionId, sig);
+    if (!data) {
+      res.status(404).json({ error: 'Browser session not found or expired.' });
+      return;
+    }
+    res.json(data);
+  });
+
+  app.delete('/api/browser/session/data', (req, res) => {
+    const sessionId = typeof req.query.ctx === 'string' ? req.query.ctx.trim() : '';
+    const sig = typeof req.query.sig === 'string' ? req.query.sig.trim() : '';
+    const domain = typeof req.query.domain === 'string' ? req.query.domain.trim() : undefined;
+    const origin = typeof req.query.origin === 'string' ? req.query.origin.trim() : undefined;
+    const clearCookies = req.query.cookies !== '0';
+    const clearStorage = req.query.storage !== '0';
+    const result = clearBrowserProxySessionData(sessionId, sig, {
+      domain,
+      origin,
+      clearCookies,
+      clearStorage,
+    });
+    if (!result) {
+      res.status(404).json({ error: 'Browser session not found or expired.' });
+      return;
+    }
+    res.json({ ok: true, ...result });
+  });
+
+  // M2Mtube Universal Media & Link Resolver (SSRF-hardened)
+  app.post('/api/m2mtube/resolve', aiRateLimiter, async (req, res) => {
+    const body = (req.body || {}) as { url?: unknown };
+    const rawUrl = typeof body.url === 'string' ? body.url.trim() : '';
+    if (!rawUrl || rawUrl.length > 2000) {
+      res.status(400).json({ error: 'Please paste a valid http:// or https:// media or file URL.' });
+      return;
+    }
+    try {
+      const resolved = await resolveM2MtubeUrl(rawUrl);
+      res.json(resolved);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to resolve media link.';
+      res.status(400).json({ error: message });
+    }
+  });
+
+  app.options(['/api/browser/session/cookies', '/api/browser/session/storage'], (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Max-Age', '86400');
+    res.status(204).end();
+  });
+
+  app.post('/api/browser/session/cookies', browserProxyRateLimiter, (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    const body = (req.body || {}) as {
+      ctx?: unknown;
+      sig?: unknown;
+      url?: unknown;
+      cookies?: unknown;
+    };
+    const ctx = typeof body.ctx === 'string' ? body.ctx.trim() : '';
+    const sig = typeof body.sig === 'string' ? body.sig.trim() : '';
+    const url = typeof body.url === 'string' ? body.url.trim() : '';
+    const cookies = Array.isArray(body.cookies) ? body.cookies : [];
+    const ok = syncBrowserProxyClientCookies(ctx, sig, url, cookies);
+    if (!ok) {
+      res.status(401).json({ ok: false, expired: true });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/browser/session/storage', browserProxyRateLimiter, (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    const body = (req.body || {}) as {
+      ctx?: unknown;
+      sig?: unknown;
+      url?: unknown;
+      type?: unknown;
+      data?: unknown;
+    };
+    const ctx = typeof body.ctx === 'string' ? body.ctx.trim() : '';
+    const sig = typeof body.sig === 'string' ? body.sig.trim() : '';
+    const url = typeof body.url === 'string' ? body.url.trim() : '';
+    const storageType = body.type === 'session' ? 'session' : 'local';
+    const data =
+      body.data && typeof body.data === 'object' && !Array.isArray(body.data)
+        ? (body.data as Record<string, unknown>)
+        : {};
+    const ok = syncBrowserProxyOriginStorage(ctx, sig, url, storageType, data);
+    if (!ok) {
+      res.status(401).json({ ok: false, expired: true });
+      return;
+    }
+    res.json({ ok: true });
   });
 
   // Multi-Engine Live Web Search (Google, Bing, Baidu, Yahoo, Yandex, Naver + AI Mode)
@@ -591,6 +715,10 @@ async function bootstrap() {
           paymentReference,
           autopayEnabled,
           autopayMandateRef,
+          couponCode,
+          isFirstTimeUser,
+          useTrial29,
+          nonRefundableAccepted,
         } = validation.data;
         const result = await createCheckoutSession({
           uid: req.user!.uid,
@@ -603,12 +731,20 @@ async function bootstrap() {
           paymentReference,
           autopayEnabled,
           autopayMandateRef,
+          couponCode,
+          isFirstTimeUser,
+          useTrial29,
+          nonRefundableAccepted,
           appUrl,
         });
         res.json(result);
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Unable to start checkout.';
-        res.status(500).json({ error: message });
+        const status =
+          message.includes('M2Mfamily99') || message.includes('Coupon') || message.includes('₹29')
+            ? 400
+            : 500;
+        res.status(status).json({ error: message });
       }
     }
   );

@@ -19,7 +19,10 @@ interface BrowserProxySession {
   id: string;
   isIncognito: boolean;
   uaMode: BrowserUserAgentMode;
+  safeMode: boolean;
   cookies: Map<string, StoredCookie>;
+  originStorage: Map<string, Record<string, string>>;
+  sessionStorageMap: Map<string, Record<string, string>>;
   createdAt: number;
   lastUsedAt: number;
 }
@@ -31,8 +34,10 @@ const SESSION_SECRET =
 
 const sessions = new Map<string, BrowserProxySession>();
 const MAX_SESSIONS = 200;
-const MAX_COOKIES_PER_SESSION = 250;
-const SESSION_TTL_MS = 2 * 60 * 60 * 1000;
+const MAX_COOKIES_PER_SESSION = 300;
+const MAX_ORIGINS_PER_SESSION = 40;
+const MAX_STORAGE_BYTES_PER_ORIGIN = 64 * 1024;
+const SESSION_TTL_MS = 4 * 60 * 60 * 1000;
 const MAX_PROXY_RESPONSE_BYTES = 8 * 1024 * 1024;
 
 const DESKTOP_UA =
@@ -78,8 +83,9 @@ function pruneExpiredSessions(): void {
 
 export function createBrowserProxySession(
   isIncognito: boolean,
-  uaMode: BrowserUserAgentMode = 'mobile'
-): { sessionId: string; sig: string; isIncognito: boolean; uaMode: BrowserUserAgentMode } {
+  uaMode: BrowserUserAgentMode = 'mobile',
+  safeMode = true
+): { sessionId: string; sig: string; isIncognito: boolean; uaMode: BrowserUserAgentMode; safeMode: boolean } {
   pruneExpiredSessions();
   const id = crypto.randomBytes(16).toString('hex');
   const now = Date.now();
@@ -87,7 +93,10 @@ export function createBrowserProxySession(
     id,
     isIncognito,
     uaMode,
+    safeMode,
     cookies: new Map(),
+    originStorage: new Map(),
+    sessionStorageMap: new Map(),
     createdAt: now,
     lastUsedAt: now,
   });
@@ -96,18 +105,27 @@ export function createBrowserProxySession(
     sig: signSessionId(id),
     isIncognito,
     uaMode,
+    safeMode,
   };
+}
+
+export function checkBrowserProxySession(sessionId: string, sig: string): boolean {
+  return getOrValidateSession(sessionId, sig) !== null;
 }
 
 export function updateBrowserProxySessionUa(
   sessionId: string,
   sig: string,
-  uaMode: BrowserUserAgentMode
+  uaMode: BrowserUserAgentMode,
+  safeMode?: boolean
 ): boolean {
   if (!verifySessionSignature(sessionId, sig)) return false;
   const sess = sessions.get(sessionId);
   if (!sess) return false;
   sess.uaMode = uaMode;
+  if (typeof safeMode === 'boolean') {
+    sess.safeMode = safeMode;
+  }
   sess.lastUsedAt = Date.now();
   return true;
 }
@@ -116,6 +134,142 @@ export function destroyBrowserProxySession(sessionId: string, sig: string): bool
   if (!verifySessionSignature(sessionId, sig)) return false;
   const existed = sessions.delete(sessionId);
   return existed;
+}
+
+export interface SessionCookieSummary {
+  key: string;
+  name: string;
+  domain: string;
+  path: string;
+  secure: boolean;
+  httpOnly: boolean;
+  valuePreview: string;
+  expiresAt: number | null;
+}
+
+export interface SessionStorageOriginSummary {
+  origin: string;
+  localKeys: string[];
+  sessionKeys: string[];
+  localCount: number;
+  sessionCount: number;
+}
+
+export function getBrowserProxySessionData(
+  sessionId: string,
+  sig: string
+): {
+  isIncognito: boolean;
+  uaMode: BrowserUserAgentMode;
+  safeMode: boolean;
+  cookies: SessionCookieSummary[];
+  storage: SessionStorageOriginSummary[];
+} | null {
+  const sess = getOrValidateSession(sessionId, sig);
+  if (!sess) return null;
+
+  const cookies: SessionCookieSummary[] = [];
+  const now = Date.now();
+  for (const [key, cookie] of sess.cookies.entries()) {
+    if (cookie.expiresAt !== null && cookie.expiresAt <= now) {
+      sess.cookies.delete(key);
+      continue;
+    }
+    const val = cookie.value || '';
+    const valuePreview =
+      cookie.httpOnly
+        ? `Protected (${val.length} chars)`
+        : val.length > 28
+          ? `${val.slice(0, 24)}…`
+          : val;
+    cookies.push({
+      key,
+      name: cookie.name,
+      domain: cookie.domain,
+      path: cookie.path,
+      secure: cookie.secure,
+      httpOnly: cookie.httpOnly,
+      valuePreview,
+      expiresAt: cookie.expiresAt,
+    });
+  }
+
+  const origins = new Set<string>([
+    ...sess.originStorage.keys(),
+    ...sess.sessionStorageMap.keys(),
+  ]);
+  const storage: SessionStorageOriginSummary[] = Array.from(origins).map((origin) => {
+    const localObj = sess.originStorage.get(origin) || {};
+    const sessObj = sess.sessionStorageMap.get(origin) || {};
+    const localKeys = Object.keys(localObj);
+    const sessionKeys = Object.keys(sessObj);
+    return {
+      origin,
+      localKeys: localKeys.slice(0, 40),
+      sessionKeys: sessionKeys.slice(0, 40),
+      localCount: localKeys.length,
+      sessionCount: sessionKeys.length,
+    };
+  });
+
+  return {
+    isIncognito: sess.isIncognito,
+    uaMode: sess.uaMode,
+    safeMode: sess.safeMode,
+    cookies,
+    storage,
+  };
+}
+
+export function clearBrowserProxySessionData(
+  sessionId: string,
+  sig: string,
+  options: {
+    domain?: string;
+    origin?: string;
+    clearCookies?: boolean;
+    clearStorage?: boolean;
+  }
+): { clearedCookies: number; clearedOrigins: number } | null {
+  const sess = getOrValidateSession(sessionId, sig);
+  if (!sess) return null;
+
+  let clearedCookies = 0;
+  let clearedOrigins = 0;
+
+  if (options.clearCookies) {
+    if (options.domain) {
+      const targetDom = options.domain.trim().toLowerCase();
+      for (const [key, cookie] of sess.cookies.entries()) {
+        if (domainMatches(targetDom, cookie.domain, cookie.hostOnly) || cookie.domain === targetDom) {
+          sess.cookies.delete(key);
+          clearedCookies++;
+        }
+      }
+    } else {
+      clearedCookies = sess.cookies.size;
+      sess.cookies.clear();
+    }
+  }
+
+  if (options.clearStorage) {
+    if (options.origin) {
+      const targetOrigin = options.origin.trim();
+      const deletedLocal = sess.originStorage.delete(targetOrigin);
+      const deletedSess = sess.sessionStorageMap.delete(targetOrigin);
+      if (deletedLocal || deletedSess) clearedOrigins = 1;
+    } else {
+      const origins = new Set<string>([
+        ...sess.originStorage.keys(),
+        ...sess.sessionStorageMap.keys(),
+      ]);
+      clearedOrigins = origins.size;
+      sess.originStorage.clear();
+      sess.sessionStorageMap.clear();
+    }
+  }
+
+  return { clearedCookies, clearedOrigins };
 }
 
 function getOrValidateSession(sessionId: string, sig: string): BrowserProxySession | null {
@@ -147,6 +301,111 @@ function isReasonableCookieDomain(requestHost: string, attrDomain: string): bool
   const cleanAttr = attrDomain.toLowerCase().replace(/^\.+/, '');
   if (!cleanAttr || !cleanAttr.includes('.')) return false;
   return cleanReq === cleanAttr || cleanReq.endsWith(`.${cleanAttr}`);
+}
+
+function mergeClientCookieEntries(
+  sess: BrowserProxySession,
+  targetUrl: URL,
+  entries: Array<{ name?: unknown; value?: unknown; remove?: unknown }>
+): void {
+  const reqHost = targetUrl.hostname.toLowerCase();
+  const isHttps = targetUrl.protocol === 'https:';
+  for (const item of entries.slice(0, 60)) {
+    const name = typeof item.name === 'string' ? item.name.trim() : '';
+    if (!name || name.length > 180 || /[;=\s]/.test(name)) continue;
+    const remove = Boolean(item.remove);
+    if (remove) {
+      for (const [key, stored] of sess.cookies.entries()) {
+        if (stored.name === name && !stored.httpOnly && domainMatches(reqHost, stored.domain, stored.hostOnly)) {
+          sess.cookies.delete(key);
+        }
+      }
+      continue;
+    }
+    const value = typeof item.value === 'string' ? item.value : '';
+    if (value.length > 4096) continue;
+    // Update existing matching non-HttpOnly cookie entry if present, otherwise store host-level cookie
+    let updatedExisting = false;
+    for (const stored of sess.cookies.values()) {
+      if (stored.name === name && !stored.httpOnly && domainMatches(reqHost, stored.domain, stored.hostOnly)) {
+        stored.value = value;
+        updatedExisting = true;
+      }
+    }
+    if (!updatedExisting) {
+      const key = `${reqHost}|/|${name}`;
+      if (sess.cookies.size >= MAX_COOKIES_PER_SESSION && !sess.cookies.has(key)) {
+        const firstKey = sess.cookies.keys().next().value;
+        if (firstKey) sess.cookies.delete(firstKey);
+      }
+      sess.cookies.set(key, {
+        name,
+        value,
+        domain: reqHost,
+        hostOnly: true,
+        path: '/',
+        secure: isHttps,
+        httpOnly: false,
+        expiresAt: null,
+      });
+    }
+  }
+}
+
+export function syncBrowserProxyClientCookies(
+  sessionId: string,
+  sig: string,
+  targetUrlStr: string,
+  entries: Array<{ name?: unknown; value?: unknown; remove?: unknown }>
+): boolean {
+  const sess = getOrValidateSession(sessionId, sig);
+  if (!sess) return false;
+  try {
+    const parsed = new URL(targetUrlStr);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    mergeClientCookieEntries(sess, parsed, entries);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function syncBrowserProxyOriginStorage(
+  sessionId: string,
+  sig: string,
+  targetUrlStr: string,
+  storageType: 'local' | 'session',
+  rawData: Record<string, unknown>
+): boolean {
+  const sess = getOrValidateSession(sessionId, sig);
+  if (!sess) return false;
+  try {
+    const parsed = new URL(targetUrlStr);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const origin = parsed.origin;
+    const targetMap = storageType === 'session' ? sess.sessionStorageMap : sess.originStorage;
+    const sanitized: Record<string, string> = {};
+    let totalBytes = 0;
+    let count = 0;
+    for (const [k, v] of Object.entries(rawData)) {
+      if (count >= 80) break;
+      if (typeof k !== 'string' || !k || k.length > 256) continue;
+      const strVal = typeof v === 'string' ? v : String(v ?? '');
+      if (strVal.length > 16384) continue;
+      if (totalBytes + k.length + strVal.length > MAX_STORAGE_BYTES_PER_ORIGIN) break;
+      sanitized[k] = strVal;
+      totalBytes += k.length + strVal.length;
+      count++;
+    }
+    if (targetMap.size >= MAX_ORIGINS_PER_SESSION && !targetMap.has(origin)) {
+      const oldestOrigin = targetMap.keys().next().value;
+      if (oldestOrigin) targetMap.delete(oldestOrigin);
+    }
+    targetMap.set(origin, sanitized);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function parseAndStoreSetCookies(
@@ -213,6 +472,16 @@ function parseAndStoreSetCookies(
 
     if (expiresAt !== null && expiresAt <= now) {
       sess.cookies.delete(key);
+      // Clear shadowed host/parent entries for the same cookie name & path so stale values don't linger
+      for (const [existingKey, existing] of sess.cookies.entries()) {
+        if (
+          existing.name === name &&
+          existing.path === cookiePath &&
+          domainMatches(reqHost, existing.domain, existing.hostOnly)
+        ) {
+          sess.cookies.delete(existingKey);
+        }
+      }
       continue;
     }
 
@@ -314,17 +583,21 @@ function rewriteCssText(css: string, baseUrl: string, sessionId: string, sig: st
 }
 
 function rewriteJavaScriptText(js: string): string {
-  if (!js || js.length > 3 * 1024 * 1024) return js;
+  if (!js || js.length > MAX_PROXY_RESPONSE_BYTES) return js;
   let out = js;
-  // Normalize explicit window/self/globalThis .top/.parent .location and .location reads/writes
+  // Normalize window/document/top/parent .location reads/writes to virtual __m2mLoc (zero quotes so string literals stay intact)
   out = out.replace(
-    /(?<![.$\w?])(?:(?:window|self|globalThis)\.)?(window|document|self|globalThis|top|parent)\.location\b/g,
+    /(?<![.$\w?])(?:(?:window|self|globalThis)\.)?(window|document|top|parent)\.location\b/g,
     'window.__m2mLoc'
   );
-  // Safeguard standalone `location.<prop>` against opaque `"null"` iframe origins without breaking local parameters
+  // Safeguard self/globalThis/standalone `location.<prop>` cleanly in both Window & Worker scopes without inserting quotes
+  out = out.replace(
+    /(?<![.$\w?])(?:(?:self|globalThis)\.)location\.(href|origin|pathname|search|hash|host|hostname|port|protocol|assign|replace|reload)\b/g,
+    '(typeof window!=typeof void 0&&window.__m2mLocOr?window.__m2mLocOr(location):location).$1'
+  );
   out = out.replace(
     /(?<![.$\w?])location\.(href|origin|pathname|search|hash|host|hostname|port|protocol|assign|replace|reload)\b/g,
-    '(window.__m2mLocOr(typeof location!=="undefined"?location:null)).$1'
+    '(typeof window!=typeof void 0&&window.__m2mLocOr?window.__m2mLocOr(typeof location==typeof void 0?null:location):location).$1'
   );
   return out;
 }
@@ -359,12 +632,18 @@ function buildRuntimeShimScript(params: {
   sig: string;
   finalUrl: string;
   nonHttpOnlyCookies: Array<[string, string]>;
+  localStorageData: Record<string, string>;
+  sessionStorageData: Record<string, string>;
+  sessionRefreshed?: { sessionId: string; sig: string } | null;
 }): string {
   const cfg = safeInlineJson({
     ctx: params.sessionId,
     sig: params.sig,
     baseUrl: params.finalUrl,
     cookies: params.nonHttpOnlyCookies,
+    localStorageData: params.localStorageData,
+    sessionStorageData: params.sessionStorageData,
+    sessionRefreshed: params.sessionRefreshed || null,
   });
 
   return `<script data-m2m-shim="1">
@@ -375,6 +654,9 @@ function buildRuntimeShimScript(params: {
 
   var NativeURL = window.URL;
   var NativeLocation = window.location;
+  var NativeParent = window.parent;
+  var NativeFetch = typeof window.fetch === "function" ? window.fetch.bind(window) : null;
+  var NativeSendBeacon = navigator && typeof navigator.sendBeacon === "function" ? navigator.sendBeacon.bind(navigator) : null;
   var NativeLocAssign =
     NativeLocation && typeof NativeLocation.assign === "function"
       ? NativeLocation.assign.bind(NativeLocation)
@@ -442,16 +724,35 @@ function buildRuntimeShimScript(params: {
 
   function notifyParent(payload) {
     try {
-      if (window.parent && window.parent !== window) {
-        window.parent.postMessage(Object.assign({ __m2mBrowser: true }, payload), "*");
+      if (NativeParent && NativeParent !== window) {
+        NativeParent.postMessage(Object.assign({ __m2mBrowser: true }, payload), "*");
       }
     } catch (e) {}
   }
 
-  // Virtual target Location & Origin shims so Google Sign-In & Instagram Comet routers read real domain/pathnames
+  if (CFG.sessionRefreshed && CFG.sessionRefreshed.sessionId && CFG.sessionRefreshed.sig) {
+    notifyParent({
+      type: "session_refreshed",
+      sessionId: CFG.sessionRefreshed.sessionId,
+      sig: CFG.sessionRefreshed.sig,
+      url: BASE_URL
+    });
+  }
+
+  function flushAllBeforeNav() {
+    try { flushClientCookies(true); } catch (_e) {}
+    try {
+      if (typeof storageFlushers !== "undefined" && Array.isArray(storageFlushers)) {
+        storageFlushers.forEach(function(fn) { try { fn(true); } catch (_) {} });
+      }
+    } catch (_e2) {}
+  }
+
+  // Virtual target Location & Origin shims so Google Sign-In, Meta & shopping routers read real domain/pathnames
   function navigateProxied(nextUrl) {
     var proxied = toProxy(String(nextUrl || ""));
     if (!proxied) return;
+    flushAllBeforeNav();
     var nextAbs = unwrapProxyBase(proxied) || toAbs(String(nextUrl || ""));
     if (nextAbs) {
       BASE_URL = nextAbs;
@@ -502,7 +803,10 @@ function buildRuntimeShimScript(params: {
       ancestorOrigins: { length: 0, item: function() { return null; }, contains: function() { return false; } },
       assign: function(u) { navigateProxied(u); },
       replace: function(u) { navigateProxied(u); },
-      reload: function() { NativeLocAssign(PROXY_BASE + encodeURIComponent(BASE_URL)); },
+      reload: function() {
+        flushAllBeforeNav();
+        NativeLocAssign(PROXY_BASE + encodeURIComponent(BASE_URL));
+      },
       toString: function() { return BASE_URL; },
       valueOf: function() { return BASE_URL; }
     };
@@ -528,6 +832,25 @@ function buildRuntimeShimScript(params: {
   } catch (e) {}
 
   try {
+    Object.defineProperty(window, "frameElement", {
+      configurable: true,
+      get: function() { return null; }
+    });
+    Object.defineProperty(window, "top", {
+      configurable: true,
+      get: function() { return window; }
+    });
+    Object.defineProperty(window, "parent", {
+      configurable: true,
+      get: function() { return window; }
+    });
+    Object.defineProperty(window, "self", {
+      configurable: true,
+      get: function() { return window; }
+    });
+  } catch (e) {}
+
+  try {
     Object.defineProperty(window, "origin", {
       configurable: true,
       get: function() { try { return new NativeURL(BASE_URL).origin; } catch (_) { return "null"; } }
@@ -546,6 +869,10 @@ function buildRuntimeShimScript(params: {
       get: function() { return BASE_URL; }
     });
     Object.defineProperty(document, "documentURI", {
+      configurable: true,
+      get: function() { return BASE_URL; }
+    });
+    Object.defineProperty(document, "baseURI", {
       configurable: true,
       get: function() { return BASE_URL; }
     });
@@ -608,25 +935,110 @@ function buildRuntimeShimScript(params: {
     }
   } catch (e) {}
 
-  // Safe in-memory Storage polyfill so opaque sandbox iframes never crash on SecurityError
-  function createMemStorage() {
+  // Persistent origin-isolated Storage synced to backend session so tokens survive page navigations inside opaque sandbox
+  var storageFlushers = [];
+  function createSyncedStorage(storageType, initialData) {
     var store = Object.create(null);
-    return {
+    if (initialData && typeof initialData === "object") {
+      Object.keys(initialData).forEach(function(k) {
+        if (typeof initialData[k] === "string") store[k] = initialData[k];
+      });
+    }
+    var timer = null;
+    function flushNow(useBeacon) {
+      if (timer) { clearTimeout(timer); timer = null; }
+      var snapshot = {};
+      Object.keys(store).forEach(function(k) { snapshot[k] = store[k]; });
+      var payload = JSON.stringify({
+        ctx: CFG.ctx,
+        sig: CFG.sig,
+        url: BASE_URL,
+        type: storageType,
+        data: snapshot
+      });
+      if (useBeacon && NativeSendBeacon) {
+        try {
+          NativeSendBeacon("/api/browser/session/storage", new Blob([payload], { type: "application/json" }));
+          return;
+        } catch (_bErr) {}
+      }
+      if (NativeFetch) {
+        try {
+          NativeFetch("/api/browser/session/storage", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: payload,
+            keepalive: true
+          }).catch(function() {});
+        } catch (_fErr) {}
+      }
+    }
+    storageFlushers.push(flushNow);
+    function scheduleFlush() {
+      if (timer) return;
+      timer = setTimeout(function() { flushNow(false); }, 60);
+    }
+    var api = {
       get length() { return Object.keys(store).length; },
-      key: function(i) { return Object.keys(store)[i] || null; },
+      key: function(i) { var ks = Object.keys(store); return i >= 0 && i < ks.length ? ks[i] : null; },
       getItem: function(k) { return Object.prototype.hasOwnProperty.call(store, String(k)) ? store[String(k)] : null; },
-      setItem: function(k, v) { store[String(k)] = String(v); },
-      removeItem: function(k) { delete store[String(k)]; },
-      clear: function() { store = Object.create(null); }
+      setItem: function(k, v) { store[String(k)] = String(v); scheduleFlush(); },
+      removeItem: function(k) { delete store[String(k)]; scheduleFlush(); },
+      clear: function() { store = Object.create(null); scheduleFlush(); }
     };
+    if (typeof Proxy === "function") {
+      try {
+        return new Proxy(api, {
+          get: function(target, prop) {
+            if (prop in target) return target[prop];
+            if (typeof prop === "string" && Object.prototype.hasOwnProperty.call(store, prop)) return store[prop];
+            return undefined;
+          },
+          set: function(target, prop, val) {
+            if (typeof prop === "string" && !(prop in target)) {
+              store[prop] = String(val);
+              scheduleFlush();
+              return true;
+            }
+            return false;
+          },
+          deleteProperty: function(_target, prop) {
+            if (typeof prop === "string") {
+              delete store[prop];
+              scheduleFlush();
+            }
+            return true;
+          },
+          ownKeys: function() { return Object.keys(store); },
+          getOwnPropertyDescriptor: function(target, prop) {
+            if (typeof prop === "string" && Object.prototype.hasOwnProperty.call(store, prop)) {
+              return { enumerable: true, configurable: true, value: store[prop] };
+            }
+            return Object.getOwnPropertyDescriptor(target, prop);
+          }
+        });
+      } catch (_pErr) {}
+    }
+    return api;
   }
+
   try {
     var testLs = window.localStorage;
     testLs.setItem("__m2m_test", "1");
     testLs.removeItem("__m2m_test");
   } catch (e) {
-    try { Object.defineProperty(window, "localStorage", { value: createMemStorage(), configurable: true }); } catch (_) {}
-    try { Object.defineProperty(window, "sessionStorage", { value: createMemStorage(), configurable: true }); } catch (_) {}
+    try {
+      Object.defineProperty(window, "localStorage", {
+        value: createSyncedStorage("local", CFG.localStorageData),
+        configurable: true
+      });
+    } catch (_) {}
+    try {
+      Object.defineProperty(window, "sessionStorage", {
+        value: createSyncedStorage("session", CFG.sessionStorageData),
+        configurable: true
+      });
+    } catch (_) {}
   }
 
   // Safe IndexedDB, CacheStorage, BroadcastChannel & ServiceWorker shims on opaque origins
@@ -686,7 +1098,7 @@ function buildRuntimeShimScript(params: {
     }
   } catch (e) {}
 
-  // Safe CacheStorage, Web Locks, Integrity & Worker shims for sandboxed frames (e.g. Instagram / Meta login SPAs)
+  // Safe CacheStorage, Web Locks, Integrity, crossOrigin & Worker shims for sandboxed frames (e.g. Instagram / Meta / Google login SPAs)
   try {
     var fakeCaches = {
       open: function() {
@@ -733,20 +1145,24 @@ function buildRuntimeShimScript(params: {
   } catch (e) {}
 
   try {
-    if (window.HTMLScriptElement && window.HTMLScriptElement.prototype) {
-      Object.defineProperty(window.HTMLScriptElement.prototype, "integrity", {
-        configurable: true,
-        get: function() { return ""; },
-        set: function() {}
-      });
-    }
-    if (window.HTMLLinkElement && window.HTMLLinkElement.prototype) {
-      Object.defineProperty(window.HTMLLinkElement.prototype, "integrity", {
-        configurable: true,
-        get: function() { return ""; },
-        set: function() {}
-      });
-    }
+    [window.HTMLScriptElement, window.HTMLLinkElement].forEach(function(Ctor) {
+      if (Ctor && Ctor.prototype) {
+        Object.defineProperty(Ctor.prototype, "integrity", {
+          configurable: true,
+          get: function() { return ""; },
+          set: function() {}
+        });
+      }
+    });
+    [window.HTMLScriptElement, window.HTMLLinkElement, window.HTMLImageElement, window.HTMLMediaElement].forEach(function(Ctor) {
+      if (Ctor && Ctor.prototype) {
+        Object.defineProperty(Ctor.prototype, "crossOrigin", {
+          configurable: true,
+          get: function() { return null; },
+          set: function() {}
+        });
+      }
+    });
   } catch (e) {}
 
   try {
@@ -771,12 +1187,61 @@ function buildRuntimeShimScript(params: {
     }
   } catch (e) {}
 
-  // Safe document.cookie polyfill seeded with non-HttpOnly cookies from server jar
+  // Live document.cookie polyfill seeded from server jar + bidirectional sync back to server jar
   try {
     var _ckCheck = document.cookie;
     void _ckCheck;
   } catch (e) {}
   var cookieMap = Object.create(null);
+  var pendingCookieOps = Object.create(null);
+  var cookieFlushTimer = null;
+
+  function flushClientCookies(useBeacon) {
+    if (cookieFlushTimer) { clearTimeout(cookieFlushTimer); cookieFlushTimer = null; }
+    var keys = Object.keys(pendingCookieOps);
+    if (keys.length === 0) return;
+    var batch = keys.map(function(k) { return pendingCookieOps[k]; });
+    pendingCookieOps = Object.create(null);
+    var bodyStr = JSON.stringify({
+      ctx: CFG.ctx,
+      sig: CFG.sig,
+      url: BASE_URL,
+      cookies: batch
+    });
+    if (useBeacon && NativeSendBeacon) {
+      try {
+        NativeSendBeacon("/api/browser/session/cookies", new Blob([bodyStr], { type: "application/json" }));
+        return;
+      } catch (_bcErr) {}
+    }
+    if (NativeFetch) {
+      try {
+        NativeFetch("/api/browser/session/cookies", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: bodyStr,
+          keepalive: true
+        }).catch(function() {});
+      } catch (_fcErr) {}
+    }
+  }
+
+  function scheduleCookieFlush() {
+    if (cookieFlushTimer) return;
+    cookieFlushTimer = setTimeout(function() { flushClientCookies(false); }, 40);
+  }
+
+  function getPendingCookieHeaderValue() {
+    var keys = Object.keys(pendingCookieOps);
+    if (keys.length === 0) return "";
+    try {
+      var list = keys.map(function(k) { return pendingCookieOps[k]; });
+      return JSON.stringify(list);
+    } catch (_) {
+      return "";
+    }
+  }
+
   function syncCookiesFromHeader(rawJson) {
     if (!rawJson) return;
     try {
@@ -788,6 +1253,7 @@ function buildRuntimeShimScript(params: {
       }
     } catch (_e) {}
   }
+
   try {
     if (Array.isArray(CFG.cookies)) {
       CFG.cookies.forEach(function(pair) {
@@ -800,54 +1266,139 @@ function buildRuntimeShimScript(params: {
         return Object.keys(cookieMap).map(function(k) { return k + "=" + cookieMap[k]; }).join("; ");
       },
       set: function(str) {
-        var first = String(str || "").split(";")[0];
+        var parts = String(str || "").split(";");
+        var first = parts.shift() || "";
         var idx = first.indexOf("=");
-        if (idx > 0) {
-          cookieMap[first.slice(0, idx).trim()] = first.slice(idx + 1).trim();
+        if (idx <= 0) return;
+        var name = first.slice(0, idx).trim();
+        var value = first.slice(idx + 1).trim();
+        if (!name) return;
+        var expired = false;
+        for (var i = 0; i < parts.length; i++) {
+          var attr = parts[i].trim();
+          var eq = attr.indexOf("=");
+          var aKey = (eq >= 0 ? attr.slice(0, eq) : attr).trim().toLowerCase();
+          var aVal = eq >= 0 ? attr.slice(eq + 1).trim() : "";
+          if (aKey === "max-age" && Number(aVal) <= 0) expired = true;
+          if (aKey === "expires" && aVal) {
+            var ts = Date.parse(aVal);
+            if (!isNaN(ts) && ts <= Date.now()) expired = true;
+          }
         }
+        if (expired) {
+          delete cookieMap[name];
+          pendingCookieOps[name] = { name: name, value: "", remove: true };
+        } else {
+          cookieMap[name] = value;
+          pendingCookieOps[name] = { name: name, value: value };
+        }
+        scheduleCookieFlush();
       }
     });
   } catch (e) {}
 
-  // Patch fetch (handles string, Request, URL, and syncs live cookies header)
-  if (typeof window.fetch === "function") {
-    var origFetch = window.fetch.bind(window);
-    window.fetch = function(input, init) {
-      var p;
-      try {
-        if (typeof input === "string") {
-          p = origFetch(toProxy(input), init);
-        } else if (input && typeof input === "object" && NativeURL && input instanceof NativeURL) {
-          p = origFetch(toProxy(input.toString()), init);
-        } else if (input && typeof input === "object" && typeof input.url === "string") {
-          var rewritten = toProxy(input.url);
-          if (rewritten !== input.url) {
-            var nextReq = new Request(rewritten, input);
-            p = origFetch(nextReq, init);
-          } else {
-            p = origFetch(input, init);
-          }
-        } else {
-          p = origFetch(input, init);
-        }
-      } catch (e) {
-        p = origFetch(input, init);
+  window.addEventListener("pagehide", function() {
+    flushClientCookies(true);
+    storageFlushers.forEach(function(fn) { try { fn(true); } catch (_) {} });
+  });
+
+  // Patch fetch (handles string, Request, URL safely; attaches pending client cookies & detects session expiry)
+  if (NativeFetch) {
+    function buildMergedHeaders(reqObj, initObj) {
+      var h = new Headers(reqObj && reqObj.headers ? reqObj.headers : undefined);
+      if (initObj && initObj.headers) {
+        try {
+          new Headers(initObj.headers).forEach(function(v, k) { h.set(k, v); });
+        } catch (_hErr) {}
       }
-      if (p && typeof p.then === "function") {
-        p.then(function(resp) {
+      var clientCookiesHdr = getPendingCookieHeaderValue();
+      if (clientCookiesHdr) {
+        h.set("X-M2M-Client-Cookies", clientCookiesHdr);
+      }
+      return h;
+    }
+
+    function trackFetchResponse(promise) {
+      if (promise && typeof promise.then === "function") {
+        promise.then(function(resp) {
           try {
             if (resp && resp.headers && typeof resp.headers.get === "function") {
               syncCookiesFromHeader(resp.headers.get("X-M2M-Set-Cookies"));
+              if (resp.status === 401 && resp.headers.get("X-M2M-Session-Expired") === "1") {
+                notifyParent({ type: "session_expired", url: BASE_URL });
+              }
             }
           } catch (_e) {}
         }).catch(function() {});
       }
-      return p;
+      return promise;
+    }
+
+    window.fetch = function(input, init) {
+      var targetUrlStr = "";
+      if (typeof input === "string") {
+        targetUrlStr = input;
+      } else if (input && typeof input === "object" && NativeURL && input instanceof NativeURL) {
+        targetUrlStr = input.toString();
+      } else if (input && typeof input === "object" && typeof input.url === "string") {
+        targetUrlStr = input.url;
+      }
+
+      if (!targetUrlStr) {
+        return trackFetchResponse(NativeFetch(input, init));
+      }
+
+      var proxiedUrl = toProxy(targetUrlStr);
+      if (typeof input === "string" || (NativeURL && input instanceof NativeURL)) {
+        var nextInit = init ? Object.assign({}, init) : {};
+        var mergedHdrs = buildMergedHeaders(null, init);
+        nextInit.headers = mergedHdrs;
+        nextInit.credentials = "omit";
+        nextInit.mode = "cors";
+        return trackFetchResponse(NativeFetch(proxiedUrl, nextInit));
+      }
+
+      // Request instance: clone safely instead of new Request(url, req) which throws on streamed/CORS requests
+      var reqMethod = String((init && init.method) || input.method || "GET").toUpperCase();
+      var reqHeaders = buildMergedHeaders(input, init);
+      var reqInit = {
+        method: reqMethod,
+        headers: reqHeaders,
+        credentials: "omit",
+        mode: "cors",
+        signal: (init && init.signal) || input.signal || undefined,
+        cache: (init && init.cache) || input.cache || undefined,
+        redirect: (init && init.redirect) || "follow"
+      };
+      if (reqMethod !== "GET" && reqMethod !== "HEAD") {
+        if (init && init.body !== undefined) {
+          reqInit.body = init.body;
+          return trackFetchResponse(NativeFetch(proxiedUrl, reqInit));
+        }
+        if (input.body !== null && typeof input.clone === "function") {
+          return trackFetchResponse(
+            input.clone().arrayBuffer().then(function(buf) {
+              if (buf && buf.byteLength > 0) reqInit.body = buf;
+              return NativeFetch(proxiedUrl, reqInit);
+            }).catch(function() {
+              return NativeFetch(proxiedUrl, reqInit);
+            })
+          );
+        }
+      }
+      return trackFetchResponse(NativeFetch(proxiedUrl, reqInit));
     };
   }
 
-  // Patch XMLHttpRequest
+  // Patch XMLHttpRequest (force withCredentials=false so opaque sandbox CORS allows responses; cookies live server-side)
   if (window.XMLHttpRequest && window.XMLHttpRequest.prototype) {
+    try {
+      Object.defineProperty(window.XMLHttpRequest.prototype, "withCredentials", {
+        configurable: true,
+        get: function() { return false; },
+        set: function() {}
+      });
+    } catch (_wcErr) {}
     var origOpen = window.XMLHttpRequest.prototype.open;
     var origSend = window.XMLHttpRequest.prototype.send;
     window.XMLHttpRequest.prototype.open = function(method, url) {
@@ -862,9 +1413,20 @@ function buildRuntimeShimScript(params: {
     window.XMLHttpRequest.prototype.send = function() {
       var xhr = this;
       try {
+        var pendingCk = getPendingCookieHeaderValue();
+        if (pendingCk) {
+          xhr.setRequestHeader("X-M2M-Client-Cookies", pendingCk);
+        }
+      } catch (_hErr) {}
+      try {
         xhr.addEventListener("readystatechange", function() {
           if (xhr.readyState >= 2) {
-            try { syncCookiesFromHeader(xhr.getResponseHeader("X-M2M-Set-Cookies")); } catch (_e) {}
+            try {
+              syncCookiesFromHeader(xhr.getResponseHeader("X-M2M-Set-Cookies"));
+              if (xhr.status === 401 && xhr.getResponseHeader("X-M2M-Session-Expired") === "1") {
+                notifyParent({ type: "session_expired", url: BASE_URL });
+              }
+            } catch (_e) {}
           }
         });
       } catch (_e) {}
@@ -873,10 +1435,9 @@ function buildRuntimeShimScript(params: {
   }
 
   // Patch sendBeacon
-  if (navigator && typeof navigator.sendBeacon === "function") {
-    var origBeacon = navigator.sendBeacon.bind(navigator);
+  if (NativeSendBeacon) {
     navigator.sendBeacon = function(url, data) {
-      try { return origBeacon(toProxy(url), data); } catch (e) { return true; }
+      try { return NativeSendBeacon(toProxy(url), data); } catch (e) { return true; }
     };
   }
 
@@ -946,12 +1507,25 @@ function buildRuntimeShimScript(params: {
   patchUrlProp(window.HTMLAnchorElement, "href");
   patchUrlProp(window.HTMLFormElement, "action");
 
-  // Capture link clicks & GET/POST form submits so query parameters stay wrapped under ?u=
+  // Capture link clicks (including <a download> & direct archive/document files) & GET/POST form submits
+  var DOWNLOAD_EXT_RE = /\.(pdf|zip|rar|7z|tar|gz|apk|exe|dmg|iso|msi|doc|docx|xls|xlsx|ppt|pptx|csv|epub)(\?.*)?$/i;
   document.addEventListener("click", function(ev) {
     var el = ev.target && ev.target.closest ? ev.target.closest("a[href]") : null;
     if (!el) return;
     var rawHref = el.getAttribute("href") || "";
     if (!rawHref || rawHref.charAt(0) === "#") return;
+    var absTarget = toAbs(rawHref);
+    var hasDownloadAttr = el.hasAttribute("download");
+    if (absTarget && (hasDownloadAttr || DOWNLOAD_EXT_RE.test(absTarget))) {
+      ev.preventDefault();
+      var suggested = (el.getAttribute("download") || "").trim();
+      notifyParent({
+        type: "download_file",
+        url: absTarget,
+        filename: suggested || ""
+      });
+      return;
+    }
     if (rawHref.indexOf("/api/browser/p?") === 0) {
       if (el.getAttribute("target") === "_blank") {
         ev.preventDefault();
@@ -969,6 +1543,8 @@ function buildRuntimeShimScript(params: {
   }, true);
 
   function routeFormSubmission(form) {
+    flushClientCookies(true);
+    storageFlushers.forEach(function(fn) { try { fn(true); } catch (_) {} });
     var method = String(form.getAttribute("method") || "GET").toUpperCase();
     var rawAction = form.getAttribute("action") || BASE_URL;
     var targetAction = rawAction.indexOf("/api/browser/p") !== -1 ? (unwrapProxyBase(rawAction) || BASE_URL) : toAbs(rawAction) || BASE_URL;
@@ -1028,15 +1604,67 @@ function buildRuntimeShimScript(params: {
 </script>`;
 }
 
+const SAFE_BROWSING_TRACKER_PATTERNS = [
+  'doubleclick.net',
+  'googlesyndication.com',
+  'googleadservices.com',
+  'google-analytics.com',
+  'googletagmanager.com',
+  'scorecardresearch.com',
+  'criteo.com',
+  'criteo.net',
+  'taboola.com',
+  'outbrain.com',
+  'adservice.google.',
+  'hotjar.com',
+  'connect.facebook.net/signals',
+  'mc.yandex.ru/metrika',
+  'amazon-adsystem.com',
+  'pubmatic.com',
+  'rubiconproject.com',
+];
+
+function isTrackerUrlForSafeMode(rawUrl: string): boolean {
+  const lower = rawUrl.toLowerCase();
+  return SAFE_BROWSING_TRACKER_PATTERNS.some((pat) => lower.includes(pat));
+}
+
 function rewriteHtmlDocument(params: {
   html: string;
   finalUrl: string;
   sessionId: string;
   sig: string;
+  safeMode: boolean;
   nonHttpOnlyCookies: Array<[string, string]>;
+  localStorageData: Record<string, string>;
+  sessionStorageData: Record<string, string>;
+  sessionRefreshed?: { sessionId: string; sig: string } | null;
 }): string {
-  const { finalUrl, sessionId, sig, nonHttpOnlyCookies } = params;
+  const {
+    finalUrl,
+    sessionId,
+    sig,
+    safeMode,
+    nonHttpOnlyCookies,
+    localStorageData,
+    sessionStorageData,
+    sessionRefreshed,
+  } = params;
   let out = params.html;
+
+  // Fast & Safe Browsing: strip known ad/tracker external scripts to speed up loading and protect privacy
+  if (safeMode) {
+    out = out.replace(
+      /<script\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>[\s\S]*?<\/script>/gi,
+      (full, dq, sq, bare) => {
+        const src = dq ?? sq ?? bare ?? '';
+        if (src && isTrackerUrlForSafeMode(src)) {
+          return '';
+        }
+        return full;
+      }
+    );
+  }
 
   // Remove frame-blocking meta tags, existing <base> tags, and blocking crossorigin/integrity attrs on proxied scripts/links
   out = out
@@ -1136,14 +1764,21 @@ function rewriteHtmlDocument(params: {
     sig,
     finalUrl,
     nonHttpOnlyCookies,
+    localStorageData,
+    sessionStorageData,
+    sessionRefreshed,
   });
 
+  const viewportMeta = /<meta\b[^>]*\bname\s*=\s*["']?viewport["']?/i.test(out)
+    ? ''
+    : '<meta name="viewport" content="width=device-width, initial-scale=1.0" />';
+
   if (/<head\b[^>]*>/i.test(out)) {
-    out = out.replace(/<head\b[^>]*>/i, (match) => `${match}\n${shim}`);
+    out = out.replace(/<head\b[^>]*>/i, (match) => `${match}\n${viewportMeta}${shim}`);
   } else if (/<html\b[^>]*>/i.test(out)) {
-    out = out.replace(/<html\b[^>]*>/i, (match) => `${match}\n<head>${shim}</head>`);
+    out = out.replace(/<html\b[^>]*>/i, (match) => `${match}\n<head>${viewportMeta}${shim}</head>`);
   } else {
-    out = `${shim}\n${out}`;
+    out = `${viewportMeta}${shim}\n${out}`;
   }
 
   return out;
@@ -1154,16 +1789,21 @@ function renderBlockedOrErrorHtml(params: {
   message: string;
   targetUrl: string;
   statusCode?: number;
+  notifyExpired?: boolean;
 }): string {
   const safeTitle = params.title.replace(/[<>&"]/g, '');
   const safeMsg = params.message.replace(/[<>&"]/g, '');
   const safeUrl = params.targetUrl.replace(/[<>&"]/g, '');
+  const recoveryScript = params.notifyExpired
+    ? `<script>try{if(window.parent&&window.parent!==window){window.parent.postMessage({__m2mBrowser:true,type:"session_expired",url:${safeInlineJson(params.targetUrl)}},"*");}}catch(_e){}</script>`
+    : '';
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>${safeTitle}</title>
+${recoveryScript}
 <style>
   body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 32px 20px; display: flex; justify-content: center; }
   .card { max-width: 540px; width: 100%; background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 24px; }
@@ -1198,21 +1838,6 @@ export async function handleBrowserProxyRequest(req: Request, res: Response): Pr
   const sig = typeof req.query.sig === 'string' ? req.query.sig.trim() : '';
   const rawTarget = typeof req.query.u === 'string' ? req.query.u.trim() : '';
 
-  const sess = getOrValidateSession(sessionId, sig);
-  if (!sess) {
-    res
-      .status(401)
-      .type('html')
-      .send(
-        renderBlockedOrErrorHtml({
-          title: 'Browser Session Expired',
-          message: 'Please reload this tab or click Go to refresh the secure browser session.',
-          targetUrl: rawTarget || '',
-        })
-      );
-    return;
-  }
-
   let currentUrl: URL;
   try {
     currentUrl = await assertSafePublicHttpUrl(rawTarget);
@@ -1238,18 +1863,91 @@ export async function handleBrowserProxyRequest(req: Request, res: Response): Pr
     return;
   }
 
+  const safeModeQuery = typeof req.query.safe === 'string' ? req.query.safe : '';
+  let sess = getOrValidateSession(sessionId, sig);
+  let activeSig = sig;
+  let autoRecoveredSession: { sessionId: string; sig: string } | null = null;
+
+  if (sess && (safeModeQuery === '0' || safeModeQuery === '1')) {
+    sess.safeMode = safeModeQuery === '1';
+  }
+
+  if (!sess) {
+    if (method === 'GET' || method === 'HEAD') {
+      // Auto-recover expired/restarted server sessions transparently for GET page/asset loads
+      const uaQuery = typeof req.query.ua === 'string' ? req.query.ua.trim().toLowerCase() : '';
+      const clientUa = String(req.headers['user-agent'] || '').toLowerCase();
+      const inferredUa: BrowserUserAgentMode =
+        uaQuery === 'desktop'
+          ? 'desktop'
+          : uaQuery === 'mobile'
+            ? 'mobile'
+            : clientUa.includes('mobile') || clientUa.includes('android') || clientUa.includes('iphone')
+              ? 'mobile'
+              : 'desktop';
+      const created = createBrowserProxySession(false, inferredUa, safeModeQuery !== '0');
+      sess = getOrValidateSession(created.sessionId, created.sig);
+      activeSig = created.sig;
+      autoRecoveredSession = { sessionId: created.sessionId, sig: created.sig };
+    }
+    if (!sess) {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Expose-Headers', 'X-M2M-Session-Expired');
+      res.setHeader('X-M2M-Session-Expired', '1');
+      res
+        .status(401)
+        .type('html')
+        .send(
+          renderBlockedOrErrorHtml({
+            title: 'Refreshing Browser Session...',
+            message: 'Your browser session expired and is refreshing automatically.',
+            targetUrl: currentUrl.toString(),
+            notifyExpired: true,
+          })
+        );
+      return;
+    }
+  }
+
+  // Merge any queued client-side JS cookies passed via header before sending upstream request
+  const clientCookiesHdr = req.headers['x-m2m-client-cookies'];
+  if (typeof clientCookiesHdr === 'string' && clientCookiesHdr.length > 0 && clientCookiesHdr.length <= 16384) {
+    try {
+      const parsedEntries = JSON.parse(clientCookiesHdr);
+      if (Array.isArray(parsedEntries)) {
+        mergeClientCookieEntries(sess, currentUrl, parsedEntries);
+      }
+    } catch {
+      // Ignore malformed client cookie sync header
+    }
+  }
+
   // Extract raw body if present
   const bodyBuffer =
     method !== 'GET' && method !== 'HEAD' && Buffer.isBuffer(req.body) && req.body.length > 0
       ? req.body
       : undefined;
 
+  const rawReferer = typeof req.headers.referer === 'string' ? req.headers.referer : '';
+  let previousPageUrl = '';
+  if (rawReferer) {
+    try {
+      const refParsed = new URL(rawReferer);
+      const innerRef = refParsed.searchParams.get('u');
+      if (innerRef && /^https?:\/\//i.test(innerRef)) {
+        previousPageUrl = innerRef;
+      }
+    } catch {
+      // ignore invalid referer
+    }
+  }
+
   let currentMethod = method;
   let currentBody = bodyBuffer;
   let upstreamRes: globalThis.Response | null = null;
 
   try {
-    for (let hop = 0; hop < 6; hop++) {
+    for (let hop = 0; hop < 10; hop++) {
       const { header: cookieHeader } = buildCookieHeader(sess, currentUrl);
       const reqAccept =
         typeof req.headers.accept === 'string' && req.headers.accept && req.headers.accept !== '*/*'
@@ -1261,9 +1959,20 @@ export async function handleBrowserProxyRequest(req: Request, res: Response): Pr
       const requiresSecFetchHeaders =
         targetHost.endsWith('facebook.com') ||
         targetHost.endsWith('fb.com') ||
+        targetHost.endsWith('fbcdn.net') ||
         targetHost.endsWith('messenger.com') ||
         targetHost.endsWith('instagram.com') ||
-        targetHost.endsWith('threads.net');
+        targetHost.endsWith('cdninstagram.com') ||
+        targetHost.endsWith('threads.net') ||
+        targetHost.endsWith('google.com') ||
+        targetHost.endsWith('youtube.com') ||
+        targetHost.endsWith('tiktok.com') ||
+        targetHost.endsWith('flipkart.com') ||
+        targetHost.endsWith('flixcart.com') ||
+        targetHost.includes('amazon.') ||
+        targetHost.endsWith('media-amazon.com') ||
+        targetHost.endsWith('ssl-images-amazon.com') ||
+        targetHost.endsWith('awswaf.com');
 
       const forwardHeaders: Record<string, string> = {
         'User-Agent': sess.uaMode === 'mobile' ? MOBILE_UA : DESKTOP_UA,
@@ -1271,7 +1980,7 @@ export async function handleBrowserProxyRequest(req: Request, res: Response): Pr
         'Accept-Language':
           typeof req.headers['accept-language'] === 'string' && req.headers['accept-language']
             ? req.headers['accept-language']
-            : 'en-US,en;q=0.9',
+            : 'en-IN,en-US;q=0.9,en;q=0.8',
         'Sec-CH-UA': '"Chromium";v="134", "Not:A-Brand";v="24", "Google Chrome";v="134"',
         'Sec-CH-UA-Mobile': sess.uaMode === 'mobile' ? '?1' : '?0',
         'Sec-CH-UA-Platform': sess.uaMode === 'mobile' ? '"Android"' : '"Windows"',
@@ -1280,13 +1989,15 @@ export async function handleBrowserProxyRequest(req: Request, res: Response): Pr
             ? {
                 'Sec-Fetch-Dest': 'document',
                 'Sec-Fetch-Mode': 'navigate',
-                'Sec-Fetch-Site': 'none',
+                'Sec-Fetch-Site': hop === 0 ? 'none' : 'same-site',
                 'Sec-Fetch-User': '?1',
+                'Upgrade-Insecure-Requests': '1',
+                'Cache-Control': 'max-age=0',
               }
             : {
                 'Sec-Fetch-Dest': 'empty',
                 'Sec-Fetch-Mode': 'cors',
-                'Sec-Fetch-Site': 'same-origin',
+                'Sec-Fetch-Site': 'same-site',
               }
           : {}),
       };
@@ -1297,11 +2008,12 @@ export async function handleBrowserProxyRequest(req: Request, res: Response): Pr
       if (currentBody && typeof req.headers['content-type'] === 'string') {
         forwardHeaders['Content-Type'] = req.headers['content-type'];
       }
+      const effectiveReferer = previousPageUrl || `${currentUrl.origin}/`;
       if (currentMethod !== 'GET' && currentMethod !== 'HEAD') {
         forwardHeaders['Origin'] = currentUrl.origin;
-        forwardHeaders['Referer'] = currentUrl.origin + '/';
+        forwardHeaders['Referer'] = effectiveReferer;
       } else if (!isHtmlDocRequest || requiresSecFetchHeaders) {
-        forwardHeaders['Referer'] = currentUrl.origin + '/';
+        forwardHeaders['Referer'] = effectiveReferer;
       }
 
       // Forward safe SPA/AJAX headers (Google/Meta/standard CSRF & RPC headers, Range)
@@ -1335,7 +2047,7 @@ export async function handleBrowserProxyRequest(req: Request, res: Response): Pr
       }
 
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 12000);
+      const timer = setTimeout(() => controller.abort(), 15000);
       try {
         upstreamRes = await fetch(currentUrl.toString(), {
           method: currentMethod,
@@ -1357,7 +2069,33 @@ export async function handleBrowserProxyRequest(req: Request, res: Response): Pr
       if (upstreamRes.status >= 300 && upstreamRes.status < 400) {
         const location = upstreamRes.headers.get('location');
         if (!location) break;
-        const resolvedNext = new URL(location, currentUrl).toString();
+        previousPageUrl = currentUrl.toString();
+        let resolvedNext = new URL(location, currentUrl).toString();
+        // Bypass Facebook's Android-app-handoff interstitial so mobile web login renders cleanly inside browser
+        if (/^https?:\/\/(?:m|mobile)\.facebook\.com\/unified\/login_via\/app/i.test(resolvedNext)) {
+          resolvedNext = 'https://www.facebook.com/login/';
+          previousPageUrl = 'https://www.facebook.com/';
+          currentUrl = await assertSafePublicHttpUrl(resolvedNext);
+          if (currentMethod === 'POST') {
+            currentMethod = 'GET';
+            currentBody = undefined;
+          }
+          // Avoid bouncing back if this hop already came from facebook.com/login
+          if (hop >= 3) {
+            upstreamRes = await fetch(currentUrl.toString(), {
+              method: 'GET',
+              headers: {
+                ...forwardHeaders,
+                'User-Agent': DESKTOP_UA,
+                Referer: 'https://www.facebook.com/',
+              },
+            });
+            const finalCookies = getSetCookiesFromHeaders(upstreamRes.headers);
+            if (finalCookies.length > 0) parseAndStoreSetCookies(sess, currentUrl, finalCookies);
+            break;
+          }
+          continue;
+        }
         currentUrl = await assertSafePublicHttpUrl(resolvedNext);
 
         if (
@@ -1374,6 +2112,13 @@ export async function handleBrowserProxyRequest(req: Request, res: Response): Pr
   } catch (err) {
     const msg =
       err instanceof Error ? err.message : 'Unable to connect to the requested website.';
+    const wantsHtml =
+      typeof req.headers.accept === 'string' && req.headers.accept.includes('text/html');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    if (!wantsHtml) {
+      res.status(502).json({ error: msg });
+      return;
+    }
     res
       .status(502)
       .type('html')
@@ -1401,8 +2146,49 @@ export async function handleBrowserProxyRequest(req: Request, res: Response): Pr
     return;
   }
 
+  if (upstreamRes.status === 204 || upstreamRes.status === 205 || upstreamRes.status === 304) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(upstreamRes.status).end();
+    return;
+  }
+
   const contentType = upstreamRes.headers.get('content-type') || 'application/octet-stream';
   const lowerType = contentType.toLowerCase();
+  const upstreamDisposition = upstreamRes.headers.get('content-disposition') || '';
+  const reqAcceptTop = String(req.headers.accept || '');
+  const isTopDocNav =
+    reqAcceptTop.includes('text/html') || reqAcceptTop.includes('application/xhtml+xml');
+  const isDownloadableAttachment =
+    upstreamDisposition.toLowerCase().includes('attachment') ||
+    (isTopDocNav &&
+      (lowerType.includes('application/pdf') ||
+        lowerType.includes('application/zip') ||
+        lowerType.includes('application/vnd.android.package-archive') ||
+        lowerType.includes('application/octet-stream') ||
+        lowerType.includes('application/x-msdownload') ||
+        lowerType.includes('application/x-rar-compressed')));
+
+  if (isTopDocNav && isDownloadableAttachment) {
+    const fnameMatch = upstreamDisposition.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)["']?/i);
+    const derivedName =
+      (fnameMatch && decodeURIComponent(fnameMatch[1]).replace(/[/\\<>:"|?*\r\n]/g, '_')) ||
+      currentUrl.pathname.split('/').pop()?.split('?')[0] ||
+      'download.bin';
+    const downloadBridgeUrl = `/api/browser/download?ctx=${encodeURIComponent(sess.id)}&sig=${encodeURIComponent(activeSig)}&u=${encodeURIComponent(currentUrl.toString())}&filename=${encodeURIComponent(derivedName)}`;
+    const safeUrlText = currentUrl.toString().replace(/[<>&"]/g, '');
+    const safeNameText = derivedName.replace(/[<>&"]/g, '');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.status(200).type('html').send(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8" /><title>Download ${safeNameText}</title>
+<style>body{font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0;margin:0;padding:32px 20px;display:flex;justify-content:center}.card{max-width:520px;width:100%;background:#1e293b;border:1px solid #334155;border-radius:14px;padding:24px}h1{margin:0 0 8px;font-size:18px}p{margin:0 0 14px;font-size:13px;color:#cbd5e1}a.btn{display:inline-block;padding:10px 18px;border-radius:8px;background:#2563eb;color:#fff;font-weight:600;font-size:13px;text-decoration:none}code{display:block;word-break:break-all;background:#0f172a;padding:8px 10px;border-radius:8px;font-size:11px;color:#94a3b8;margin-bottom:14px}</style>
+<script>try{if(window.parent&&window.parent!==window){window.parent.postMessage({__m2mBrowser:true,type:"download_file",url:${safeInlineJson(currentUrl.toString())},filename:${safeInlineJson(derivedName)},mimeType:${safeInlineJson(contentType)}},"*");}}catch(_e){}</script>
+</head>
+<body><div class="card"><h1>Ready to Download</h1><p>${safeNameText}</p><code>${safeUrlText}</code><a class="btn" href="${downloadBridgeUrl}" download="${safeNameText}">Download File Now</a></div></body>
+</html>`);
+    return;
+  }
 
   // Read response bytes up to cap
   const reader = upstreamRes.body?.getReader();
@@ -1433,12 +2219,18 @@ export async function handleBrowserProxyRequest(req: Request, res: Response): Pr
 
   if (lowerType.includes('text/html') || lowerType.includes('application/xhtml+xml')) {
     const rawHtml = buf.toString('utf8');
+    const localStorageData = sess.originStorage.get(currentUrl.origin) || {};
+    const sessionStorageData = sess.sessionStorageMap.get(currentUrl.origin) || {};
     const rewrittenHtml = rewriteHtmlDocument({
       html: rawHtml,
       finalUrl: currentUrl.toString(),
       sessionId: sess.id,
-      sig,
+      sig: activeSig,
+      safeMode: sess.safeMode,
       nonHttpOnlyCookies: nonHttpOnlyPairs,
+      localStorageData,
+      sessionStorageData,
+      sessionRefreshed: autoRecoveredSession,
     });
     res.status(upstreamRes.status).send(rewrittenHtml);
     return;
@@ -1446,7 +2238,7 @@ export async function handleBrowserProxyRequest(req: Request, res: Response): Pr
 
   if (lowerType.includes('text/css')) {
     const cssText = buf.toString('utf8');
-    const rewrittenCss = rewriteCssText(cssText, currentUrl.toString(), sess.id, sig);
+    const rewrittenCss = rewriteCssText(cssText, currentUrl.toString(), sess.id, activeSig);
     res.status(upstreamRes.status).send(rewrittenCss);
     return;
   }
@@ -1459,4 +2251,149 @@ export async function handleBrowserProxyRequest(req: Request, res: Response): Pr
   }
 
   res.status(upstreamRes.status).send(buf);
+}
+
+const MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024;
+
+function sanitizeDownloadFilename(rawName: string, fallbackExt = ''): string {
+  const cleaned = rawName
+    .replace(/[\r\n\0"\\/:*?<>|]+/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 140);
+  if (cleaned && cleaned !== '.' && cleaned !== '..') {
+    return cleaned;
+  }
+  return `m2m_download_${Date.now()}${fallbackExt}`;
+}
+
+function guessExtensionFromMime(contentType: string): string {
+  const lower = contentType.toLowerCase();
+  if (lower.includes('application/pdf')) return '.pdf';
+  if (lower.includes('video/mp4')) return '.mp4';
+  if (lower.includes('video/webm')) return '.webm';
+  if (lower.includes('audio/mpeg')) return '.mp3';
+  if (lower.includes('audio/mp4') || lower.includes('audio/aac')) return '.m4a';
+  if (lower.includes('audio/wav')) return '.wav';
+  if (lower.includes('application/zip')) return '.zip';
+  if (lower.includes('application/vnd.android.package-archive')) return '.apk';
+  if (lower.includes('image/png')) return '.png';
+  if (lower.includes('image/jpeg')) return '.jpg';
+  if (lower.includes('image/webp')) return '.webp';
+  if (lower.includes('text/html')) return '.html';
+  return '';
+}
+
+export async function handleBrowserDownloadRequest(req: Request, res: Response): Promise<void> {
+  const rawTarget = typeof req.query.u === 'string' ? req.query.u.trim() : '';
+  const sessionId = typeof req.query.ctx === 'string' ? req.query.ctx.trim() : '';
+  const sig = typeof req.query.sig === 'string' ? req.query.sig.trim() : '';
+  const requestedFilename = typeof req.query.filename === 'string' ? req.query.filename.trim() : '';
+
+  let currentUrl: URL;
+  try {
+    currentUrl = await assertSafePublicHttpUrl(rawTarget);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Blocked download URL.' });
+    return;
+  }
+
+  const sess = sessionId && sig ? getOrValidateSession(sessionId, sig) : null;
+  let upstreamRes: globalThis.Response | null = null;
+
+  try {
+    for (let hop = 0; hop < 6; hop++) {
+      const headers: Record<string, string> = {
+        'User-Agent': sess?.uaMode === 'desktop' ? DESKTOP_UA : MOBILE_UA,
+        Accept: '*/*',
+        Referer: `${currentUrl.origin}/`,
+      };
+      if (sess) {
+        const { header: cookieHeader } = buildCookieHeader(sess, currentUrl);
+        if (cookieHeader) headers['Cookie'] = cookieHeader;
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30_000);
+      try {
+        upstreamRes = await fetch(currentUrl.toString(), {
+          method: 'GET',
+          redirect: 'manual',
+          signal: controller.signal,
+          headers,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+
+      if (upstreamRes.status >= 300 && upstreamRes.status < 400) {
+        const location = upstreamRes.headers.get('location');
+        if (!location) break;
+        currentUrl = await assertSafePublicHttpUrl(new URL(location, currentUrl).toString());
+        continue;
+      }
+      break;
+    }
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Download connection failed.' });
+    return;
+  }
+
+  if (!upstreamRes || !upstreamRes.ok) {
+    res.status(upstreamRes?.status || 502).json({
+      error: `Upstream server returned ${upstreamRes?.status || 502} for this download.`,
+    });
+    return;
+  }
+
+  const contentType = upstreamRes.headers.get('content-type') || 'application/octet-stream';
+  const ext = guessExtensionFromMime(contentType);
+  const urlPathName = decodeURIComponent(currentUrl.pathname.split('/').pop() || '');
+  const upstreamDisp = upstreamRes.headers.get('content-disposition') || '';
+  const dispMatch = upstreamDisp.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)["']?/i);
+  const resolvedName = sanitizeDownloadFilename(
+    requestedFilename || (dispMatch ? dispMatch[1] : '') || urlPathName || 'm2m_file',
+    ext
+  );
+  const asciiFallback = resolvedName.replace(/[^\x20-\x7e]/g, '_') || `download${ext}`;
+
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Type', contentType);
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(resolvedName)}`
+  );
+  const contentLen = upstreamRes.headers.get('content-length');
+  if (contentLen && /^\d+$/.test(contentLen)) {
+    res.setHeader('Content-Length', contentLen);
+  }
+
+  const reader = upstreamRes.body?.getReader();
+  if (!reader) {
+    res.status(200).end();
+    return;
+  }
+
+  let streamedBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      streamedBytes += value.byteLength;
+      if (streamedBytes > MAX_DOWNLOAD_BYTES) {
+        await reader.cancel().catch(() => {});
+        break;
+      }
+      if (!res.writableEnded) {
+        const canContinue = res.write(Buffer.from(value));
+        if (!canContinue) {
+          await new Promise<void>((resolve) => res.once('drain', resolve));
+        }
+      }
+    }
+  } finally {
+    if (!res.writableEnded) {
+      res.end();
+    }
+  }
 }
