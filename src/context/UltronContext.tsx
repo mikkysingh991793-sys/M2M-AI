@@ -8,7 +8,6 @@ import React, {
   useState,
 } from 'react';
 import {
-  Cpu,
   ExternalLink,
   Mic,
   MicOff,
@@ -2485,14 +2484,18 @@ export function PersistentUltronHud({
       Boolean(pendingAction));
 
   // Position cleanly opposite to YouTube mini-player if YouTube is active
-  const cornerStyle: React.CSSProperties =
-    hasPlayableVideo && miniCorner === 'bottom-left'
-      ? { position: 'fixed', bottom: 16, right: 16, zIndex: 41 }
-      : { position: 'fixed', bottom: 16, left: 16, zIndex: 41 };
+  const isRightSide = hasPlayableVideo && miniCorner === 'bottom-left';
+  const cornerStyle: React.CSSProperties = isRightSide
+    ? { position: 'fixed', bottom: 16, right: 16, zIndex: 41 }
+    : { position: 'fixed', bottom: 16, left: 16, zIndex: 41 };
+
+  const sideWallStyle: React.CSSProperties = isRightSide
+    ? { position: 'fixed', bottom: 16, right: 0, zIndex: 41 }
+    : { position: 'fixed', bottom: 16, left: 0, zIndex: 41 };
 
   if (!shouldShowBar) {
     return (
-      <div style={cornerStyle}>
+      <div style={sideWallStyle}>
         <button
           type="button"
           onClick={() => {
@@ -2500,10 +2503,19 @@ export function PersistentUltronHud({
             if (!isListening) toggleVoiceListening();
           }}
           title="Activate ULTRON background listening"
-          className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-950/95 text-white border border-slate-700 shadow-xl hover:border-blue-500 transition-colors text-xs font-semibold"
+          aria-label="Activate ULTRON background listening"
+          className={`group relative w-11 h-11 p-0 rounded-full overflow-hidden bg-transparent border-0 shadow-none opacity-55 hover:opacity-100 focus-visible:opacity-100 transition-all duration-300 cursor-pointer [mask-image:radial-gradient(circle_closest-side,#000_76%,transparent_100%)] [-webkit-mask-image:radial-gradient(circle_closest-side,#000_76%,transparent_100%)] ${
+            isRightSide
+              ? 'translate-x-4 hover:-translate-x-1 focus-visible:-translate-x-1 active:-translate-x-1'
+              : '-translate-x-4 hover:translate-x-1 focus-visible:translate-x-1 active:translate-x-1'
+          }`}
         >
-          <Cpu className="w-4 h-4 text-blue-400" />
-          <span>Hey ULTRON</span>
+          <img
+            src="/assets/aistudio/Futuristic_Ultron_AI_Interface_Button_1885dfec.png"
+            alt="ULTRON"
+            draggable={false}
+            className="w-full h-full rounded-full object-cover object-center scale-[1.28] pointer-events-none select-none"
+          />
         </button>
       </div>
     );

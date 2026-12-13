@@ -16,7 +16,8 @@ export function AuthModal({
   onClose,
   onSuccess,
 }: AuthModalProps) {
-  const { signInWithGoogle, signInWithGoogleRedirect, signInWithEmail, signUpWithEmail } = useAuth();
+  const { signInWithGoogle, signInWithGoogleRedirect, signInWithEmail, signUpWithEmail } =
+    useAuth();
   const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -118,12 +119,12 @@ export function AuthModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
     >
-      <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 sm:p-8 shadow-xl relative">
+      <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 sm:p-8 shadow-xl relative my-auto">
         <button
           type="button"
           onClick={onClose}
@@ -142,7 +143,7 @@ export function AuthModal({
             {mode === 'login' ? 'Sign in to M2M AI' : 'Create your M2M AI account'}
           </h2>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Access all 10 AI workspaces, conversation history, and usage tracking.
+            Save your conversation history, track usage, and unlock AI workspaces.
           </p>
         </div>
 
@@ -231,7 +232,7 @@ export function AuthModal({
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Alex Morgan"
+                placeholder="Rahul Sharma"
                 maxLength={120}
                 className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
@@ -246,7 +247,7 @@ export function AuthModal({
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@company.com"
+              placeholder="you@example.com"
               required
               maxLength={200}
               className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"

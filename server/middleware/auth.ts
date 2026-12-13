@@ -152,7 +152,7 @@ export async function requireAuth(
     const user = await verifyFirebaseToken(token);
     if (!user.emailVerified) {
       res.status(403).json({
-        error: 'Please verify your email address before running AI tools.',
+        error: 'Please verify your email address before running M2M AI tools.',
       });
       return;
     }

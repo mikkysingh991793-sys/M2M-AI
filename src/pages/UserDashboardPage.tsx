@@ -22,12 +22,13 @@ export function UserDashboardPage({ onNavigate, onOpenAuth }: UserDashboardPageP
   const [conversations, setConversations] = useState<ConversationRecord[]>([]);
   const [usageLogs, setUsageLogs] = useState<UsageLogRecord[]>([]);
   const [displayNameInput, setDisplayNameInput] = useState('');
-  const [savingName, setSavingName] = useState(false);
-  const [nameSaved, setNameSaved] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileSaved, setProfileSaved] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
 
   useEffect(() => {
     if (userProfile) {
-      setDisplayNameInput(userProfile.displayName);
+      setDisplayNameInput(userProfile.displayName || '');
     }
   }, [userProfile]);
 
@@ -79,19 +80,23 @@ export function UserDashboardPage({ onNavigate, onOpenAuth }: UserDashboardPageP
   const remaining = Math.max(0, userProfile.dailyLimit - usedToday);
   const quotaPct = Math.min(100, Math.round((usedToday / Math.max(1, userProfile.dailyLimit)) * 100));
 
-  const handleSaveName = async (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!displayNameInput.trim()) return;
-    setSavingName(true);
-    setNameSaved(false);
+    if (!displayNameInput.trim()) {
+      setProfileError('Display name cannot be empty.');
+      return;
+    }
+    setSavingProfile(true);
+    setProfileSaved(false);
+    setProfileError(null);
     try {
       await updateDisplayName(userProfile.uid, displayNameInput);
-      setNameSaved(true);
-      setTimeout(() => setNameSaved(false), 2500);
-    } catch {
-      // Errors are logged by handleFirestoreError; keep UI responsive
+      setProfileSaved(true);
+      setTimeout(() => setProfileSaved(false), 2500);
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : 'Unable to save profile.');
     } finally {
-      setSavingName(false);
+      setSavingProfile(false);
     }
   };
 
@@ -173,7 +178,7 @@ export function UserDashboardPage({ onNavigate, onOpenAuth }: UserDashboardPageP
           <p className="mt-2 font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
             {userProfile.totalRequests}
           </p>
-          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Lifetime tool executions</p>
+          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Lifetime AI runs</p>
         </div>
 
         <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
@@ -191,7 +196,7 @@ export function UserDashboardPage({ onNavigate, onOpenAuth }: UserDashboardPageP
           <h2 className="text-base font-bold text-slate-900 dark:text-white">
             Account Profile
           </h2>
-          <form onSubmit={handleSaveName} className="mt-4 space-y-4">
+          <form onSubmit={handleSaveProfile} className="mt-4 space-y-4">
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                 Display Name
@@ -204,9 +209,10 @@ export function UserDashboardPage({ onNavigate, onOpenAuth }: UserDashboardPageP
                 className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
               />
             </div>
+
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Email Address
+                Account Email
               </label>
               <input
                 type="email"
@@ -216,16 +222,20 @@ export function UserDashboardPage({ onNavigate, onOpenAuth }: UserDashboardPageP
               />
             </div>
 
+            {profileError && (
+              <p className="text-xs text-red-600 dark:text-red-400">{profileError}</p>
+            )}
+
             <div className="flex items-center gap-3">
               <button
                 type="submit"
-                disabled={savingName}
+                disabled={savingProfile}
                 className="px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold inline-flex items-center gap-2 disabled:opacity-60"
               >
-                {savingName && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                {savingProfile && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 <span>Save Profile</span>
               </button>
-              {nameSaved && (
+              {profileSaved && (
                 <span className="inline-flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400">
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   <span>Saved</span>
@@ -237,10 +247,10 @@ export function UserDashboardPage({ onNavigate, onOpenAuth }: UserDashboardPageP
 
         <div className="lg:col-span-7 p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
           <h2 className="text-base font-bold text-slate-900 dark:text-white">
-            Recent Conversations
+            Recent AI Conversations
           </h2>
           {conversations.length === 0 ? (
-            <div className="mt-6 py-8 text-center">
+            <div className="mt-4 py-4 text-center">
               <p className="text-sm text-slate-600 dark:text-slate-400">
                 You have not started any AI conversations yet.
               </p>
@@ -253,8 +263,8 @@ export function UserDashboardPage({ onNavigate, onOpenAuth }: UserDashboardPageP
               </button>
             </div>
           ) : (
-            <div className="mt-4 divide-y divide-slate-100 dark:divide-slate-800">
-              {conversations.slice(0, 8).map((conv) => {
+            <div className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
+              {conversations.slice(0, 6).map((conv) => {
                 const toolMeta = AI_TOOLS.find((t) => t.id === conv.toolId);
                 return (
                   <button
@@ -263,7 +273,7 @@ export function UserDashboardPage({ onNavigate, onOpenAuth }: UserDashboardPageP
                     onClick={() =>
                       onNavigate({ view: 'tool', toolId: conv.toolId }, conv.id)
                     }
-                    className="w-full py-3 flex items-center justify-between gap-4 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 px-2 rounded-lg transition-colors"
+                    className="w-full py-2.5 flex items-center justify-between gap-4 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 px-2 rounded-lg transition-colors"
                   >
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
@@ -281,7 +291,6 @@ export function UserDashboardPage({ onNavigate, onOpenAuth }: UserDashboardPageP
           )}
         </div>
       </div>
-
 
       {/* Usage Audit Table */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
@@ -345,3 +354,4 @@ export function UserDashboardPage({ onNavigate, onOpenAuth }: UserDashboardPageP
     </div>
   );
 }
+

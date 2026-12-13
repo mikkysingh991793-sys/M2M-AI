@@ -798,7 +798,6 @@ async function bootstrap() {
     }
   );
 
-
   // Ensure unmatched /api/* endpoints always return JSON 404 instead of falling through to SPA HTML
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });

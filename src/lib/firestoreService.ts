@@ -222,8 +222,11 @@ export async function ensureUserProfile(params: {
       return snap.data() as UserProfile;
     }
 
+    const resolvedEmail =
+      params.email.trim().slice(0, 200) || `${params.uid.slice(0, 24)}@user.m2m.local`;
+
     const isBootstrapAdmin =
-      params.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
+      resolvedEmail.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
     const today = getTodayUtcDate();
 
     let safeReferredBy = '';
@@ -238,8 +241,8 @@ export async function ensureUserProfile(params: {
 
     const payload = {
       uid: params.uid,
-      email: params.email.slice(0, 200),
-      displayName: (params.displayName || params.email.split('@')[0] || 'M2M User').slice(0, 120),
+      email: resolvedEmail,
+      displayName: (params.displayName || resolvedEmail.split('@')[0] || 'M2M User').slice(0, 120),
       role: (isBootstrapAdmin ? 'admin' : 'user') as UserRole,
       plan: (isBootstrapAdmin ? 'enterprise' : 'free') as PlanTier,
       dailyLimit: isBootstrapAdmin ? 100000 : 25,
@@ -1490,4 +1493,3 @@ export async function clearYoutubeWatchHistory(userId: string): Promise<void> {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
-

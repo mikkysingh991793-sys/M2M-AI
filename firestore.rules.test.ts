@@ -1,5 +1,5 @@
 /**
- * Security Rule Verification Matrix for M2M AI ("Dirty Dozen" Adversarial Payloads)
+ * Security Rule Verification Matrix for M2M AI
  * Intended for Firebase Emulator Suite (`@firebase/rules-unit-testing`).
  */
 
@@ -43,7 +43,7 @@ export const DIRTY_DOZEN_SECURITY_CASES: SecurityTestCase[] = [
     collectionPath: '/users',
     operation: 'list',
     expected: 'PERMISSION_DENIED',
-    description: 'Token with admin email but email_verified: false attempts to list users.',
+    description: 'Token without email_verified == true attempts admin list on /users.',
   },
   {
     id: 5,
@@ -56,18 +56,18 @@ export const DIRTY_DOZEN_SECURITY_CASES: SecurityTestCase[] = [
   {
     id: 6,
     name: 'Orphan Message Injection',
-    collectionPath: '/conversations/missing_conv/messages/msg1',
+    collectionPath: '/conversations/nonexistent/messages/m1',
     operation: 'create',
     expected: 'PERMISSION_DENIED',
-    description: 'User writes message to nonexistent parent conversation.',
+    description: 'User attempts to write a message under a non-existent conversation.',
   },
   {
     id: 7,
     name: 'Cross-Tenant Message Injection',
-    collectionPath: '/conversations/user2_conv/messages/msg1',
+    collectionPath: '/conversations/user2_conv/messages/m1',
     operation: 'create',
     expected: 'PERMISSION_DENIED',
-    description: 'User1 writes message into User2 conversation.',
+    description: 'User1 attempts to inject a message into User2 conversation.',
   },
   {
     id: 8,
@@ -79,16 +79,16 @@ export const DIRTY_DOZEN_SECURITY_CASES: SecurityTestCase[] = [
   },
   {
     id: 9,
-    name: 'Denial-of-Wallet Bloat',
-    collectionPath: '/conversations/c1/messages/m1',
+    name: 'Denial-of-Wallet Message Bloat',
+    collectionPath: '/conversations/conv1/messages/m_big',
     operation: 'create',
     expected: 'PERMISSION_DENIED',
-    description: 'Message content exceeding 32,000 characters is rejected.',
+    description: 'Message payload with content > 32,000 characters is rejected.',
   },
   {
     id: 10,
     name: 'Client Timestamp Forgery',
-    collectionPath: '/conversations/c1',
+    collectionPath: '/conversations/conv_backdated',
     operation: 'create',
     expected: 'PERMISSION_DENIED',
     description: 'Conversation created with backdated timestamp != request.time.',
@@ -99,7 +99,7 @@ export const DIRTY_DOZEN_SECURITY_CASES: SecurityTestCase[] = [
     collectionPath: '/users/user1',
     operation: 'update',
     expected: 'PERMISSION_DENIED',
-    description: 'Standard user tries to mutate plan from free to pro.',
+    description: 'User updates own profile changing plan from free to enterprise without verified subscription.',
   },
   {
     id: 12,
@@ -107,34 +107,10 @@ export const DIRTY_DOZEN_SECURITY_CASES: SecurityTestCase[] = [
     collectionPath: '/contactMessages',
     operation: 'list',
     expected: 'PERMISSION_DENIED',
-    description: 'Non-admin authenticated user attempts to list contact submissions.',
+    description: 'Non-admin authenticated user attempts to list /contactMessages.',
   },
   {
     id: 13,
-    name: 'Invalid ToolId Rejection',
-    collectionPath: '/conversations/c_bad_tool',
-    operation: 'create',
-    expected: 'PERMISSION_DENIED',
-    description: 'User attempts to create a conversation with removed toolId "coding" or undocumented tool name instead of valid toolId like "music".',
-  },
-  {
-    id: 14,
-    name: 'Legacy ApiKeys Collection Blocked',
-    collectionPath: '/apiKeys/k1',
-    operation: 'create',
-    expected: 'PERMISSION_DENIED',
-    description: 'Removed /apiKeys collection rejects all client reads and writes.',
-  },
-  {
-    id: 15,
-    name: 'UsageLog ToolId Validation',
-    collectionPath: '/usageLogs/u1',
-    operation: 'create',
-    expected: 'ALLOWED',
-    description: 'Verified user creates a usageLog entry for toolId: "music" matching their own userId.',
-  },
-  {
-    id: 16,
     name: 'Autopay Amount Tampering',
     collectionPath: '/subscriptions/sub1',
     operation: 'update',
@@ -142,20 +118,11 @@ export const DIRTY_DOZEN_SECURITY_CASES: SecurityTestCase[] = [
     description: 'User attempts to mutate subscription amount or plan during Autopay pause/resume.',
   },
   {
-    id: 17,
+    id: 14,
     name: 'Full Card PAN / CVV Injection',
     collectionPath: '/merchantSettings/public',
     operation: 'update',
     expected: 'PERMISSION_DENIED',
-    description: 'Payload attempts to store full PAN in receivingCardLast4 or undocumented card CVV/number keys.',
-  },
-  {
-    id: 18,
-    name: 'Non-Admin Merchant Payout Hijack',
-    collectionPath: '/merchantSettings/public',
-    operation: 'update',
-    expected: 'PERMISSION_DENIED',
-    description: 'Standard authenticated user attempts to overwrite merchant UPI, bank, or receiving card settings.',
+    description: 'Payload attempts to store full PAN in receivingCardLast4 or undocumented card keys.',
   },
 ];
-

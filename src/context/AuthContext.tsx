@@ -186,7 +186,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const isVerified = Boolean(firebaseUser?.emailVerified);
   const isAdmin = Boolean(
-    isVerified &&
+    firebaseUser?.emailVerified &&
       (userProfile?.role === 'admin' ||
         firebaseUser?.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase())
   );
@@ -222,3 +222,4 @@ export function useAuth(): AuthContextValue {
   if (!ctx) throw new Error('useAuth must be used inside AuthProvider');
   return ctx;
 }
+

@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
-import { CheckCircle2, CreditCard, Loader2, Lock, QrCode, RefreshCw, Save, Wallet } from 'lucide-react';
+import {
+  CheckCircle2,
+  CreditCard,
+  Loader2,
+  Lock,
+  QrCode,
+  RefreshCw,
+  Save,
+  Wallet,
+} from 'lucide-react';
 import {
   formatCurrencyAmount,
   getPaymentMethodDefinition,
@@ -61,7 +70,9 @@ const PLAN_DAILY_LIMITS: Record<PlanTier, number> = {
 
 export function AdminDashboardPage() {
   const { isAdmin, authReady } = useAuth();
-  const [tab, setTab] = useState<'users' | 'usage' | 'subscriptions' | 'payments' | 'contact'>('users');
+  const [tab, setTab] = useState<'users' | 'usage' | 'subscriptions' | 'payments' | 'contact'>(
+    'users'
+  );
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [logs, setLogs] = useState<UsageLogRecord[]>([]);
   const [subs, setSubs] = useState<SubscriptionRecord[]>([]);
@@ -101,6 +112,7 @@ export function AdminDashboardPage() {
       setLogs(l);
       setSubs(s);
       setMessages(m);
+
       setMerchantForm({
         merchantName: merchant.merchantName || 'M2M AI',
         upiId: merchant.upiId || '',

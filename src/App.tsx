@@ -46,6 +46,10 @@ function M2MRouter() {
       if (params.has('ultron_pair')) {
         return { view: 'tool', toolId: 'ultron' };
       }
+      const requestedTool = (params.get('tool') || '').trim();
+      if (requestedTool && AI_TOOLS.some((t) => t.id === requestedTool)) {
+        return { view: 'tool', toolId: requestedTool };
+      }
     } catch {
       // Ignore query parsing errors
     }

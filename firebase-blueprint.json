@@ -672,7 +672,6 @@
         "watchCount",
         "watchedAt",
         "createdAt"
-      ]
     }
   },
   "firestore": {
@@ -704,7 +703,6 @@
       "schema": { "$ref": "#/entities/Subscription" },
       "description": "User subscription records."
     },
-
     "/contactMessages/{messageId}": {
       "schema": { "$ref": "#/entities/ContactMessage" },
       "description": "Contact form messages readable only by admins."

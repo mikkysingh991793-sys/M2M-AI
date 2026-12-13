@@ -393,4 +393,3 @@ export function validateStripeSessionVerificationRequest(
   }
   return { ok: true, sessionId: raw };
 }
-
