@@ -28,8 +28,10 @@ import {
   type UltronVoiceTimbre,
 } from '../utils/ultronAudioFx';
 import {
+  acquireMicrophoneStream,
   describeMicrophoneError,
   ensureMicrophoneAccess,
+  getMicrophonePermissionState,
 } from '../lib/microphonePermission';
 import {
   cleanTextForSpeech,
@@ -2134,17 +2136,20 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
     }
 
     setError(null);
-    setStatusLabel('Checking microphone...');
-    const micPerm = await ensureMicrophoneAccess();
-    if (!micPerm.ok) {
-      shouldKeepListeningRef.current = false;
-      setIsListening(false);
-      setStatusLabel('Permission needed');
-      setError(
-        micPerm.error ||
-          'Microphone permission denied. Allow microphone access for touchless commands.'
-      );
-      return;
+    const permState = await getMicrophonePermissionState();
+    if (permState === 'denied') {
+      setStatusLabel('Checking microphone...');
+      const micPerm = await ensureMicrophoneAccess();
+      if (!micPerm.ok) {
+        shouldKeepListeningRef.current = false;
+        setIsListening(false);
+        setStatusLabel('Permission needed');
+        setError(
+          micPerm.error ||
+            'Microphone permission denied. Allow microphone access for touchless commands.'
+        );
+        return;
+      }
     }
 
     shouldKeepListeningRef.current = true;
@@ -2190,7 +2195,7 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
     setError(null);
     setEnrollingVoice(true);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await acquireMicrophoneStream();
       const ctx = new AudioContext();
       const source = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();

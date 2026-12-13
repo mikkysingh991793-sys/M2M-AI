@@ -9,8 +9,12 @@ export function describeMicrophoneError(err: unknown): string {
   const lower = msg.toLowerCase();
   const inIframe = typeof window !== 'undefined' && window.self !== window.top;
 
-  if (errName === 'SecurityError' || lower.includes('secure') || (typeof window !== 'undefined' && !window.isSecureContext)) {
-    return 'Microphone requires a secure HTTPS connection. Open the published app URL over HTTPS or install the standalone app.';
+  if (
+    errName === 'SecurityError' ||
+    lower.includes('secure') ||
+    (typeof window !== 'undefined' && !window.isSecureContext)
+  ) {
+    return 'Microphone requires a secure HTTPS connection. Open the live HTTPS app or installed standalone app.';
   }
 
   if (
@@ -21,9 +25,9 @@ export function describeMicrophoneError(err: unknown): string {
     lower.includes('denied')
   ) {
     if (inIframe) {
-      return 'Microphone permission was blocked inside this embedded preview or phone browser. Open the live published app link directly in Chrome/Safari or install the standalone app, then tap Allow Microphone.';
+      return 'Microphone permission was blocked inside this embedded preview. Install the standalone app or open in your phone browser and allow Microphone.';
     }
-    return 'Microphone permission denied. On your phone: tap the Lock/Settings icon in the address bar -> Permissions -> Microphone -> Allow (and check Phone Settings > Apps > Chrome/M2M > Permissions > Microphone), then tap Allow & Retry Mic.';
+    return 'Microphone permission denied. On your phone: tap the Lock/Settings icon -> Permissions -> Microphone -> Allow (and check Phone Settings > Apps > M2M AI / Chrome > Permissions > Microphone), then tap Allow & Retry Mic.';
   }
 
   if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
@@ -34,13 +38,64 @@ export function describeMicrophoneError(err: unknown): string {
     return 'Microphone is currently busy in another app or phone call. Close the other audio app and tap Retry.';
   }
 
-  return msg || 'Unable to access the device microphone. Please allow microphone permission and try again.';
+  return (
+    msg || 'Unable to access the device microphone. Please allow microphone permission and try again.'
+  );
+}
+
+/**
+ * Checks whether Permissions API explicitly reports 'denied' (non-blocking if unsupported).
+ */
+export async function getMicrophonePermissionState(): Promise<'granted' | 'denied' | 'prompt' | 'unknown'> {
+  if (typeof navigator === 'undefined' || !navigator.permissions?.query) {
+    return 'unknown';
+  }
+  try {
+    const status = await navigator.permissions.query({
+      name: 'microphone' as PermissionName,
+    });
+    if (status.state === 'granted' || status.state === 'denied' || status.state === 'prompt') {
+      return status.state;
+    }
+  } catch {
+    // Safari / some Android WebViews throw on microphone permission query
+  }
+  return 'unknown';
+}
+
+/**
+ * Acquires a single live microphone MediaStream cleanly without double-opening hardware,
+ * trying acoustic echo cancellation first and falling back to { audio: true } for strict Android HALs.
+ */
+export async function acquireMicrophoneStream(): Promise<MediaStream> {
+  if (typeof window === 'undefined' || !window.isSecureContext) {
+    throw new DOMException('Microphone requires an HTTPS secure context.', 'SecurityError');
+  }
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new Error('This browser or app runtime does not support WebRTC microphone capture.');
+  }
+
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    });
+  } catch (err) {
+    const name = err instanceof DOMException ? err.name : '';
+    if (name === 'OverconstrainedError' || name === 'NotFoundError' || name === 'AbortError') {
+      return await navigator.mediaDevices.getUserMedia({ audio: true });
+    }
+    throw err;
+  }
 }
 
 /**
  * Requests explicit microphone permission via getUserMedia before starting
- * Web SpeechRecognition (required on Android Chrome, iOS Safari, and WebView/PWA)
- * and immediately releases the audio hardware tracks so SpeechRecognition can bind cleanly.
+ * Web SpeechRecognition when permission is not yet granted, then cleanly waits
+ * briefly for mobile Android AudioRecord HAL to release the handle.
  */
 export async function ensureMicrophoneAccess(): Promise<MicrophoneAccessResult> {
   if (typeof window === 'undefined') {
@@ -50,28 +105,29 @@ export async function ensureMicrophoneAccess(): Promise<MicrophoneAccessResult> 
   if (!window.isSecureContext) {
     return {
       ok: false,
-      error: 'Microphone requires an HTTPS connection. Open the published HTTPS app link or installed app.',
+      error: 'Microphone requires an HTTPS connection. Open the live HTTPS link or installed standalone app.',
     };
+  }
+
+  const state = await getMicrophonePermissionState();
+  if (state === 'granted') {
+    return { ok: true };
   }
 
   if (!navigator.mediaDevices?.getUserMedia) {
     return {
       ok: false,
-      error: 'This browser does not support WebRTC microphone capture. Open in Chrome, Safari, Edge, or the installed M2M app.',
+      error: 'This browser does not support WebRTC microphone capture. Open in the installed M2M app.',
     };
   }
 
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
-    });
+    const stream = await acquireMicrophoneStream();
     for (const track of stream.getTracks()) {
       track.stop();
     }
+    // Give Android Audio HAL 180ms to release exclusive hardware lock before SpeechRecognition binds
+    await new Promise((resolve) => setTimeout(resolve, 180));
     return { ok: true };
   } catch (err) {
     return {

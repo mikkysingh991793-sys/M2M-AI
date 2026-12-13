@@ -49,7 +49,11 @@ import {
   syncBrowserProxyOriginStorage,
   updateBrowserProxySessionUa,
 } from './server/services/browserProxyService.ts';
-import { resolveM2MtubeUrl } from './server/services/m2mtubeService.ts';
+import {
+  handleM2MtubeDownloadRequest,
+  resolveM2MtubeUrl,
+  searchM2MtubeMusicTracks,
+} from './server/services/m2mtubeService.ts';
 import { runAdvancedBrowserSearch } from './server/services/browserSearchService.ts';
 import {
   validateAiRequest,
@@ -67,10 +71,14 @@ async function bootstrap() {
   const app = express();
   app.set('trust proxy', 1);
 
-  // Baseline security headers (preserving iframe embedding for AI Studio preview)
+  // Baseline security & hardware permission headers (preserving iframe & standalone PWA capabilities)
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader(
+      'Permissions-Policy',
+      'microphone=*, camera=*, geolocation=*, autoplay=*, picture-in-picture=*, fullscreen=*'
+    );
     next();
   });
 
@@ -602,6 +610,25 @@ async function bootstrap() {
       const message = error instanceof Error ? error.message : 'Unable to resolve media link.';
       res.status(400).json({ error: message });
     }
+  });
+
+  app.get('/api/m2mtube/music-search', aiRateLimiter, async (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (!q || q.length > 140) {
+      res.status(400).json({ error: 'Please enter a song or artist query.' });
+      return;
+    }
+    try {
+      const tracks = await searchM2MtubeMusicTracks(q);
+      res.json({ query: q, tracks });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to search music tracks.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.get('/api/m2mtube/download', browserProxyRateLimiter, (req, res) => {
+    void handleM2MtubeDownloadRequest(req, res);
   });
 
   app.options(['/api/browser/session/cookies', '/api/browser/session/storage'], (_req, res) => {

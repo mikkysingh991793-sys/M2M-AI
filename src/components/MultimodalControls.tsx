@@ -15,6 +15,7 @@ import {
 import {
   describeMicrophoneError,
   ensureMicrophoneAccess,
+  getMicrophonePermissionState,
 } from '../lib/microphonePermission';
 
 export type PluginId =
@@ -859,34 +860,51 @@ export function MultimodalActionBar({
       return;
     }
 
-    const perm = await ensureMicrophoneAccess();
-    if (!perm.ok) {
-      onAttachmentError(perm.error || 'Microphone permission denied.');
-      return;
+    const startRecognition = (allowRetryPrompt: boolean) => {
+      try {
+        const rec = new SpeechRec();
+        rec.lang = navigator.language || 'en-IN';
+        rec.interimResults = false;
+        rec.maxAlternatives = 1;
+        setIsDictating(true);
+        rec.onresult = (evt) => {
+          const text = evt.results?.[0]?.[0]?.transcript?.trim();
+          if (text) onDictatePrompt(text);
+        };
+        rec.onerror = (evt) => {
+          setIsDictating(false);
+          if (evt?.error === 'not-allowed' || evt?.error === 'service-not-allowed') {
+            if (allowRetryPrompt) {
+              void ensureMicrophoneAccess().then((perm) => {
+                if (perm.ok) {
+                  startRecognition(false);
+                } else {
+                  onAttachmentError(perm.error || describeMicrophoneError(new Error('Microphone permission denied.')));
+                }
+              });
+            } else {
+              onAttachmentError(describeMicrophoneError(new Error('Microphone permission denied.')));
+            }
+          }
+        };
+        rec.onend = () => setIsDictating(false);
+        rec.start();
+      } catch (err) {
+        setIsDictating(false);
+        onAttachmentError(describeMicrophoneError(err));
+      }
+    };
+
+    const permState = await getMicrophonePermissionState();
+    if (permState === 'denied') {
+      const recovered = await ensureMicrophoneAccess();
+      if (!recovered.ok) {
+        onAttachmentError(recovered.error || describeMicrophoneError(new Error('Microphone permission denied.')));
+        return;
+      }
     }
 
-    try {
-      const rec = new SpeechRec();
-      rec.lang = navigator.language || 'en-IN';
-      rec.interimResults = false;
-      rec.maxAlternatives = 1;
-      setIsDictating(true);
-      rec.onresult = (evt) => {
-        const text = evt.results?.[0]?.[0]?.transcript?.trim();
-        if (text) onDictatePrompt(text);
-      };
-      rec.onerror = (evt) => {
-        setIsDictating(false);
-        if (evt?.error === 'not-allowed' || evt?.error === 'service-not-allowed') {
-          onAttachmentError(describeMicrophoneError(new Error('Microphone permission denied.')));
-        }
-      };
-      rec.onend = () => setIsDictating(false);
-      rec.start();
-    } catch (err) {
-      setIsDictating(false);
-      onAttachmentError(describeMicrophoneError(err));
-    }
+    startRecognition(true);
   };
 
   return (

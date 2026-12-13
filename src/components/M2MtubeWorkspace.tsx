@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowDownToLine,
+  ArrowLeft,
   Bookmark,
   Check,
   ChevronRight,
@@ -12,6 +13,7 @@ import {
   ExternalLink,
   FileArchive,
   Film,
+  FolderDown,
   FolderOpen,
   Headphones,
   Link2,
@@ -19,11 +21,13 @@ import {
   Loader2,
   Music,
   Pause,
+  PictureInPicture2,
   Play,
   Plus,
   Repeat,
   Search,
   Settings,
+  Share2,
   ShieldCheck,
   Shuffle,
   SkipBack,
@@ -37,11 +41,14 @@ import {
 type MainTabId = 'download' | 'play' | 'settings';
 type DownloadSubTabId = 'search' | 'youtube' | 'music' | 'more';
 type EqPresetId = 'flat' | 'bass' | 'bollywood' | 'pop' | 'classical';
+type PlayerMediaMode = 'audio' | 'video';
 
 interface M2MtubeDownloadFormat {
   id: string;
   category: 'music' | 'video' | 'other';
   label: string;
+  subtitle?: string;
+  badge?: string;
   quality: string;
   mimeType: string;
   ext: string;
@@ -49,6 +56,8 @@ interface M2MtubeDownloadFormat {
   directMediaUrl: string | null;
   downloadProxyUrl: string | null;
   streamableAudioOnly: boolean;
+  bitrateKbps?: number;
+  resolutionHeight?: number;
 }
 
 interface M2MtubeResolvedResult {
@@ -77,6 +86,19 @@ interface YouTubeFeedVideo {
   canonicalUrl: string;
 }
 
+interface M2MtubeMusicTrackResult {
+  id: string;
+  title: string;
+  artist: string;
+  durationText: string;
+  durationSeconds: number;
+  thumbnailUrl: string;
+  audioUrl: string | null;
+  youtubeId: string | null;
+  canonicalUrl: string;
+  sourceLabel: string;
+}
+
 interface LarkTrack {
   id: string;
   title: string;
@@ -85,6 +107,7 @@ interface LarkTrack {
   thumbnailUrl: string;
   youtubeId?: string | null;
   audioUrl?: string | null;
+  videoUrl?: string | null;
   sourceLabel: string;
   isLocal?: boolean;
 }
@@ -93,6 +116,7 @@ interface SavedDownloadRecord {
   id: string;
   title: string;
   subtitle: string;
+  fileName: string;
   category: 'music' | 'video' | 'other';
   ext: string;
   quality: string;
@@ -292,6 +316,7 @@ export function M2MtubeWorkspace() {
   });
   const [isSearching, setIsSearching] = useState(false);
   const [searchResults, setSearchResults] = useState<YouTubeFeedVideo[]>([]);
+  const [musicSearchResults, setMusicSearchResults] = useState<LarkTrack[]>([]);
   const [ytFeedVideos, setYtFeedVideos] = useState<YouTubeFeedVideo[]>([]);
   const [ytFeedCategory, setYtFeedCategory] = useState('music');
   const [isLoadingFeed, setIsLoadingFeed] = useState(false);
@@ -301,6 +326,8 @@ export function M2MtubeWorkspace() {
   // Resolver Sheet State
   const [resolvingUrl, setResolvingUrl] = useState(false);
   const [resolvedModal, setResolvedModal] = useState<M2MtubeResolvedResult | null>(null);
+  const [selectedFormatId, setSelectedFormatId] = useState<string>('');
+  const [isExportingDownload, setIsExportingDownload] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ type: 'error' | 'ok'; text: string } | null>(null);
 
   // Downloads & Offline Bookmarks
@@ -341,9 +368,10 @@ export function M2MtubeWorkspace() {
     }
   });
 
-  // Lark Audio-Only Player State
+  // Lark Audio & Background Video Player State
   const [queue, setQueue] = useState<LarkTrack[]>(CURATED_MUSIC_MIXES);
   const [currentTrack, setCurrentTrack] = useState<LarkTrack | null>(CURATED_MUSIC_MIXES[0]);
+  const [playerMediaMode, setPlayerMediaMode] = useState<PlayerMediaMode>('audio');
   const [isPlaying, setIsPlaying] = useState(false);
   const [playbackSpeed, setPlaybackSpeed] = useState(1.0);
   const [shuffleOn, setShuffleOn] = useState(false);
@@ -360,10 +388,13 @@ export function M2MtubeWorkspace() {
   const [localFiles, setLocalFiles] = useState<LarkTrack[]>([]);
 
   const htmlAudioRef = useRef<HTMLAudioElement | null>(null);
+  const htmlVideoRef = useRef<HTMLVideoElement | null>(null);
   const ytAudioIframeRef = useRef<HTMLIFrameElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const eqFiltersRef = useRef<BiquadFilterNode[]>([]);
   const mediaSourceConnectedRef = useRef<HTMLAudioElement | null>(null);
+  const keepAliveOscRef = useRef<OscillatorNode | null>(null);
+  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
 
   // Sync persisted stores
   useEffect(() => {
@@ -478,11 +509,113 @@ export function M2MtubeWorkspace() {
     setDurationSec(parseDurationLabelToSec(currentTrack.durationLabel));
   }, [currentTrack?.id]);
 
-  // Sync HTMLAudioElement (direct stream / local MP3) OR hidden YouTube audio-only iframe
+  // Keep mobile AudioContext & Screen WakeLock alive so playback persists even after exiting/minimizing the app
+  useEffect(() => {
+    if (!isPlaying) {
+      if (keepAliveOscRef.current) {
+        try {
+          keepAliveOscRef.current.stop();
+          keepAliveOscRef.current.disconnect();
+        } catch {
+          // ignore
+        }
+        keepAliveOscRef.current = null;
+      }
+      if (wakeLockRef.current) {
+        void wakeLockRef.current.release().catch(() => {});
+        wakeLockRef.current = null;
+      }
+      return;
+    }
+
+    // Silent ultra-low-gain oscillator keeps mobile WebAudio session active across minimize/screen-off
+    if (typeof window !== 'undefined' && !keepAliveOscRef.current) {
+      try {
+        const Ctx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (Ctx) {
+          const ctx = audioCtxRef.current || new Ctx();
+          audioCtxRef.current = ctx;
+          if (ctx.state === 'suspended') {
+            void ctx.resume().catch(() => {});
+          }
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          gain.gain.value = 0.00001;
+          osc.frequency.value = 220;
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          keepAliveOscRef.current = osc;
+        }
+      } catch {
+        // ignore WebAudio restrictions
+      }
+    }
+
+    const nav = navigator as unknown as {
+      wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+    };
+    if (nav.wakeLock && !wakeLockRef.current) {
+      void nav.wakeLock
+        .request('screen')
+        .then((s) => {
+          wakeLockRef.current = s;
+        })
+        .catch(() => {});
+    }
+  }, [isPlaying]);
+
+  // Auto-enter Picture-in-Picture when Video Mode plays direct MP4/video and user exits/minimizes app
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onVisibilityChange = () => {
+      if (!isPlaying) return;
+      if (document.visibilityState === 'hidden') {
+        if (audioCtxRef.current?.state === 'suspended') {
+          void audioCtxRef.current.resume().catch(() => {});
+        }
+        if (
+          playerMediaMode === 'video' &&
+          htmlVideoRef.current &&
+          document.pictureInPictureEnabled &&
+          !document.pictureInPictureElement &&
+          currentTrack?.videoUrl
+        ) {
+          void htmlVideoRef.current.requestPictureInPicture?.().catch(() => {});
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [isPlaying, playerMediaMode, currentTrack?.videoUrl]);
+
+  // Sync native HTMLAudioElement, HTMLVideoElement, OR YouTube embed engine
   useEffect(() => {
     const audio = htmlAudioRef.current;
+    const video = htmlVideoRef.current;
+    const useVideoElement = Boolean(playerMediaMode === 'video' && currentTrack?.videoUrl);
+
+    if (video) {
+      if (useVideoElement && currentTrack?.videoUrl) {
+        if (video.src !== currentTrack.videoUrl) {
+          video.src = currentTrack.videoUrl;
+          video.load();
+        }
+        video.playbackRate = playbackSpeed;
+        if (isPlaying) {
+          void video.play().catch(() => {});
+        } else {
+          video.pause();
+        }
+      } else {
+        video.pause();
+      }
+    }
+
     if (audio) {
-      if (currentTrack?.audioUrl) {
+      if (!useVideoElement && currentTrack?.audioUrl) {
         if (audio.src !== currentTrack.audioUrl) {
           audio.src = currentTrack.audioUrl;
           audio.load();
@@ -500,7 +633,12 @@ export function M2MtubeWorkspace() {
     }
 
     const ytIframe = ytAudioIframeRef.current;
-    if (ytIframe?.contentWindow && currentTrack?.youtubeId && !currentTrack.audioUrl) {
+    if (
+      ytIframe?.contentWindow &&
+      currentTrack?.youtubeId &&
+      !currentTrack.audioUrl &&
+      !(playerMediaMode === 'video' && currentTrack.videoUrl)
+    ) {
       const rate = snapYtRate(playbackSpeed);
       try {
         ytIframe.contentWindow.postMessage(
@@ -519,64 +657,9 @@ export function M2MtubeWorkspace() {
         // ignore cross-origin postMessage restrictions
       }
     }
-  }, [currentTrack, isPlaying, playbackSpeed]);
+  }, [currentTrack, isPlaying, playbackSpeed, playerMediaMode]);
 
-  // Smooth elapsed scrubber timer & auto-advance
-  useEffect(() => {
-    if (!isPlaying || !currentTrack) return;
-    const timer = window.setInterval(() => {
-      if (currentTrack.audioUrl && htmlAudioRef.current) {
-        const el = htmlAudioRef.current;
-        setElapsedSec(el.currentTime);
-        if (Number.isFinite(el.duration) && el.duration > 0) {
-          setDurationSec(el.duration);
-        }
-      } else {
-        setElapsedSec((prev) => {
-          const next = prev + 0.5 * playbackSpeed;
-          if (next >= durationSec) {
-            if (repeatMode === 'one') return 0;
-            handleNextTrack();
-            return 0;
-          }
-          return next;
-        });
-      }
-    }, 500);
-    return () => window.clearInterval(timer);
-  }, [isPlaying, currentTrack, playbackSpeed, durationSec, repeatMode]);
-
-  // Sleep Timer countdown
-  useEffect(() => {
-    if (sleepMinutes <= 0) {
-      setSleepRemainingSec(0);
-      return;
-    }
-    setSleepRemainingSec(sleepMinutes * 60);
-    const id = window.setInterval(() => {
-      setSleepRemainingSec((prev) => {
-        if (prev <= 1) {
-          setIsPlaying(false);
-          setSleepMinutes(0);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [sleepMinutes]);
-
-  const handlePlayLarkTrack = (track: LarkTrack, openPlayTab = true) => {
-    setQueue((prev) => (prev.some((t) => t.id === track.id) ? prev : [track, ...prev]));
-    setCurrentTrack(track);
-    setIsPlaying(true);
-    setElapsedSec(0);
-    if (openPlayTab) {
-      setMainTab('play');
-    }
-  };
-
-  const handleNextTrack = () => {
+  const handleNextTrack = useCallback(() => {
     if (queue.length === 0 || !currentTrack) return;
     if (shuffleOn && queue.length > 1) {
       const others = queue.filter((t) => t.id !== currentTrack.id);
@@ -600,33 +683,216 @@ export function M2MtubeWorkspace() {
       setCurrentTrack(queue[nextIdx]);
       setIsPlaying(true);
     }
-  };
+  }, [queue, currentTrack, shuffleOn, repeatMode]);
 
-  const handlePrevTrack = () => {
+  const handlePrevTrack = useCallback(() => {
     if (queue.length === 0 || !currentTrack) return;
     if (elapsedSec > 5) {
-      handleSeek(0);
+      setElapsedSec(0);
+      if (htmlAudioRef.current) htmlAudioRef.current.currentTime = 0;
+      if (htmlVideoRef.current) htmlVideoRef.current.currentTime = 0;
       return;
     }
     const idx = queue.findIndex((t) => t.id === currentTrack.id);
     const prevIdx = idx <= 0 ? queue.length - 1 : idx - 1;
     setCurrentTrack(queue[prevIdx]);
     setIsPlaying(true);
-  };
+  }, [queue, currentTrack, elapsedSec]);
 
-  const handleSeek = (nextSec: number) => {
-    setElapsedSec(nextSec);
-    if (currentTrack?.audioUrl && htmlAudioRef.current) {
-      htmlAudioRef.current.currentTime = nextSec;
-    } else if (currentTrack?.youtubeId && ytAudioIframeRef.current?.contentWindow) {
-      try {
-        ytAudioIframeRef.current.contentWindow.postMessage(
-          JSON.stringify({ event: 'command', func: 'seekTo', args: [Math.round(nextSec), true] }),
-          '*'
-        );
-      } catch {
-        // ignore
+  const handleSeek = useCallback(
+    (nextSec: number) => {
+      const safe = Math.max(0, Math.min(durationSec || 600, nextSec));
+      setElapsedSec(safe);
+      if (playerMediaMode === 'video' && currentTrack?.videoUrl && htmlVideoRef.current) {
+        htmlVideoRef.current.currentTime = safe;
+      } else if (currentTrack?.audioUrl && htmlAudioRef.current) {
+        htmlAudioRef.current.currentTime = safe;
+      } else if (currentTrack?.youtubeId && ytAudioIframeRef.current?.contentWindow) {
+        try {
+          ytAudioIframeRef.current.contentWindow.postMessage(
+            JSON.stringify({ event: 'command', func: 'seekTo', args: [Math.round(safe), true] }),
+            '*'
+          );
+        } catch {
+          // ignore
+        }
       }
+    },
+    [currentTrack, durationSec, playerMediaMode]
+  );
+
+  // Smooth elapsed scrubber timer & auto-advance
+  useEffect(() => {
+    if (!isPlaying || !currentTrack) return;
+    const timer = window.setInterval(() => {
+      if (playerMediaMode === 'video' && currentTrack.videoUrl && htmlVideoRef.current) {
+        const vel = htmlVideoRef.current;
+        setElapsedSec(vel.currentTime);
+        if (Number.isFinite(vel.duration) && vel.duration > 0) {
+          setDurationSec(vel.duration);
+        }
+      } else if (currentTrack.audioUrl && htmlAudioRef.current) {
+        const el = htmlAudioRef.current;
+        setElapsedSec(el.currentTime);
+        if (Number.isFinite(el.duration) && el.duration > 0) {
+          setDurationSec(el.duration);
+        }
+      } else {
+        setElapsedSec((prev) => {
+          const next = prev + 0.5 * playbackSpeed;
+          if (next >= durationSec) {
+            if (repeatMode === 'one') return 0;
+            handleNextTrack();
+            return 0;
+          }
+          return next;
+        });
+      }
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [isPlaying, currentTrack, playbackSpeed, durationSec, repeatMode, playerMediaMode, handleNextTrack]);
+
+  // Sleep Timer countdown
+  useEffect(() => {
+    if (sleepMinutes <= 0) {
+      setSleepRemainingSec(0);
+      return;
+    }
+    setSleepRemainingSec(sleepMinutes * 60);
+    const id = window.setInterval(() => {
+      setSleepRemainingSec((prev) => {
+        if (prev <= 1) {
+          setIsPlaying(false);
+          setSleepMinutes(0);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [sleepMinutes]);
+
+  const handlePlayLarkTrack = useCallback(
+    (track: LarkTrack, openPlayTab = true, preferredMode?: PlayerMediaMode) => {
+      const nextMode: PlayerMediaMode =
+        preferredMode ?? (track.videoUrl && !settings.audioOnlyDefault ? 'video' : 'audio');
+      setPlayerMediaMode(nextMode);
+      setQueue((prev) => (prev.some((t) => t.id === track.id) ? prev : [track, ...prev]));
+      setCurrentTrack(track);
+      setIsPlaying(true);
+      setElapsedSec(0);
+      if (openPlayTab) {
+        setMainTab('play');
+      }
+
+      // Silently enrich YouTube tracks with direct playable stream if found so native lockscreen background audio works
+      if (track.youtubeId && !track.audioUrl && !track.isLocal) {
+        void fetch('/api/m2mtube/resolve', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: `https://www.youtube.com/watch?v=${track.youtubeId}` }),
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((resolved: M2MtubeResolvedResult | null) => {
+            if (!resolved) return;
+            if (resolved.playableAudioUrl || resolved.playableVideoUrl) {
+              setCurrentTrack((prev) =>
+                prev && prev.id === track.id
+                  ? {
+                      ...prev,
+                      audioUrl: prev.audioUrl || resolved.playableAudioUrl,
+                      videoUrl: prev.videoUrl || resolved.playableVideoUrl,
+                    }
+                  : prev
+              );
+            }
+          })
+          .catch(() => {});
+      }
+    },
+    [settings.audioOnlyDefault]
+  );
+
+  // Full Android Lockscreen / Notification Shade Media Controls (MediaSession API)
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !currentTrack) {
+      return;
+    }
+    try {
+      const art = currentTrack.thumbnailUrl || `${window.location.origin}/pwa-512x512.png`;
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: currentTrack.title,
+        artist: currentTrack.artist || 'M2Mtube',
+        album: playerMediaMode === 'video' ? 'M2Mtube Video Background' : 'M2Mtube Lark Stream',
+        artwork: [
+          { src: art, sizes: '480x360', type: 'image/jpeg' },
+          { src: `${window.location.origin}/pwa-512x512.png`, sizes: '512x512', type: 'image/png' },
+        ],
+      });
+      navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+
+      navigator.mediaSession.setActionHandler('play', () => setIsPlaying(true));
+      navigator.mediaSession.setActionHandler('pause', () => setIsPlaying(false));
+      navigator.mediaSession.setActionHandler('previoustrack', () => handlePrevTrack());
+      navigator.mediaSession.setActionHandler('nexttrack', () => handleNextTrack());
+      navigator.mediaSession.setActionHandler('seekbackward', (details) => {
+        handleSeek(elapsedSec - (details.seekOffset || 10));
+      });
+      navigator.mediaSession.setActionHandler('seekforward', (details) => {
+        handleSeek(elapsedSec + (details.seekOffset || 10));
+      });
+      navigator.mediaSession.setActionHandler('seekto', (details) => {
+        if (typeof details.seekTime === 'number') {
+          handleSeek(details.seekTime);
+        }
+      });
+      navigator.mediaSession.setActionHandler('stop', () => setIsPlaying(false));
+
+      if (typeof navigator.mediaSession.setPositionState === 'function' && durationSec > 0) {
+        navigator.mediaSession.setPositionState({
+          duration: durationSec,
+          playbackRate: playbackSpeed,
+          position: Math.min(elapsedSec, durationSec),
+        });
+      }
+    } catch {
+      // ignore unsupported MediaSession operations
+    }
+  }, [
+    currentTrack,
+    isPlaying,
+    playerMediaMode,
+    elapsedSec,
+    durationSec,
+    playbackSpeed,
+    handlePrevTrack,
+    handleNextTrack,
+    handleSeek,
+  ]);
+
+  const handleTogglePiP = async () => {
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+        return;
+      }
+      if (htmlVideoRef.current && typeof htmlVideoRef.current.requestPictureInPicture === 'function') {
+        await htmlVideoRef.current.requestPictureInPicture();
+        setStatusMsg({
+          type: 'ok',
+          text: 'Picture-in-Picture active! Video stays floating even when minimizing.',
+        });
+      } else {
+        setStatusMsg({
+          type: 'ok',
+          text: 'Background media notification active — songs & videos continue playing when minimized.',
+        });
+      }
+    } catch {
+      setStatusMsg({
+        type: 'ok',
+        text: 'Background audio lockscreen playback active even if you exit the app.',
+      });
     }
   };
 
@@ -649,6 +915,11 @@ export function M2MtubeWorkspace() {
         throw new Error(data.error || 'Could not resolve link.');
       }
       setResolvedModal(data);
+      const preferredDefault =
+        data.formats.find((f) => f.id === 'music_mp3_320' && f.downloadProxyUrl) ||
+        data.formats.find((f) => f.downloadProxyUrl) ||
+        data.formats[0];
+      setSelectedFormatId(preferredDefault?.id || '');
     } catch (err) {
       setStatusMsg({
         type: 'error',
@@ -672,13 +943,36 @@ export function M2MtubeWorkspace() {
     setIsSearching(true);
     setStatusMsg(null);
     try {
-      const resp = await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}`);
-      const data = (await resp.json().catch(() => ({}))) as {
+      const [ytResp, musicResp] = await Promise.all([
+        fetch(`/api/youtube/search?q=${encodeURIComponent(q)}`),
+        fetch(`/api/m2mtube/music-search?q=${encodeURIComponent(q)}`),
+      ]);
+      const ytData = (await ytResp.json().catch(() => ({}))) as {
         videos?: YouTubeFeedVideo[];
         error?: string;
       };
-      if (!resp.ok) throw new Error(data.error || 'Search failed.');
-      setSearchResults(data.videos || []);
+      const musicData = (await musicResp.json().catch(() => ({}))) as {
+        tracks?: M2MtubeMusicTrackResult[];
+      };
+      if (ytResp.ok) {
+        setSearchResults(ytData.videos || []);
+      }
+      if (musicResp.ok && Array.isArray(musicData.tracks)) {
+        setMusicSearchResults(
+          musicData.tracks
+            .filter((t) => Boolean(t.audioUrl))
+            .map((t) => ({
+              id: t.id,
+              title: t.title,
+              artist: t.artist,
+              durationLabel: t.durationText || '03:30',
+              thumbnailUrl: t.thumbnailUrl,
+              youtubeId: t.youtubeId,
+              audioUrl: t.audioUrl,
+              sourceLabel: t.sourceLabel,
+            }))
+        );
+      }
     } catch (err) {
       setStatusMsg({
         type: 'error',
@@ -711,27 +1005,114 @@ export function M2MtubeWorkspace() {
     }
   };
 
-  const triggerDownloadFormat = (result: M2MtubeResolvedResult, fmt: M2MtubeDownloadFormat) => {
-    if (!fmt.downloadProxyUrl) {
-      // Stream directly audio-only in Lark Player
-      handlePlayLarkTrack({
-        id: `yt_${result.youtubeId || Date.now()}`,
-        title: result.title,
-        artist: result.artistOrChannel,
-        durationLabel: result.durationText || '03:30',
-        thumbnailUrl: result.thumbnailUrl,
-        youtubeId: result.youtubeId,
-        audioUrl: result.playableAudioUrl,
-        sourceLabel: `${result.platformLabel} Audio`,
+  const exportSavedFileToPhoneManager = async (dl: SavedDownloadRecord) => {
+    setStatusMsg({
+      type: 'ok',
+      text: `Preparing "${dl.fileName}" for your Phone File Manager...`,
+    });
+    try {
+      const resp = await fetch(dl.downloadProxyUrl);
+      if (!resp.ok) throw new Error('File stream unavailable.');
+      const blob = await resp.blob();
+      const file = new File([blob], dl.fileName, {
+        type: blob.type || (dl.ext === 'mp3' ? 'audio/mpeg' : 'video/mp4'),
       });
+
+      const win = window as unknown as {
+        showSaveFilePicker?: (opts?: {
+          suggestedName?: string;
+        }) => Promise<{
+          createWritable: () => Promise<{
+            write: (data: Blob) => Promise<void>;
+            close: () => Promise<void>;
+          }>;
+        }>;
+      };
+
+      if (typeof win.showSaveFilePicker === 'function') {
+        const handle = await win.showSaveFilePicker({ suggestedName: dl.fileName });
+        const writable = await handle.createWritable();
+        await writable.write(blob);
+        await writable.close();
+        setStatusMsg({
+          type: 'ok',
+          text: `Exported "${dl.fileName}" into your chosen File Explorer folder!`,
+        });
+        return;
+      }
+
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: dl.fileName,
+          text: 'Save to Phone File Manager / Files',
+        });
+        setStatusMsg({
+          type: 'ok',
+          text: `Shared / exported "${dl.fileName}" to your File Manager.`,
+        });
+        return;
+      }
+
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = dl.fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+      setStatusMsg({
+        type: 'ok',
+        text: `Saved "${dl.fileName}" to Device Downloads folder (File Explorer -> Downloads).`,
+      });
+    } catch {
+      const a = document.createElement('a');
+      a.href = dl.downloadProxyUrl;
+      a.download = dl.fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setStatusMsg({
+        type: 'ok',
+        text: `Started download "${dl.fileName}" into File Explorer -> Downloads.`,
+      });
+    }
+  };
+
+  const triggerDownloadFormat = async (result: M2MtubeResolvedResult, fmt: M2MtubeDownloadFormat) => {
+    if (!fmt.downloadProxyUrl) {
+      handlePlayLarkTrack(
+        {
+          id: `yt_${result.youtubeId || Date.now()}`,
+          title: result.title,
+          artist: result.artistOrChannel,
+          durationLabel: result.durationText || '03:30',
+          thumbnailUrl: result.thumbnailUrl,
+          youtubeId: result.youtubeId,
+          audioUrl: result.playableAudioUrl,
+          videoUrl: result.playableVideoUrl,
+          sourceLabel: `${result.platformLabel} Stream`,
+        },
+        true,
+        fmt.category === 'video' ? 'video' : 'audio'
+      );
       setResolvedModal(null);
+      setStatusMsg({
+        type: 'ok',
+        text: 'Playing in background! For direct MP3 File Explorer downloads, pick any song from the Music Search results.',
+      });
       return;
     }
 
+    setIsExportingDownload(true);
+    const cleanTitle = result.title.replace(/[/\\<>:"|?*\r\n]+/g, ' ').trim().slice(0, 64) || 'M2M_Media';
+    const fileName = `${cleanTitle} (${fmt.quality.replace(/\s+/g, '_')}).${fmt.ext}`;
     const record: SavedDownloadRecord = {
       id: `dl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       title: result.title,
       subtitle: `${result.artistOrChannel} · ${fmt.label}`,
+      fileName,
       category: fmt.category,
       ext: fmt.ext,
       quality: fmt.quality,
@@ -740,36 +1121,44 @@ export function M2MtubeWorkspace() {
     };
     setDownloadsHistory((prev) => [record, ...prev].slice(0, 40));
 
+    // Trigger native HTTP attachment download -> automatically exports to Phone File Explorer / Downloads/
     const a = document.createElement('a');
     a.href = fmt.downloadProxyUrl;
-    a.download = '';
+    a.download = fileName;
     document.body.appendChild(a);
     a.click();
     a.remove();
 
+    setIsExportingDownload(false);
+    setResolvedModal(null);
     setStatusMsg({
       type: 'ok',
-      text: `Started download: ${result.title} (${fmt.quality}). Check your browser downloads or Play tab.`,
+      text: `Downloading "${fileName}" directly to your phone File Explorer (Downloads folder)!`,
     });
   };
 
   const handleImportLocalMedia = (files: FileList | null) => {
     if (!files || files.length === 0) return;
-    const imported: LarkTrack[] = Array.from(files).map((f) => ({
-      id: `local_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      title: f.name.replace(/\.[^.]+$/, ''),
-      artist: 'Local Device Track',
-      durationLabel: 'Audio',
-      thumbnailUrl: '',
-      youtubeId: null,
-      audioUrl: URL.createObjectURL(f),
-      sourceLabel: 'Device File',
-      isLocal: true,
-    }));
+    const imported: LarkTrack[] = Array.from(files).map((f) => {
+      const isVid = f.type.startsWith('video/') || /\.(mp4|webm|mov|mkv)$/i.test(f.name);
+      const blobUrl = URL.createObjectURL(f);
+      return {
+        id: `local_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        title: f.name.replace(/\.[^.]+$/, ''),
+        artist: 'Local Device Track',
+        durationLabel: isVid ? 'Video' : 'Audio',
+        thumbnailUrl: '',
+        youtubeId: null,
+        audioUrl: isVid ? null : blobUrl,
+        videoUrl: isVid ? blobUrl : null,
+        sourceLabel: 'Device File',
+        isLocal: true,
+      };
+    });
     setLocalFiles((prev) => [...imported, ...prev]);
     if (imported[0]) {
-      handlePlayLarkTrack(imported[0], true);
-      setStatusMsg({ type: 'ok', text: `Loaded ${imported.length} device file(s) into Lark Player.` });
+      handlePlayLarkTrack(imported[0], true, imported[0].videoUrl ? 'video' : 'audio');
+      setStatusMsg({ type: 'ok', text: `Loaded ${imported.length} device file(s) into M2Mtube Player.` });
     }
   };
 
@@ -777,18 +1166,19 @@ export function M2MtubeWorkspace() {
     setMusicGenreQuery(query);
     setIsSearching(true);
     try {
-      const resp = await fetch(`/api/youtube/search?q=${encodeURIComponent(query)}`);
-      const data = (await resp.json()) as { videos?: YouTubeFeedVideo[] };
-      if (resp.ok && Array.isArray(data.videos) && data.videos.length > 0) {
+      const resp = await fetch(`/api/m2mtube/music-search?q=${encodeURIComponent(query)}`);
+      const data = (await resp.json()) as { tracks?: M2MtubeMusicTrackResult[] };
+      if (resp.ok && Array.isArray(data.tracks) && data.tracks.length > 0) {
         setMusicLiveTracks(
-          data.videos.map((v) => ({
-            id: `yt_${v.videoId}`,
-            title: v.title,
-            artist: v.channelName,
-            durationLabel: v.durationText || '03:30',
-            thumbnailUrl: v.thumbnailUrl,
-            youtubeId: v.videoId,
-            sourceLabel: 'Online Audio',
+          data.tracks.map((t) => ({
+            id: t.id,
+            title: t.title,
+            artist: t.artist,
+            durationLabel: t.durationText || '03:30',
+            thumbnailUrl: t.thumbnailUrl,
+            youtubeId: t.youtubeId,
+            audioUrl: t.audioUrl,
+            sourceLabel: t.sourceLabel,
           }))
         );
       }
@@ -813,20 +1203,30 @@ export function M2MtubeWorkspace() {
     });
   };
 
-  // Hidden YouTube iframe source strictly for audio-only playback (no visible video window!)
-  const hiddenYtSrc =
-    currentTrack?.youtubeId && !currentTrack.audioUrl
+  const ytIframeSrc =
+    currentTrack?.youtubeId && !currentTrack.audioUrl && !(playerMediaMode === 'video' && currentTrack.videoUrl)
       ? `https://www.youtube-nocookie.com/embed/${encodeURIComponent(
           currentTrack.youtubeId
-        )}?enablejsapi=1&autoplay=${isPlaying ? '1' : '0'}&rel=0&playsinline=1&controls=0`
+        )}?enablejsapi=1&autoplay=${isPlaying ? '1' : '0'}&rel=0&playsinline=1&controls=${
+          playerMediaMode === 'video' ? '1' : '0'
+        }`
       : '';
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-[#0E0F12] text-[#F4F5F7] overflow-hidden relative">
-      {/* Hidden Audio Elements (zero video playback shown for online songs!) */}
+    <div
+      className="flex-1 min-h-0 flex flex-col bg-[#0E0F12] text-[#F4F5F7] overflow-hidden relative select-none"
+      onContextMenu={(e) => {
+        const tag = (e.target as HTMLElement)?.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
+          e.preventDefault();
+        }
+      }}
+    >
+      {/* Background HTML Audio Element (for direct MP3/M4A & audio-only songs) */}
       <audio
         ref={htmlAudioRef}
         crossOrigin="anonymous"
+        playsInline
         onEnded={() => {
           if (repeatMode === 'one' && htmlAudioRef.current) {
             htmlAudioRef.current.currentTime = 0;
@@ -837,12 +1237,13 @@ export function M2MtubeWorkspace() {
         }}
         className="hidden"
       />
-      {hiddenYtSrc && (
+      {/* Background YouTube iframe when playing in audio mode OR offscreen */}
+      {ytIframeSrc && (playerMediaMode === 'audio' || mainTab !== 'play') && (
         <iframe
           ref={ytAudioIframeRef}
           title="M2Mtube Audio Stream Engine"
-          src={hiddenYtSrc}
-          allow="autoplay; encrypted-media"
+          src={ytIframeSrc}
+          allow="autoplay; encrypted-media; picture-in-picture"
           className="fixed -left-[9999px] top-0 w-px h-px opacity-0 pointer-events-none"
         />
       )}
@@ -1054,11 +1455,84 @@ export function M2MtubeWorkspace() {
                   </div>
                 </div>
 
-                {/* Live Search Results */}
+                {/* Direct MP3 Playable & File-Manager Downloadable Music Results */}
+                {musicSearchResults.length > 0 && (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-sm font-bold text-[#F5B400]">
+                        Instant MP3 Songs (Background + File Manager Ready)
+                      </h2>
+                      <span className="text-xs text-slate-400 font-mono">
+                        {musicSearchResults.length} MP3 streams
+                      </span>
+                    </div>
+                    <div className="rounded-2xl bg-[#16181E] border border-white/10 divide-y divide-white/5">
+                      {musicSearchResults.map((track) => (
+                        <div
+                          key={track.id}
+                          className="p-3 sm:px-4 flex items-center justify-between gap-3 hover:bg-white/[0.03]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handlePlayLarkTrack(track, true, 'audio')}
+                            className="flex items-center gap-3 min-w-0 flex-1 text-left"
+                          >
+                            <div className="w-12 h-12 rounded-lg overflow-hidden bg-black/50 shrink-0">
+                              {track.thumbnailUrl ? (
+                                <img
+                                  src={track.thumbnailUrl}
+                                  alt={track.title}
+                                  draggable={false}
+                                  onContextMenu={(e) => e.preventDefault()}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <div className="w-full h-full flex items-center justify-center text-[#F5B400]">
+                                  <Music className="w-5 h-5" />
+                                </div>
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-xs sm:text-sm font-semibold text-white truncate">
+                                {track.title}
+                              </p>
+                              <p className="text-[11px] text-slate-400 truncate">
+                                {track.artist} · {track.durationLabel} · {track.sourceLabel}
+                              </p>
+                            </div>
+                          </button>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handlePlayLarkTrack(track, true, 'audio')}
+                              className="px-2.5 py-1.5 rounded-lg bg-[#22252F] hover:bg-[#2E3240] text-xs font-semibold text-white inline-flex items-center gap-1"
+                            >
+                              <Play className="w-3.5 h-3.5 text-[#F5B400]" />
+                              <span>Play</span>
+                            </button>
+                            {track.audioUrl && (
+                              <button
+                                type="button"
+                                onClick={() => void handleResolveUrl(track.audioUrl!)}
+                                className="px-2.5 py-1.5 rounded-lg bg-[#F5B400] hover:bg-[#ffc41a] text-[#0E0F12] text-xs font-bold inline-flex items-center gap-1"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>MP3</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Live Video & YouTube Search Results */}
                 {searchResults.length > 0 && (
                   <div className="space-y-3">
                     <div className="flex items-center justify-between">
-                      <h2 className="text-sm font-bold text-white">Search Results</h2>
+                      <h2 className="text-sm font-bold text-white">Video &amp; YouTube Results</h2>
                       <span className="text-xs text-slate-400 font-mono">
                         {searchResults.length} found
                       </span>
@@ -1073,6 +1547,8 @@ export function M2MtubeWorkspace() {
                             <img
                               src={v.thumbnailUrl}
                               alt={v.title}
+                              draggable={false}
+                              onContextMenu={(e) => e.preventDefault()}
                               referrerPolicy="no-referrer"
                               className="w-full h-full object-cover"
                             />
@@ -1089,24 +1565,50 @@ export function M2MtubeWorkspace() {
                                 {v.channelName}
                               </p>
                             </div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
                                 onClick={() =>
-                                  handlePlayLarkTrack({
-                                    id: `yt_${v.videoId}`,
-                                    title: v.title,
-                                    artist: v.channelName,
-                                    durationLabel: v.durationText || '03:30',
-                                    thumbnailUrl: v.thumbnailUrl,
-                                    youtubeId: v.videoId,
-                                    sourceLabel: 'Lark Audio',
-                                  })
+                                  handlePlayLarkTrack(
+                                    {
+                                      id: `yt_${v.videoId}`,
+                                      title: v.title,
+                                      artist: v.channelName,
+                                      durationLabel: v.durationText || '03:30',
+                                      thumbnailUrl: v.thumbnailUrl,
+                                      youtubeId: v.videoId,
+                                      sourceLabel: 'Lark Audio',
+                                    },
+                                    true,
+                                    'audio'
+                                  )
                                 }
-                                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#22252F] hover:bg-[#2C303D] text-xs font-semibold text-white min-h-[38px]"
+                                className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-lg bg-[#22252F] hover:bg-[#2C303D] text-xs font-semibold text-white min-h-[38px]"
                               >
                                 <Headphones className="w-3.5 h-3.5 text-[#F5B400]" />
-                                <span>Play Audio Only</span>
+                                <span>Audio</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handlePlayLarkTrack(
+                                    {
+                                      id: `yt_${v.videoId}`,
+                                      title: v.title,
+                                      artist: v.channelName,
+                                      durationLabel: v.durationText || '03:30',
+                                      thumbnailUrl: v.thumbnailUrl,
+                                      youtubeId: v.videoId,
+                                      sourceLabel: 'Background Video',
+                                    },
+                                    true,
+                                    'video'
+                                  )
+                                }
+                                className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-lg bg-[#22252F] hover:bg-[#2C303D] text-xs font-semibold text-white min-h-[38px]"
+                              >
+                                <Film className="w-3.5 h-3.5 text-sky-400" />
+                                <span>Video</span>
                               </button>
                               <button
                                 type="button"
@@ -1347,22 +1849,22 @@ export function M2MtubeWorkspace() {
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
-                            onClick={() => handlePlayLarkTrack(track, true)}
+                            onClick={() => handlePlayLarkTrack(track, true, 'audio')}
                             className="p-2 rounded-lg bg-[#22252F] hover:bg-[#2E3240] text-white"
-                            title="Stream Audio Only"
+                            title="Stream Audio"
                           >
                             <Headphones className="w-4 h-4 text-[#F5B400]" />
                           </button>
-                          {track.youtubeId && (
+                          {(track.audioUrl || track.youtubeId) && (
                             <button
                               type="button"
                               onClick={() =>
                                 void handleResolveUrl(
-                                  `https://www.youtube.com/watch?v=${track.youtubeId}`
+                                  track.audioUrl || `https://www.youtube.com/watch?v=${track.youtubeId}`
                                 )
                               }
                               className="p-2 rounded-lg bg-[#22252F] hover:bg-[#F5B400] hover:text-[#0E0F12] text-slate-200 transition-colors"
-                              title="Download song"
+                              title="Download MP3 / Formats"
                             >
                               <Download className="w-4 h-4" />
                             </button>
@@ -1421,68 +1923,136 @@ export function M2MtubeWorkspace() {
           </>
         )}
 
-        {/* ==================== PLAY TAB (LARK AUDIO-ONLY STREAMER) ==================== */}
+        {/* ==================== PLAY TAB (BACKGROUND AUDIO & VIDEO PLAYER) ==================== */}
         {mainTab === 'play' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            {/* Left: Lark Music Player Audio-Only Stage */}
+            {/* Left: Lark Background Audio + Video + Picture-in-Picture Stage */}
             <div className="lg:col-span-6 rounded-2xl bg-gradient-to-b from-[#1A2B36] via-[#12161E] to-[#0E0F12] border border-white/10 p-5 sm:p-6 flex flex-col justify-between space-y-5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Disc3 className={`w-4 h-4 text-[#F5B400] ${isPlaying ? 'animate-spin' : ''}`} />
-                  <span className="text-xs font-bold tracking-wide text-slate-200">
-                    LARK AUDIO STREAM · NO VIDEO PLAYBACK
+                  <span className="text-[11px] font-bold tracking-wide text-slate-200">
+                    {playerMediaMode === 'video' ? 'BACKGROUND VIDEO · PIP READY' : 'BACKGROUND AUDIO · LOCKSCREEN LIVE'}
                   </span>
                 </div>
-                {currentTrack && (
-                  <button
-                    type="button"
-                    onClick={() => toggleBookmark(currentTrack)}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border ${
-                      isBookmarked
-                        ? 'border-[#F5B400] text-[#F5B400] bg-[#F5B400]/10'
-                        : 'border-white/15 text-slate-300'
-                    }`}
-                  >
-                    <Bookmark className="w-3.5 h-3.5" />
-                    <span>{isBookmarked ? 'Saved' : 'Save'}</span>
-                  </button>
-                )}
+                <div className="flex items-center gap-1.5">
+                  <div className="inline-flex rounded-lg bg-[#0E0F12] border border-white/10 p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setPlayerMediaMode('audio')}
+                      className={`px-2 py-1 rounded-md font-semibold flex items-center gap-1 ${
+                        playerMediaMode === 'audio' ? 'bg-[#F5B400] text-[#0E0F12]' : 'text-slate-300'
+                      }`}
+                    >
+                      <Headphones className="w-3 h-3" />
+                      <span>Audio</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPlayerMediaMode('video')}
+                      className={`px-2 py-1 rounded-md font-semibold flex items-center gap-1 ${
+                        playerMediaMode === 'video' ? 'bg-[#F5B400] text-[#0E0F12]' : 'text-slate-300'
+                      }`}
+                    >
+                      <Film className="w-3 h-3" />
+                      <span>Video</span>
+                    </button>
+                  </div>
+                  {playerMediaMode === 'video' && currentTrack?.videoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => void handleTogglePiP()}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-semibold text-white"
+                      title="Pop out floating video (Picture-in-Picture)"
+                    >
+                      <PictureInPicture2 className="w-3.5 h-3.5 text-[#F5B400]" />
+                      <span>PiP</span>
+                    </button>
+                  )}
+                  {currentTrack && (
+                    <button
+                      type="button"
+                      onClick={() => toggleBookmark(currentTrack)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border ${
+                        isBookmarked
+                          ? 'border-[#F5B400] text-[#F5B400] bg-[#F5B400]/10'
+                          : 'border-white/15 text-slate-300'
+                      }`}
+                    >
+                      <Bookmark className="w-3.5 h-3.5" />
+                      <span>{isBookmarked ? 'Saved' : 'Save'}</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
-              {/* Cover Art & Live Audio Bars */}
-              <div className="flex flex-col items-center text-center space-y-4 py-2">
-                <div className="w-48 h-48 sm:w-56 sm:h-56 rounded-2xl overflow-hidden bg-[#1B1E26] border border-white/15 shadow-2xl relative flex items-center justify-center">
-                  {currentTrack?.thumbnailUrl ? (
-                    <img
-                      src={currentTrack.thumbnailUrl}
-                      alt={currentTrack.title}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <Headphones className="w-16 h-16 text-[#F5B400]" />
-                  )}
-                  <div className="absolute bottom-2.5 inset-x-0 flex items-end justify-center gap-1 h-6 pointer-events-none">
-                    {[12, 20, 15, 22, 14].map((h, i) => (
-                      <span
-                        key={i}
-                        className={`w-1.5 rounded-full bg-[#F5B400] transition-all ${
-                          isPlaying ? 'animate-pulse' : 'opacity-40'
-                        }`}
-                        style={{ height: isPlaying ? `${h}px` : '6px' }}
+              {/* Cover Art OR Interactive Video Stage */}
+              <div className="flex flex-col items-center text-center space-y-4 py-1">
+                {playerMediaMode === 'video' && (currentTrack?.videoUrl || currentTrack?.youtubeId) ? (
+                  <div className="w-full aspect-video rounded-2xl overflow-hidden bg-black border border-white/15 shadow-2xl relative">
+                    {currentTrack.videoUrl ? (
+                      <video
+                        ref={htmlVideoRef}
+                        playsInline
+                        crossOrigin="anonymous"
+                        controls
+                        onEnded={() => {
+                          if (repeatMode === 'one' && htmlVideoRef.current) {
+                            htmlVideoRef.current.currentTime = 0;
+                            void htmlVideoRef.current.play().catch(() => {});
+                          } else {
+                            handleNextTrack();
+                          }
+                        }}
+                        className="w-full h-full object-contain bg-black"
                       />
-                    ))}
+                    ) : ytIframeSrc ? (
+                      <iframe
+                        ref={ytAudioIframeRef}
+                        title={currentTrack.title}
+                        src={ytIframeSrc}
+                        allow="autoplay; encrypted-media; picture-in-picture"
+                        allowFullScreen
+                        className="w-full h-full border-0"
+                      />
+                    ) : null}
                   </div>
-                </div>
+                ) : (
+                  <div className="w-48 h-48 sm:w-56 sm:h-56 rounded-2xl overflow-hidden bg-[#1B1E26] border border-white/15 shadow-2xl relative flex items-center justify-center">
+                    {currentTrack?.thumbnailUrl ? (
+                      <img
+                        src={currentTrack.thumbnailUrl}
+                        alt={currentTrack.title}
+                        draggable={false}
+                        onContextMenu={(e) => e.preventDefault()}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover pointer-events-none"
+                      />
+                    ) : (
+                      <Headphones className="w-16 h-16 text-[#F5B400]" />
+                    )}
+                    <div className="absolute bottom-2.5 inset-x-0 flex items-end justify-center gap-1 h-6 pointer-events-none">
+                      {[12, 20, 15, 22, 14].map((h, i) => (
+                        <span
+                          key={i}
+                          className={`w-1.5 rounded-full bg-[#F5B400] transition-all ${
+                            isPlaying ? 'animate-pulse' : 'opacity-40'
+                          }`}
+                          style={{ height: isPlaying ? `${h}px` : '6px' }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 <div className="max-w-md">
                   <h2 className="text-lg sm:text-xl font-bold text-white line-clamp-1">
-                    {currentTrack ? currentTrack.title : 'Choose a Song to Stream Audio'}
+                    {currentTrack ? currentTrack.title : 'Choose a Song or Video to Stream'}
                   </h2>
                   <p className="mt-1 text-xs sm:text-sm text-slate-300 truncate">
                     {currentTrack
                       ? `${currentTrack.artist} · ${currentTrack.sourceLabel}`
-                      : 'Search online songs or import local MP3/WAV files'}
+                      : 'Search online songs or import local MP3/MP4 files'}
                   </p>
                 </div>
               </div>
@@ -1745,21 +2315,32 @@ export function M2MtubeWorkspace() {
                     {downloadsHistory.map((dl) => (
                       <div
                         key={dl.id}
-                        className="px-4 py-2.5 flex items-center justify-between gap-3"
+                        className="px-4 py-2.5 flex items-center justify-between gap-2.5"
                       >
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <p className="text-xs font-semibold text-white truncate">{dl.title}</p>
                           <p className="text-[11px] text-slate-400 truncate">
                             {dl.subtitle} · {dl.quality}
                           </p>
                         </div>
-                        <a
-                          href={dl.downloadProxyUrl}
-                          download
-                          className="px-2.5 py-1.5 rounded-lg bg-[#22252F] hover:bg-[#F5B400] hover:text-[#0E0F12] text-xs font-semibold text-slate-200 shrink-0"
-                        >
-                          Save Again
-                        </a>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void exportSavedFileToPhoneManager(dl)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#F5B400] hover:bg-[#ffc41a] text-xs font-bold text-[#0E0F12]"
+                            title="Save / Export directly to Phone File Manager or Files"
+                          >
+                            <FolderDown className="w-3.5 h-3.5" />
+                            <span>File Manager</span>
+                          </button>
+                          <a
+                            href={dl.downloadProxyUrl}
+                            download={dl.fileName}
+                            className="px-2.5 py-1.5 rounded-lg bg-[#22252F] hover:bg-[#2E3240] text-xs font-semibold text-slate-200"
+                          >
+                            Save
+                          </a>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -1934,131 +2515,191 @@ export function M2MtubeWorkspace() {
         })}
       </div>
 
-      {/* DOWNLOAD MEDIA AS RESOLVER MODAL */}
-      {resolvedModal && (
-        <div
-          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
-          onClick={() => setResolvedModal(null)}
-        >
+      {/* MORE FORMATS RESOLVER SHEET (Music M4A/MP3 Bitrates + Video 144p–4K + Auto File Explorer Export) */}
+      {resolvedModal && (() => {
+        const selectedFmt =
+          resolvedModal.formats.find((f) => f.id === selectedFormatId) || resolvedModal.formats[0];
+
+        return (
           <div
-            className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl bg-[#16181E] border border-white/15 p-5 space-y-4 max-h-[85dvh] overflow-y-auto"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+            onClick={() => setResolvedModal(null)}
           >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                {resolvedModal.thumbnailUrl ? (
+            <div
+              className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl bg-[#18191D] border border-white/10 flex flex-col max-h-[90dvh] overflow-hidden shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Sheet Header matching Snaptube / Lark "<- More formats" */}
+              <div className="px-4 py-3.5 border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setResolvedModal(null)}
+                    className="p-1.5 rounded-lg text-slate-200 hover:bg-white/10"
+                    aria-label="Back"
+                  >
+                    <ArrowLeft className="w-5 h-5" />
+                  </button>
+                  <div className="min-w-0">
+                    <h3 className="text-base font-bold text-white leading-tight">More formats</h3>
+                    <p className="text-[11px] text-slate-400 truncate">
+                      {resolvedModal.title} · Auto-exports to File Manager
+                    </p>
+                  </div>
+                </div>
+                {resolvedModal.thumbnailUrl && (
                   <img
                     src={resolvedModal.thumbnailUrl}
                     alt={resolvedModal.title}
+                    draggable={false}
+                    onContextMenu={(e) => e.preventDefault()}
                     referrerPolicy="no-referrer"
-                    className="w-16 h-12 rounded-lg object-cover bg-black shrink-0"
+                    className="w-11 h-8 rounded object-cover shrink-0 bg-black"
                   />
-                ) : (
-                  <span className="w-12 h-12 rounded-lg bg-[#F5B400]/15 text-[#F5B400] flex items-center justify-center shrink-0">
-                    <Link2 className="w-5 h-5" />
-                  </span>
                 )}
-                <div className="min-w-0">
-                  <p className="text-[11px] font-bold text-[#F5B400] uppercase">
-                    {resolvedModal.platformLabel}
-                  </p>
-                  <h3 className="text-sm font-bold text-white line-clamp-2">
-                    {resolvedModal.title}
-                  </h3>
-                  <p className="text-xs text-slate-400 truncate">
-                    {resolvedModal.artistOrChannel} · {resolvedModal.durationText}
-                  </p>
+              </div>
+
+              {/* Scrollable Music / Video / Others Sections */}
+              <div className="flex-1 overflow-y-auto px-4 py-3 space-y-5">
+                {(['music', 'video', 'other'] as const).map((cat) => {
+                  const items = resolvedModal.formats.filter((f) => f.category === cat);
+                  if (items.length === 0) return null;
+                  const heading =
+                    cat === 'music' ? 'Music' : cat === 'video' ? 'Video' : 'Others (Files / Web)';
+                  const CatIcon = cat === 'music' ? Music : cat === 'video' ? Film : FileArchive;
+
+                  return (
+                    <div key={cat} className="space-y-1.5">
+                      <p className="text-xs font-semibold text-slate-400 px-1 pb-1">{heading}</p>
+                      <div className="space-y-1">
+                        {items.map((fmt) => {
+                          const isSelected = selectedFmt?.id === fmt.id;
+                          return (
+                            <button
+                              key={fmt.id}
+                              type="button"
+                              onClick={() => setSelectedFormatId(fmt.id)}
+                              className={`w-full px-2.5 py-2.5 rounded-xl flex items-center justify-between gap-3 text-left transition-colors ${
+                                isSelected ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]'
+                              }`}
+                            >
+                              <div className="flex items-start gap-3 min-w-0 flex-1">
+                                <span className="w-8 h-8 rounded-lg bg-[#24262D] text-slate-300 flex items-center justify-center shrink-0 mt-0.5">
+                                  <CatIcon className="w-4 h-4" />
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="text-sm font-semibold text-white">
+                                      {fmt.label}
+                                    </span>
+                                    {fmt.badge && (
+                                      <span className="px-1.5 py-0.5 rounded bg-white/15 text-[10px] font-bold text-slate-200 leading-none">
+                                        {fmt.badge}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {fmt.subtitle && (
+                                    <p className="text-[11px] text-slate-400 leading-snug mt-0.5">
+                                      {fmt.subtitle}
+                                    </p>
+                                  )}
+                                  {!fmt.downloadProxyUrl && (
+                                    <p className="text-[10px] text-amber-400 mt-0.5">
+                                      Background Stream Mode (Use Music Search for MP3 File Download)
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-3 shrink-0">
+                                <span className="text-xs font-medium text-slate-300 tabular-nums">
+                                  {fmt.sizeText}
+                                </span>
+                                <span
+                                  className={`w-5 h-5 rounded-full flex items-center justify-center border-2 transition-colors ${
+                                    isSelected
+                                      ? 'bg-[#F5B400] border-[#F5B400] text-[#0E0F12]'
+                                      : 'border-slate-500 bg-transparent'
+                                  }`}
+                                >
+                                  {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                <p className="text-[11px] text-slate-400 bg-[#111216] rounded-xl p-3 border border-white/10">
+                  {resolvedModal.note}
+                </p>
+              </div>
+
+              {/* Sticky Bottom Yellow Download CTA + Quick Play Trigger */}
+              <div className="px-4 py-3.5 bg-[#18191D] border-t border-white/10 space-y-2.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={!selectedFmt || isExportingDownload}
+                  onClick={() => selectedFmt && void triggerDownloadFormat(resolvedModal, selectedFmt)}
+                  className="w-full py-3.5 rounded-full bg-[#F5B400] hover:bg-[#ffc41a] disabled:opacity-60 text-[#0E0F12] font-bold text-sm flex items-center justify-center gap-2 shadow-lg transition-colors"
+                >
+                  {isExportingDownload ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Download className="w-4 h-4" />
+                  )}
+                  <span>
+                    {selectedFmt?.downloadProxyUrl
+                      ? `Download (${selectedFmt.quality}) -> File Manager`
+                      : 'Stream in Background Player'}
+                  </span>
+                </button>
+
+                <div className="flex items-center justify-between gap-2 text-xs px-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handlePlayLarkTrack(
+                        {
+                          id: `res_${Date.now()}`,
+                          title: resolvedModal.title,
+                          artist: resolvedModal.artistOrChannel,
+                          durationLabel: resolvedModal.durationText || '03:30',
+                          thumbnailUrl: resolvedModal.thumbnailUrl,
+                          youtubeId: resolvedModal.youtubeId,
+                          audioUrl: resolvedModal.playableAudioUrl,
+                          videoUrl: resolvedModal.playableVideoUrl,
+                          sourceLabel: `${resolvedModal.platformLabel} Stream`,
+                        },
+                        true,
+                        selectedFmt?.category === 'video' ? 'video' : 'audio'
+                      );
+                      setResolvedModal(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 text-slate-300 hover:text-[#F5B400] font-semibold"
+                  >
+                    <Headphones className="w-3.5 h-3.5 text-[#F5B400]" />
+                    <span>Play in Background</span>
+                  </button>
+
+                  <a
+                    href={resolvedModal.finalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-slate-400 hover:text-white"
+                  >
+                    <span>Source</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setResolvedModal(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <p className="text-xs text-slate-300 bg-[#0E0F12] rounded-xl p-3 border border-white/10">
-              {resolvedModal.note}
-            </p>
-
-            {/* Categorized Download Formats: Music / Video / Others */}
-            {(['music', 'video', 'other'] as const).map((cat) => {
-              const items = resolvedModal.formats.filter((f) => f.category === cat);
-              if (items.length === 0) return null;
-              const heading =
-                cat === 'music' ? 'Music (Audio)' : cat === 'video' ? 'Video' : 'Others (Files / Web)';
-              const CatIcon = cat === 'music' ? Music : cat === 'video' ? Film : FileArchive;
-
-              return (
-                <div key={cat} className="space-y-2">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-300">
-                    <CatIcon className="w-3.5 h-3.5 text-[#F5B400]" />
-                    <span>{heading}</span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {items.map((fmt) => (
-                      <button
-                        key={fmt.id}
-                        type="button"
-                        onClick={() => triggerDownloadFormat(resolvedModal, fmt)}
-                        className="p-3 rounded-xl bg-[#0E0F12] hover:bg-[#22252F] border border-white/10 hover:border-[#F5B400]/60 flex items-center justify-between gap-2 text-left transition-colors"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-white truncate">{fmt.label}</p>
-                          <p className="text-[11px] font-mono text-slate-400">
-                            {fmt.quality} · {fmt.sizeText}
-                          </p>
-                        </div>
-                        <span className="px-2.5 py-1 rounded-lg bg-[#F5B400] text-[#0E0F12] text-[11px] font-bold shrink-0">
-                          {fmt.downloadProxyUrl ? 'Download' : 'Listen'}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
-
-            <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  handlePlayLarkTrack(
-                    {
-                      id: `res_${Date.now()}`,
-                      title: resolvedModal.title,
-                      artist: resolvedModal.artistOrChannel,
-                      durationLabel: resolvedModal.durationText || '03:30',
-                      thumbnailUrl: resolvedModal.thumbnailUrl,
-                      youtubeId: resolvedModal.youtubeId,
-                      audioUrl: resolvedModal.playableAudioUrl,
-                      sourceLabel: `${resolvedModal.platformLabel} Stream`,
-                    },
-                    true
-                  );
-                  setResolvedModal(null);
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#22252F] hover:bg-[#2E3240] text-xs font-semibold text-white"
-              >
-                <Headphones className="w-4 h-4 text-[#F5B400]" />
-                <span>Play Audio-Only in Lark Player</span>
-              </button>
-
-              <a
-                href={resolvedModal.finalUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-white"
-              >
-                <span>Open Source</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

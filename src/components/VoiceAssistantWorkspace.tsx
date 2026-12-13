@@ -20,7 +20,7 @@ import {
   recordUserUsageIncrement,
   type ChatMessageRecord,
 } from '../lib/firestoreService';
-import { describeMicrophoneError } from '../lib/microphonePermission';
+import { acquireMicrophoneStream, describeMicrophoneError } from '../lib/microphonePermission';
 
 export interface VoiceLanguageOption {
   code: string;
@@ -349,18 +349,10 @@ export function VoiceAssistantWorkspace({
     setConnectionState('connecting');
 
     try {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error('Microphone access requires a secure HTTPS browser with WebRTC audio support.');
-      }
-      const token = await getIdToken();
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
+      // Request microphone FIRST directly inside user tap gesture so mobile Android/iOS browsers don't expire activation
+      const stream = await acquireMicrophoneStream();
       streamRef.current = stream;
+      const token = await getIdToken();
 
       const inputCtx = new AudioContext({ sampleRate: 16000 });
       inputCtxRef.current = inputCtx;

@@ -31,7 +31,7 @@ import {
   recordUserUsageIncrement,
 } from '../lib/firestoreService';
 import { extractRateLimitWaitSeconds } from '../lib/aiRetryHelper';
-import { describeMicrophoneError, ensureMicrophoneAccess } from '../lib/microphonePermission';
+import { acquireMicrophoneStream, describeMicrophoneError } from '../lib/microphonePermission';
 import {
   ALL_STUDIO_TRACKS,
   ArrangementSection,
@@ -899,20 +899,7 @@ export function MusicStudioWorkspace({
     }
 
     try {
-      const micCheck = await ensureMicrophoneAccess();
-      if (!micCheck.ok) {
-        setVocalError(micCheck.error || 'Microphone permission denied.');
-        setIsRecordingVocal(false);
-        return;
-      }
-
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
+      const stream = await acquireMicrophoneStream();
       vocalStreamRef.current = stream;
 
       const chunks: Blob[] = [];

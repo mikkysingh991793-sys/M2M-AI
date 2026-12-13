@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Download, Monitor, RefreshCw, Share, Smartphone, WifiOff, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
@@ -40,7 +41,7 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
               <div className="flex items-center gap-2">
                 <Smartphone className="w-5 h-5 text-blue-600 shrink-0" />
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Install M2M AI Like a Native Phone App
+                  Run M2M AI Standalone (Not Inside Chrome)
                 </h3>
               </div>
               <button
@@ -53,7 +54,7 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
             </div>
 
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Once installed, M2M AI launches directly from your phone or PC app drawer in full-screen standalone mode without any browser tabs or Chrome address bar.
+              Install M2M AI once to add it directly to your phone app drawer / home screen. It launches full-screen as an independent app with zero Chrome address bar, no browser tabs, and background media playback.
             </p>
 
             {installPlatform === 'ios' ? (
@@ -67,11 +68,11 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
               </div>
             ) : installPlatform === 'android' ? (
               <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-200 space-y-1.5">
-                <p className="font-bold">Android Phone (Chrome / Edge)</p>
+                <p className="font-bold">Android Phone — Launch Without Chrome</p>
                 <ol className="list-decimal list-inside space-y-1 text-[11px] leading-relaxed">
-                  <li>Open the live published M2M AI link directly in Chrome (outside embedded previews).</li>
-                  <li>Tap the top-right <strong>⋮ Menu</strong> and choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.</li>
-                  <li>Confirm <strong>Install</strong> to add the standalone M2M AI icon alongside YouTube &amp; WhatsApp.</li>
+                  <li>Tap the top-right <strong>⋮ Menu</strong> in Chrome and choose <strong>Install app</strong> (or <strong>Add to Home screen</strong>).</li>
+                  <li>Confirm <strong>Install</strong> to place the standalone M2M AI icon on your home screen.</li>
+                  <li>Always open M2M AI from that home-screen app icon (not inside a Chrome browser tab), or install the native Android APK from <strong>Share &amp; APK</strong>.</li>
                 </ol>
               </div>
             ) : (
@@ -83,7 +84,7 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
                 <ul className="list-disc list-inside space-y-1 text-[11px] leading-relaxed">
                   <li>On Chrome/Edge address bar, click the <strong>Install app</strong> icon to run M2M AI as a standalone window.</li>
                   <li>On Android phones, open Chrome Menu <strong>⋮ -&gt; Install app</strong> for full-screen standalone launch.</li>
-                  <li>Or open the <strong>Phone App &amp; APK</strong> center (or the <code className="font-mono">/android-apk</code> Code folder) to download the standalone Android APK project.</li>
+                  <li>Or open the <strong>Share &amp; APK</strong> modal (or the <code className="font-mono">/android-apk</code> Code folder) to build the standalone Android APK.</li>
                 </ul>
               </div>
             )}
@@ -103,12 +104,58 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
 }
 
 export function OfflineIndicator() {
-  const { isOffline, needRefresh, applyUpdate, dismissRefresh } = usePWAInstall();
+  const {
+    canInstall,
+    canNativePrompt,
+    installPlatform,
+    isInstalled,
+    isOffline,
+    needRefresh,
+    applyUpdate,
+    dismissRefresh,
+    promptInstall,
+  } = usePWAInstall();
+  const [dismissedStandalonePrompt, setDismissedStandalonePrompt] = useState(false);
 
-  if (!isOffline && !needRefresh) return null;
+  const showMobileChromeNotice =
+    !isInstalled &&
+    canInstall &&
+    !dismissedStandalonePrompt &&
+    (installPlatform === 'android' || installPlatform === 'ios') &&
+    typeof window !== 'undefined' &&
+    window.self === window.top;
+
+  if (!isOffline && !needRefresh && !showMobileChromeNotice) return null;
 
   return (
-    <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-2 pointer-events-none px-4 w-full max-w-md">
+    <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-2 pointer-events-none px-3 w-full max-w-md">
+      {showMobileChromeNotice && (
+        <div className="pointer-events-auto w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-900/95 text-white border border-blue-500/40 text-[11px] shadow-xl">
+          <div className="flex items-center gap-2 min-w-0">
+            <Smartphone className="w-4 h-4 text-blue-400 shrink-0" />
+            <span className="truncate">
+              Open as standalone Phone App (no Chrome bar)
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => void promptInstall()}
+              className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 font-bold text-white"
+            >
+              {canNativePrompt ? 'Install App' : 'Open App'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setDismissedStandalonePrompt(true)}
+              aria-label="Dismiss standalone app banner"
+              className="p-1 text-slate-400 hover:text-white"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
       {isOffline && (
         <div className="pointer-events-auto inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-amber-600 text-white text-xs font-semibold shadow-lg">
           <WifiOff className="w-3.5 h-3.5 shrink-0" />

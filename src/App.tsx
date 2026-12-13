@@ -149,7 +149,7 @@ function M2MRouter() {
               const isCurrentTool = route.view === 'tool' && route.toolId === tid;
               const req = convRequests[tid] || null;
               const inactiveClass =
-                tid === 'browser'
+                tid === 'browser' || tid === 'm2mtube'
                   ? 'fixed -left-[9999px] top-0 w-[1280px] h-[720px] opacity-0 pointer-events-none overflow-hidden'
                   : 'hidden';
               return (

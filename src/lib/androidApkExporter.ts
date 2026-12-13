@@ -183,6 +183,10 @@ export function buildAndroidApkProjectFiles(
   if (config.permissions.internet) {
     permissionLines.push('    <uses-permission android:name="android.permission.INTERNET" />');
     permissionLines.push('    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />');
+    permissionLines.push('    <uses-permission android:name="android.permission.WAKE_LOCK" />');
+    permissionLines.push('    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />');
+    permissionLines.push('    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />');
+    permissionLines.push('    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />');
   }
   if (config.permissions.camera) {
     permissionLines.push('    <uses-permission android:name="android.permission.CAMERA" />');
@@ -229,13 +233,20 @@ ${permissionLines.join('\n')}
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.DownloadManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.os.PowerManager
+import android.view.View
+import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
+import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -243,9 +254,11 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 
 class MainActivity : Activity() {
     private lateinit var webView: WebView
+    private var wakeLock: PowerManager.WakeLock? = null
     private var pendingWebPermissionRequest: PermissionRequest? = null
     private var pendingGeoCallback: GeolocationPermissions.Callback? = null
     private var pendingGeoOrigin: String? = null
@@ -272,12 +285,23 @@ class MainActivity : Activity() {
         }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
+    @SuppressLint("SetJavaScriptEnabled", "WakelockTimeout")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ensureRuntimePermissionsOnLaunch()
 
-        webView = WebView(this)
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "M2MAI::BackgroundMediaLock")
+            if (wakeLock?.isHeld == false) wakeLock?.acquire()
+        } catch (_: Exception) {}
+
+        webView = object : WebView(this) {
+            override fun onWindowVisibilityChanged(visibility: Int) {
+                // Keep media songs and videos running when user switches apps or returns to home screen
+                super.onWindowVisibilityChanged(View.VISIBLE)
+            }
+        }
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -290,6 +314,35 @@ class MainActivity : Activity() {
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             useWideViewPort = true
             loadWithOverviewMode = true
+        }
+
+        // Prevent Chrome-like "Copy/Download/Open in Chrome" popups when holding album artwork
+        webView.setOnLongClickListener {
+            val result = webView.hitTestResult
+            result.type == WebView.HitTestResult.IMAGE_TYPE ||
+                result.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+        }
+
+        // Automatically export all M2Mtube & Web downloads directly into Android File Manager / Downloads folder
+        webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            try {
+                val request = DownloadManager.Request(Uri.parse(url))
+                val fileName = URLUtil.guessFileName(url, contentDisposition, mimetype)
+                val cookies = CookieManager.getInstance().getCookie(url)
+                if (!cookies.isNullOrBlank()) request.addRequestHeader("Cookie", cookies)
+                if (!userAgent.isNullOrBlank()) request.addRequestHeader("User-Agent", userAgent)
+                request.setMimeType(mimetype)
+                request.setTitle(fileName)
+                request.setDescription("Exported by M2M AI to File Manager")
+                request.allowScanningByMediaScanner()
+                request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                dm.enqueue(request)
+                Toast.makeText(this, "Saving to Downloads: " + fileName, Toast.LENGTH_SHORT).show()
+            } catch (_: Exception) {
+                Toast.makeText(this, "Download queued in browser", Toast.LENGTH_SHORT).show()
+            }
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -400,6 +453,19 @@ class MainActivity : Activity() {
 
         webView.loadUrl(liveAppUrl)
         setContentView(webView)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        // Keep WebView active so songs & videos continue playing when app is minimized
+        webView.resumeTimers()
+    }
+
+    override fun onDestroy() {
+        try {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        } catch (_: Exception) {}
+        super.onDestroy()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

@@ -244,6 +244,29 @@ export function BackgroundPlayerProvider({ children }: { children: React.ReactNo
     startSeconds,
   ]);
 
+  // Register Android / iOS Lockscreen MediaSession controls when background YouTube video is active
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    if (!parsedVideo.videoId || !autoplay) return;
+    try {
+      const artworkUrl =
+        metadata?.thumbnailUrl ||
+        `https://i.ytimg.com/vi/${parsedVideo.videoId}/hqdefault.jpg`;
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: metadata?.title || `YouTube Video (${parsedVideo.videoId})`,
+        artist: metadata?.authorName || 'M2M AI Video Player',
+        album: 'M2M AI Background Media',
+        artwork: [
+          { src: artworkUrl, sizes: '480x360', type: 'image/jpeg' },
+          { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+        ],
+      });
+      navigator.mediaSession.playbackState = 'playing';
+    } catch {
+      // Ignore MediaSession errors on unsupported runtimes
+    }
+  }, [parsedVideo.videoId, autoplay, metadata]);
+
   const playVideo = useCallback((videoUrl: string, startSec = 0) => {
     const parsed = parseYouTubeInput(videoUrl);
     const resolvedStart = startSec > 0 ? startSec : parsed.startSeconds;

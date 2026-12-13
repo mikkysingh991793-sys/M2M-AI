@@ -20,6 +20,16 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  img,
+  button {
+    -webkit-touch-callout: none;
+  }
+
+  img {
+    user-select: none;
+    -webkit-user-select: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -28,6 +28,11 @@ export default defineConfig(() => {
           theme_color: '#0f172a',
           background_color: '#0f172a',
           display: 'standalone',
+          display_override: ['standalone', 'fullscreen'],
+          prefer_related_applications: false,
+          launch_handler: {
+            client_mode: 'focus-existing',
+          },
           orientation: 'any',
           start_url: '/',
           scope: '/',

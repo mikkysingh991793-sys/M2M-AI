@@ -53,7 +53,22 @@ export function AppDownloadShareModal({ isOpen, onClose }: AppDownloadShareModal
     tone: 'success' | 'error' | 'info';
   } | null>(null);
 
-  const baseShareUrl = M2M_PUBLIC_APP_URL;
+  const activeOrigin =
+    typeof window !== 'undefined' &&
+    window.location.origin.startsWith('https://') &&
+    !window.location.hostname.includes('localhost')
+      ? window.location.origin
+      : M2M_PUBLIC_APP_URL;
+
+  const isRunningOnPublishedUrl =
+    typeof window !== 'undefined' && window.location.origin === M2M_PUBLIC_APP_URL;
+
+  const [shareUrlMode, setShareUrlMode] = useState<'published' | 'current'>(
+    isRunningOnPublishedUrl || activeOrigin === M2M_PUBLIC_APP_URL ? 'published' : 'current'
+  );
+
+  const baseShareUrl =
+    shareUrlMode === 'current' && activeOrigin ? activeOrigin : M2M_PUBLIC_APP_URL;
   const referralUrl = useMemo(() => {
     const uid = userProfile?.uid || firebaseUser?.uid;
     return uid ? `${baseShareUrl}/?ref=${encodeURIComponent(uid)}` : baseShareUrl;
@@ -309,12 +324,40 @@ export function AppDownloadShareModal({ isOpen, onClose }: AppDownloadShareModal
           {/* Section 1: Public Share Link & QR */}
           <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 grid sm:grid-cols-[1fr_140px] gap-4 items-center">
             <div className="space-y-2.5 min-w-0">
-              <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
-                <Share2 className="w-4 h-4 text-blue-600 shrink-0" />
-                <span>Public App Link (Share Anywhere)</span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+                  <Share2 className="w-4 h-4 text-blue-600 shrink-0" />
+                  <span>Public App Link (Share Anywhere)</span>
+                </div>
+                {activeOrigin !== M2M_PUBLIC_APP_URL && (
+                  <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5 text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setShareUrlMode('published')}
+                      className={`px-2 py-1 rounded-md transition-colors ${
+                        shareUrlMode === 'published'
+                          ? 'bg-blue-600 text-white'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      Published URL
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShareUrlMode('current')}
+                      className={`px-2 py-1 rounded-md transition-colors ${
+                        shareUrlMode === 'current'
+                          ? 'bg-blue-600 text-white'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      Current Origin
+                    </button>
+                  </div>
+                )}
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                Share this public link or QR code with friends, clients, or your phone. Everyone can open M2M AI directly and install it as a standalone app.
+                Share this link or QR code to open M2M AI and install it as a standalone phone app. If the <code className="font-mono">ais-pre-...</code> link shows HTTP 404 on external phones, click <strong>Publish</strong> in AI Studio first to put the live public URL online.
               </p>
               <div className="flex items-center gap-2">
                 <input
