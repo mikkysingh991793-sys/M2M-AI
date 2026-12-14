@@ -418,6 +418,21 @@ export function createUltronBridgeHandler(): (
             ts: Date.now(),
           });
         }
+        return;
+      }
+
+      if (msg.type === 'device_sync' && Array.isArray(msg.devices)) {
+        const cleanDevices = msg.devices.slice(0, 40);
+        for (const peer of room.values()) {
+          if (peer.deviceId === registeredClient.deviceId) continue;
+          safeSend(peer.ws, {
+            type: 'device_sync',
+            fromDeviceId: registeredClient.deviceId,
+            fromDeviceName: registeredClient.deviceName,
+            devices: cleanDevices,
+            ts: Date.now(),
+          });
+        }
       }
     });
   });

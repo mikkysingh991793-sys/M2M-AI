@@ -13,10 +13,13 @@ import {
   X,
 } from 'lucide-react';
 import {
+  blobToBase64Audio,
   describeMicrophoneError,
   ensureMicrophoneAccess,
-  getMicrophonePermissionState,
+  normalizeRecordedAudioMimeType,
+  pickSupportedAudioMimeType,
 } from '../lib/microphonePermission';
+import { useAuth } from '../context/AuthContext';
 
 export type PluginId =
   | 'web_search'
@@ -779,12 +782,16 @@ export function MultimodalActionBar({
   onDictatePrompt,
   disabled = false,
 }: MultimodalActionBarProps) {
+  const { firebaseUser, isVerified, getIdToken } = useAuth();
   const [cameraOpen, setCameraOpen] = useState(false);
   const [pluginsOpen, setPluginsOpen] = useState(false);
   const [isDictating, setIsDictating] = useState(false);
+  const [isTranscribingMic, setIsTranscribingMic] = useState(false);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pluginsContainerRef = useRef<HTMLDivElement | null>(null);
+  const dictationRecorderRef = useRef<MediaRecorder | null>(null);
+  const dictationStreamRef = useRef<MediaStream | null>(null);
 
   useEffect(() => {
     if (!pluginsOpen) return;
@@ -832,8 +839,113 @@ export function MultimodalActionBar({
     }
   };
 
+  const stopMediaDictation = () => {
+    try {
+      if (dictationRecorderRef.current && dictationRecorderRef.current.state !== 'inactive') {
+        dictationRecorderRef.current.stop();
+      }
+    } catch {
+      // ignore
+    }
+    dictationRecorderRef.current = null;
+    if (dictationStreamRef.current) {
+      dictationStreamRef.current.getTracks().forEach((t) => t.stop());
+      dictationStreamRef.current = null;
+    }
+    setIsDictating(false);
+  };
+
+  const startMediaRecorderDictation = async (existingStream?: MediaStream) => {
+    if (!onDictatePrompt) return;
+    if (!firebaseUser || !isVerified) {
+      existingStream?.getTracks().forEach((t) => t.stop());
+      onStartVoiceChat?.();
+      return;
+    }
+    if (typeof MediaRecorder === 'undefined') {
+      existingStream?.getTracks().forEach((t) => t.stop());
+      onAttachmentError('Live recording is not supported in this browser. Please use Voice Chat or upload an audio clip.');
+      return;
+    }
+
+    let stream = existingStream;
+    if (!stream) {
+      const access = await ensureMicrophoneAccess(true);
+      if (!access.ok || !access.stream) {
+        onAttachmentError(access.error || describeMicrophoneError(new Error('Microphone permission denied.')));
+        return;
+      }
+      stream = access.stream;
+    }
+
+    dictationStreamRef.current = stream;
+    const preferredMime = pickSupportedAudioMimeType();
+    const recorder = preferredMime
+      ? new MediaRecorder(stream, { mimeType: preferredMime })
+      : new MediaRecorder(stream);
+    const chunks: BlobPart[] = [];
+    const chosenMime = normalizeRecordedAudioMimeType(recorder.mimeType || preferredMime || 'audio/webm');
+
+    recorder.ondataavailable = (evt) => {
+      if (evt.data && evt.data.size > 0) chunks.push(evt.data);
+    };
+
+    recorder.onstop = async () => {
+      stream?.getTracks().forEach((t) => t.stop());
+      dictationStreamRef.current = null;
+      dictationRecorderRef.current = null;
+      setIsDictating(false);
+
+      const blob = new Blob(chunks, { type: chosenMime });
+      if (blob.size < 400) return;
+      setIsTranscribingMic(true);
+      try {
+        const audioBase64 = await blobToBase64Audio(blob);
+        const token = await getIdToken();
+        const resp = await fetch('/api/ai/transcribe', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            audioBase64,
+            mimeType: chosenMime,
+            languageHint: navigator.language || 'Any Language (Auto)',
+            mode: 'verbatim',
+          }),
+        });
+        const data = (await resp.json().catch(() => ({}))) as { transcript?: string; error?: string };
+        if (!resp.ok || !data.transcript) {
+          throw new Error(data.error || 'Could not transcribe recording.');
+        }
+        onDictatePrompt(data.transcript);
+      } catch (err) {
+        onAttachmentError(err instanceof Error ? err.message : 'Unable to transcribe recorded speech.');
+      } finally {
+        setIsTranscribingMic(false);
+      }
+    };
+
+    dictationRecorderRef.current = recorder;
+    recorder.start(250);
+    setIsDictating(true);
+  };
+
   const handleMicDictation = async () => {
     if (!onDictatePrompt) return;
+    if (dictationRecorderRef.current && dictationRecorderRef.current.state !== 'inactive') {
+      stopMediaDictation();
+      return;
+    }
+
+    // Acquire mic stream IMMEDIATELY inside user tap gesture so mobile/tablet OS prompts always work
+    const access = await ensureMicrophoneAccess(true);
+    if (!access.ok || !access.stream) {
+      onAttachmentError(access.error || describeMicrophoneError(new Error('Microphone permission denied.')));
+      return;
+    }
+
     const win = window as unknown as {
       SpeechRecognition?: new () => {
         lang: string;
@@ -855,56 +967,48 @@ export function MultimodalActionBar({
       };
     };
     const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+
+    // On iOS/iPadOS Safari or browsers without Web SpeechRecognition, use MediaRecorder + Gemini 3.5 Transcribe directly
     if (!SpeechRec) {
-      onStartVoiceChat?.();
+      await startMediaRecorderDictation(access.stream);
       return;
     }
 
-    const startRecognition = (allowRetryPrompt: boolean) => {
-      try {
-        const rec = new SpeechRec();
-        rec.lang = navigator.language || 'en-IN';
-        rec.interimResults = false;
-        rec.maxAlternatives = 1;
-        setIsDictating(true);
-        rec.onresult = (evt) => {
-          const text = evt.results?.[0]?.[0]?.transcript?.trim();
-          if (text) onDictatePrompt(text);
-        };
-        rec.onerror = (evt) => {
-          setIsDictating(false);
-          if (evt?.error === 'not-allowed' || evt?.error === 'service-not-allowed') {
-            if (allowRetryPrompt) {
-              void ensureMicrophoneAccess().then((perm) => {
-                if (perm.ok) {
-                  startRecognition(false);
-                } else {
-                  onAttachmentError(perm.error || describeMicrophoneError(new Error('Microphone permission denied.')));
-                }
-              });
-            } else {
-              onAttachmentError(describeMicrophoneError(new Error('Microphone permission denied.')));
-            }
-          }
-        };
-        rec.onend = () => setIsDictating(false);
-        rec.start();
-      } catch (err) {
+    // Release temporary stream briefly for SpeechRecognition on Android HAL, or keep for fallback
+    const liveStream = access.stream;
+    liveStream.getTracks().forEach((t) => t.stop());
+    await new Promise((r) => setTimeout(r, 140));
+
+    try {
+      const rec = new SpeechRec();
+      rec.lang = navigator.language || 'en-IN';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      setIsDictating(true);
+      rec.onresult = (evt) => {
+        const text = evt.results?.[0]?.[0]?.transcript?.trim();
+        if (text) onDictatePrompt(text);
+      };
+      rec.onerror = (evt) => {
         setIsDictating(false);
-        onAttachmentError(describeMicrophoneError(err));
-      }
-    };
-
-    const permState = await getMicrophonePermissionState();
-    if (permState === 'denied') {
-      const recovered = await ensureMicrophoneAccess();
-      if (!recovered.ok) {
-        onAttachmentError(recovered.error || describeMicrophoneError(new Error('Microphone permission denied.')));
-        return;
-      }
+        const code = evt?.error || '';
+        // Mobile Chrome often blocks Web SpeechRecognition if Google App lacks mic permission even when Chrome has Mic!
+        // Seamlessly fall back to MediaRecorder + Gemini 3.5 Transcribe!
+        if (
+          code === 'not-allowed' ||
+          code === 'service-not-allowed' ||
+          code === 'audio-capture' ||
+          code === 'network'
+        ) {
+          void startMediaRecorderDictation();
+        }
+      };
+      rec.onend = () => setIsDictating(false);
+      rec.start();
+    } catch {
+      setIsDictating(false);
+      await startMediaRecorderDictation();
     }
-
-    startRecognition(true);
   };
 
   return (
@@ -1055,9 +1159,9 @@ export function MultimodalActionBar({
         {onDictatePrompt && (
           <button
             type="button"
-            disabled={disabled}
-            onClick={handleMicDictation}
-            title="Dictate prompt with microphone"
+            disabled={disabled || isTranscribingMic}
+            onClick={() => void handleMicDictation()}
+            title={isDictating ? 'Stop recording & transcribe' : 'Dictate prompt with microphone'}
             aria-label="Dictate prompt with microphone"
             className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors disabled:opacity-50 ${
               isDictating
@@ -1065,8 +1169,10 @@ export function MultimodalActionBar({
                 : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
-            <Mic className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{isDictating ? 'Listening...' : 'Dictate'}</span>
+            {isTranscribingMic ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Mic className="w-3.5 h-3.5" />}
+            <span className="hidden sm:inline">
+              {isTranscribingMic ? 'Transcribing...' : isDictating ? 'Tap to Send' : 'Dictate'}
+            </span>
           </button>
         )}
 

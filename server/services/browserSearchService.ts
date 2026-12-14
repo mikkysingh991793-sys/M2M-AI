@@ -5,6 +5,7 @@ import {
   reportModelTransientError,
 } from './geminiService.ts';
 import { fetchTopicVisualMedia } from './mediaSearchService.ts';
+import { shouldUseCloudAi } from './m2mSelfEngine.ts';
 
 export type SearchEngineId = 'google' | 'bing' | 'baidu' | 'yahoo' | 'yandex' | 'naver';
 
@@ -756,6 +757,16 @@ async function fetchAiSearchOverview(params: {
     `[SECOND_POINTS]\n- 1 to 3 concise bullet facts comparing runner-ups, next steps, or 2027 milestones\n` +
     `[MORE_DETAILS]\n2-3 deeper factual points or context when the user clicks "Show more".` +
     groundedContextBlock;
+
+  if (!shouldUseCloudAi()) {
+    return buildLiveGroundedFallbackSummary({
+      query,
+      wikipedia,
+      webResults,
+      newsResults,
+      images,
+    });
+  }
 
   for (const cfg of attemptConfigs) {
     if (isModelInCooldown(cfg.model)) {

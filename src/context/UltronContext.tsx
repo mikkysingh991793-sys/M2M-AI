@@ -9,6 +9,7 @@ import React, {
 } from 'react';
 import {
   ExternalLink,
+  Fingerprint,
   Mic,
   MicOff,
   Smartphone,
@@ -28,10 +29,19 @@ import {
 } from '../utils/ultronAudioFx';
 import {
   acquireMicrophoneStream,
+  blobToBase64Audio,
   describeMicrophoneError,
   ensureMicrophoneAccess,
-  getMicrophonePermissionState,
+  normalizeRecordedAudioMimeType,
+  pickSupportedAudioMimeType,
 } from '../lib/microphonePermission';
+import {
+  clearDeviceBiometric,
+  enrollDeviceBiometric,
+  getBiometricSupportStatus,
+  verifyDeviceBiometric,
+  type BiometricSupportStatus,
+} from '../lib/biometricAuth';
 import {
   cleanTextForSpeech,
   extractRateLimitWaitSeconds,
@@ -130,6 +140,37 @@ export interface AdbBridgeState {
   updatedAt: string | null;
 }
 
+export type UltronControlledItemCategory =
+  | 'light'
+  | 'climate'
+  | 'tv_media'
+  | 'fan_plug'
+  | 'bluetooth'
+  | 'phone'
+  | 'laptop'
+  | 'speaker';
+
+export type UltronConnectionType =
+  | 'wifi_lan'
+  | 'bluetooth'
+  | 'home_assistant'
+  | 'cloud_bridge'
+  | 'adb_wireless';
+
+export interface UltronControlledItem {
+  id: string;
+  name: string;
+  category: UltronControlledItemCategory;
+  connectionType: UltronConnectionType;
+  room: string;
+  entityOrAddress: string;
+  powerState: 'on' | 'off' | 'standby' | 'connected';
+  bluetoothDeviceId?: string;
+  batteryLevel?: number;
+  requiresConfirm?: boolean;
+  lastUpdated: string;
+}
+
 const VOICE_PROFILE_KEY = 'm2m_ultron_voice_profile_v2';
 const HA_CONFIG_KEY = 'm2m_ultron_ha_config_v1';
 const DESKTOP_WS_KEY = 'm2m_ultron_desktop_ws_v1';
@@ -138,6 +179,70 @@ const AUTH_DOCS_KEY = 'm2m_ultron_authorized_docs_v1';
 const AUTH_FOLDERS_KEY = 'm2m_ultron_authorized_folders_v1';
 const REMINDERS_KEY = 'm2m_ultron_reminders_v1';
 const AUDIT_LOG_KEY = 'm2m_ultron_audit_log_v1';
+const CONTROLLED_DEVICES_KEY = 'm2m_ultron_devices_registry_v1';
+
+const DEFAULT_CONTROLLED_DEVICES: UltronControlledItem[] = [
+  {
+    id: 'dev_living_light',
+    name: 'Living Room Smart Light',
+    category: 'light',
+    connectionType: 'home_assistant',
+    room: 'Living Room',
+    entityOrAddress: 'light.living_room',
+    powerState: 'off',
+    lastUpdated: 'Ready',
+  },
+  {
+    id: 'dev_bedroom_ac',
+    name: 'Bedroom Air Conditioner',
+    category: 'climate',
+    connectionType: 'home_assistant',
+    room: 'Bedroom',
+    entityOrAddress: 'climate.bedroom_ac',
+    powerState: 'off',
+    lastUpdated: 'Ready',
+  },
+  {
+    id: 'dev_smart_tv',
+    name: 'Hall Smart TV',
+    category: 'tv_media',
+    connectionType: 'wifi_lan',
+    room: 'Living Room',
+    entityOrAddress: 'media_player.living_room_tv',
+    powerState: 'standby',
+    lastUpdated: 'Ready',
+  },
+  {
+    id: 'dev_ceiling_fan',
+    name: 'Ceiling Fan & Smart Plug',
+    category: 'fan_plug',
+    connectionType: 'wifi_lan',
+    room: 'Office',
+    entityOrAddress: 'switch.office_fan_plug',
+    powerState: 'off',
+    lastUpdated: 'Ready',
+  },
+  {
+    id: 'dev_admin_phone',
+    name: 'Admin Android Phone',
+    category: 'phone',
+    connectionType: 'adb_wireless',
+    room: 'Mobile',
+    entityOrAddress: 'bridge:phone',
+    powerState: 'connected',
+    lastUpdated: 'Ready',
+  },
+  {
+    id: 'dev_admin_pc',
+    name: 'Admin Windows 11 PC',
+    category: 'laptop',
+    connectionType: 'cloud_bridge',
+    room: 'Office',
+    entityOrAddress: 'bridge:desktop',
+    powerState: 'connected',
+    lastUpdated: 'Ready',
+  },
+];
 
 const DEFAULT_AUTHORIZED_DOCS: AuthorizedDocItem[] = [
   {
@@ -255,9 +360,14 @@ interface UltronContextValue {
   retryLastCommand: () => Promise<void>;
   logs: CommandLogEntry[];
   clearLogs: () => void;
-  // Security, Confirmations, Docs, Reminders & Audit Log
+  // Security, Confirmations, Biometrics, Docs, Reminders & Audit Log
+  isAdminBoss: boolean;
+  biometricStatus: BiometricSupportStatus;
+  enrollBiometric: () => Promise<{ ok: boolean; error?: string }>;
+  removeBiometric: () => void;
+  verifyBiometricUnlock: () => Promise<{ ok: boolean; error?: string }>;
   pendingAction: PendingSensitiveAction | null;
-  confirmPendingAction: (pinAttempt?: string) => Promise<void>;
+  confirmPendingAction: (pinAttempt?: string, viaBiometric?: boolean) => Promise<void>;
   cancelPendingAction: () => void;
   authorizedDocs: AuthorizedDocItem[];
   addAuthorizedDoc: (doc: Omit<AuthorizedDocItem, 'id' | 'updatedAt'>) => void;
@@ -271,9 +381,14 @@ interface UltronContextValue {
   removeReminder: (id: string) => void;
   auditTrail: UltronAuditEntry[];
   clearAuditTrail: () => void;
-  // Voice & Command API
+  // Voice, Mobile/Tablet Clip Recorder & Gemini 3.5 Transcribe Command API
   executeUltronCommand: (rawCommand: string, options?: { isRetry?: boolean }) => Promise<void>;
   toggleVoiceListening: () => void;
+  isRecordingClip: boolean;
+  isTranscribingClip: boolean;
+  isEmbeddedMicBlocked: boolean;
+  toggleClipRecording: () => Promise<void>;
+  transcribeAudioCommandFile: (file: File | Blob, fileName?: string) => Promise<void>;
   stopSpeaking: () => void;
   testUltronVoice: () => Promise<void>;
   enrollVoiceprint: () => Promise<void>;
@@ -307,6 +422,23 @@ interface UltronContextValue {
     dispatched: boolean;
     via: 'local' | 'bridge' | 'none';
   };
+  // Multi-Device Home Electronics, Wi-Fi & Bluetooth Hub
+  controlledDevices: UltronControlledItem[];
+  selectedDeviceIds: string[];
+  toggleDeviceSelection: (id: string) => void;
+  selectAllDevices: (selectAll: boolean) => void;
+  addControlledDevice: (item: Omit<UltronControlledItem, 'id' | 'lastUpdated'>) => void;
+  removeControlledDevice: (id: string) => void;
+  scanAndPairBluetooth: () => Promise<{ ok: boolean; message: string }>;
+  controlMultipleDevices: (
+    deviceIds: string[],
+    targetState: 'on' | 'off' | 'toggle',
+    label?: string
+  ) => Promise<{ executedCount: number; summary: string }>;
+  runDeviceScene: (
+    scene: 'all_on' | 'all_off' | 'night_mode' | 'entertainment' | 'focus_work'
+  ) => Promise<void>;
+  syncDevicesToBridge: () => void;
   // Smart Home
   haUrl: string;
   setHaUrl: (url: string) => void;
@@ -484,6 +616,44 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
     updatedAt: null,
   });
 
+  const [isRecordingClip, setIsRecordingClip] = useState(false);
+  const [isTranscribingClip, setIsTranscribingClip] = useState(false);
+  const [isEmbeddedMicBlocked, setIsEmbeddedMicBlocked] = useState(false);
+  const [biometricStatus, setBiometricStatus] = useState<BiometricSupportStatus>({
+    supported: false,
+    platformAvailable: false,
+    enrolled: false,
+    enrolledAt: null,
+    deviceLabel: null,
+  });
+
+  const [controlledDevices, setControlledDevices] = useState<UltronControlledItem[]>(() => {
+    try {
+      const raw = localStorage.getItem(CONTROLLED_DEVICES_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as UltronControlledItem[];
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_CONTROLLED_DEVICES;
+  });
+  const [selectedDeviceIds, setSelectedDeviceIds] = useState<string[]>([]);
+
+  const isAdminBoss = useMemo(
+    () =>
+      Boolean(
+        userProfile?.role === 'admin' ||
+          userProfile?.email?.toLowerCase() === 'mikkysingh991793@gmail.com'
+      ),
+    [userProfile]
+  );
+
+  useEffect(() => {
+    void getBiometricSupportStatus().then(setBiometricStatus);
+  }, []);
+
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const shouldKeepListeningRef = useRef(false);
   const restartTimerRef = useRef<number | null>(null);
@@ -492,6 +662,10 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
   const joinedPairingCodeRef = useRef<string | null>(null);
   const activePlaybackRef = useRef<ActiveUltronPlayback | null>(null);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+  const clipRecorderRef = useRef<MediaRecorder | null>(null);
+  const clipStreamRef = useRef<MediaStream | null>(null);
+  const clipChunksRef = useRef<BlobPart[]>([]);
+  const clipMimeTypeRef = useRef<string>('audio/webm');
 
   const navigateHandlerRef = useRef<(route: AppRoute) => void>(() => {});
   const openAuthHandlerRef = useRef<(mode: 'login' | 'signup') => void>(() => {});
@@ -1058,6 +1232,23 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
               if (summary.length < 220 && !actionName.startsWith('adb_devices')) {
                 void speakUltronReply(summary);
               }
+            } else if (msg.type === 'device_sync' && Array.isArray(msg.devices)) {
+              const incoming = msg.devices as UltronControlledItem[];
+              setControlledDevices((prev) => {
+                const map = new Map(prev.map((item) => [item.id, item]));
+                for (const d of incoming) {
+                  if (d && typeof d.id === 'string' && typeof d.name === 'string') {
+                    map.set(d.id, d);
+                  }
+                }
+                const next = Array.from(map.values()).slice(0, 60);
+                try {
+                  localStorage.setItem(CONTROLLED_DEVICES_KEY, JSON.stringify(next));
+                } catch {
+                  // ignore
+                }
+                return next;
+              });
             } else if (msg.type === 'error' && typeof msg.error === 'string') {
               setError(msg.error);
               if (/pairing code/i.test(msg.error)) {
@@ -1270,6 +1461,409 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
     [sendDesktopPayload, connectedDevices, sendBridgeCommand]
   );
 
+  const enrollBiometric = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    const res = await enrollDeviceBiometric(voiceProfile.bossName);
+    const updatedStatus = await getBiometricSupportStatus();
+    setBiometricStatus(updatedStatus);
+    if (res.ok) {
+      recordAudit({
+        action: 'OS Biometric Security Registered',
+        risk: 'low',
+        status: 'Protected',
+        detail: res.deviceLabel || 'Platform Biometrics (Fingerprint / Windows Hello / PIN)',
+      });
+    }
+    return { ok: res.ok, error: res.error };
+  }, [voiceProfile.bossName, recordAudit]);
+
+  const removeBiometric = useCallback(() => {
+    clearDeviceBiometric();
+    void getBiometricSupportStatus().then(setBiometricStatus);
+    recordAudit({
+      action: 'OS Biometric Credential Cleared',
+      risk: 'medium',
+      status: 'Removed',
+      detail: 'Fallback Boss PIN confirmation remains active.',
+    });
+  }, [recordAudit]);
+
+  const verifyBiometricUnlock = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    const res = await verifyDeviceBiometric();
+    if (res.ok) {
+      setVoiceUnlocked(true);
+      recordAudit({
+        action: 'OS Biometric Unlock',
+        risk: 'low',
+        status: 'Verified',
+        detail: res.method || 'Platform Fingerprint / Windows Hello / PIN confirmed.',
+      });
+      return { ok: true };
+    }
+    recordAudit({
+      action: 'OS Biometric Unlock',
+      risk: 'blocked',
+      status: 'Canceled / Failed',
+      detail: res.error || 'OS lock screen security respected.',
+    });
+    return { ok: false, error: res.error };
+  }, [recordAudit]);
+
+  const persistControlledDevices = useCallback((next: UltronControlledItem[]) => {
+    setControlledDevices(next);
+    try {
+      localStorage.setItem(CONTROLLED_DEVICES_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+    const sock = bridgeSocketRef.current;
+    if (sock && sock.readyState === WebSocket.OPEN) {
+      sock.send(
+        JSON.stringify({
+          type: 'device_sync',
+          action: 'update',
+          devices: next,
+        })
+      );
+    }
+  }, []);
+
+  const syncDevicesToBridge = useCallback(() => {
+    const sock = bridgeSocketRef.current;
+    if (sock && sock.readyState === WebSocket.OPEN) {
+      sock.send(
+        JSON.stringify({
+          type: 'device_sync',
+          action: 'full_sync',
+          devices: controlledDevices,
+        })
+      );
+      recordAudit({
+        action: 'Multi-Device State Sync',
+        risk: 'low',
+        status: 'Synced',
+        detail: `Synced ${controlledDevices.length} connected devices across Bridge.`,
+      });
+    } else {
+      setError('Connect Cloud Bridge first to sync devices across your phone and laptop.');
+    }
+  }, [controlledDevices, recordAudit]);
+
+  const toggleDeviceSelection = useCallback((id: string) => {
+    setSelectedDeviceIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }, []);
+
+  const selectAllDevices = useCallback(
+    (selectAll: boolean) => {
+      setSelectedDeviceIds(selectAll ? controlledDevices.map((d) => d.id) : []);
+    },
+    [controlledDevices]
+  );
+
+  const addControlledDevice = useCallback(
+    (item: Omit<UltronControlledItem, 'id' | 'lastUpdated'>) => {
+      const created: UltronControlledItem = {
+        ...item,
+        id: `dev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        lastUpdated: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      };
+      const next = [created, ...controlledDevices].slice(0, 60);
+      persistControlledDevices(next);
+      recordAudit({
+        action: 'Connected Device Added',
+        risk: 'low',
+        status: 'Registered',
+        detail: `${created.name} (${created.connectionType})`,
+      });
+    },
+    [controlledDevices, persistControlledDevices, recordAudit]
+  );
+
+  const removeControlledDevice = useCallback(
+    (id: string) => {
+      const next = controlledDevices.filter((d) => d.id !== id);
+      persistControlledDevices(next);
+      setSelectedDeviceIds((prev) => prev.filter((x) => x !== id));
+    },
+    [controlledDevices, persistControlledDevices]
+  );
+
+  const scanAndPairBluetooth = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    const nav = navigator as unknown as {
+      bluetooth?: {
+        requestDevice: (opts: {
+          acceptAllDevices?: boolean;
+          optionalServices?: string[];
+        }) => Promise<{
+          id?: string;
+          name?: string;
+          gatt?: {
+            connect: () => Promise<{
+              getPrimaryService: (svc: string) => Promise<{
+                getCharacteristic: (ch: string) => Promise<{
+                  readValue: () => Promise<DataView>;
+                }>;
+              }>;
+            }>;
+          };
+        }>;
+      };
+    };
+
+    if (!nav.bluetooth?.requestDevice) {
+      return {
+        ok: false,
+        message:
+          'Web Bluetooth requires Chrome/Edge on Android or Windows (not iOS Safari). You can still add Bluetooth/Wi-Fi items manually or via Windows Agent.',
+      };
+    }
+
+    try {
+      const btDevice = await nav.bluetooth.requestDevice({
+        acceptAllDevices: true,
+        optionalServices: ['battery_service', 'device_information', 'generic_access'],
+      });
+
+      let batteryLevel: number | undefined;
+      let connected = false;
+      if (btDevice.gatt) {
+        try {
+          const server = await btDevice.gatt.connect();
+          connected = true;
+          try {
+            const batteryService = await server.getPrimaryService('battery_service');
+            const batteryChar = await batteryService.getCharacteristic('battery_level');
+            const val = await batteryChar.readValue();
+            batteryLevel = val.getUint8(0);
+          } catch {
+            // Optional GATT battery service not advertised on all accessories
+          }
+        } catch {
+          // Some accessories expose name only without an active GATT keepalive
+        }
+      }
+
+      const name = btDevice.name || 'Bluetooth Accessory';
+      const newItem: UltronControlledItem = {
+        id: `bt_${(btDevice.id || Date.now().toString()).replace(/[^a-zA-Z0-9_-]/g, '')}`,
+        name,
+        category: /speaker|headphone|ear|buds|audio|jbl|sony|boat|bose/i.test(name)
+          ? 'speaker'
+          : 'bluetooth',
+        connectionType: 'bluetooth',
+        room: 'Bluetooth Nearby',
+        entityOrAddress: `bluetooth:${btDevice.id || name}`,
+        powerState: connected ? 'connected' : 'on',
+        bluetoothDeviceId: btDevice.id,
+        batteryLevel,
+        lastUpdated: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      };
+
+      const filtered = controlledDevices.filter((d) => d.id !== newItem.id);
+      persistControlledDevices([newItem, ...filtered].slice(0, 60));
+      recordAudit({
+        action: 'Bluetooth Device Paired',
+        risk: 'low',
+        status: connected ? 'GATT Connected' : 'Paired',
+        detail: batteryLevel !== undefined ? `${name} · Battery ${batteryLevel}%` : name,
+      });
+      return {
+        ok: true,
+        message:
+          batteryLevel !== undefined
+            ? `Paired Bluetooth device "${name}" (${batteryLevel}% battery).`
+            : `Paired Bluetooth device "${name}".`,
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Bluetooth scan canceled.';
+      return {
+        ok: false,
+        message: /cancel|NotFoundError/i.test(msg)
+          ? 'Bluetooth picker closed without selecting a device.'
+          : msg,
+      };
+    }
+  }, [controlledDevices, persistControlledDevices, recordAudit]);
+
+  const controlMultipleDevices = useCallback(
+    async (
+      deviceIds: string[],
+      targetState: 'on' | 'off' | 'toggle',
+      label?: string
+    ): Promise<{ executedCount: number; summary: string }> => {
+      const targetSet = new Set(deviceIds);
+      const targets = controlledDevices.filter((d) => targetSet.has(d.id));
+      if (targets.length === 0) {
+        return { executedCount: 0, summary: 'No matching devices selected.' };
+      }
+
+      const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const resolvedTargets = new Map<string, 'on' | 'off'>();
+
+      await Promise.all(
+        targets.map(async (dev) => {
+          const desired: 'on' | 'off' =
+            targetState === 'toggle'
+              ? dev.powerState === 'on' || dev.powerState === 'connected'
+                ? 'off'
+                : 'on'
+              : targetState;
+          resolvedTargets.set(dev.id, desired);
+
+          const serviceName = desired === 'on' ? 'turn_on' : 'turn_off';
+
+          if (dev.connectionType === 'home_assistant') {
+            const domain =
+              dev.entityOrAddress.split('.')[0] ||
+              (dev.category === 'climate'
+                ? 'climate'
+                : dev.category === 'tv_media'
+                  ? 'media_player'
+                  : dev.category === 'light'
+                    ? 'light'
+                    : 'switch');
+            await triggerHomeAssistant(domain, serviceName, {
+              entity_id: dev.entityOrAddress,
+            });
+          } else if (dev.connectionType === 'wifi_lan') {
+            if (/^https?:\/\//i.test(dev.entityOrAddress)) {
+              const finalUrl = dev.entityOrAddress
+                .replace(/\{state\}/gi, desired.toUpperCase())
+                .replace(/\{onoff\}/gi, desired === 'on' ? '1' : '0');
+              sendDesktopPayload({
+                action: 'wifi_http_request',
+                url: finalUrl,
+                method: 'GET',
+              });
+              sendBridgeCommand('desktop', {
+                action: 'wifi_http_request',
+                url: finalUrl,
+                method: 'GET',
+              });
+              if (window.location.protocol === 'http:' || finalUrl.startsWith('https://')) {
+                void fetch(finalUrl, { mode: 'no-cors' }).catch(() => {});
+              }
+            } else {
+              const domain =
+                dev.entityOrAddress.split('.')[0] ||
+                (dev.category === 'tv_media' ? 'media_player' : 'switch');
+              await triggerHomeAssistant(domain, serviceName, {
+                entity_id: dev.entityOrAddress,
+              });
+            }
+          } else if (dev.connectionType === 'adb_wireless') {
+            const payload =
+              desired === 'on'
+                ? { action: 'phone_keyevent', key: 'home' }
+                : { action: 'phone_keyevent', key: 'power' };
+            sendDesktopPayload(payload);
+            sendBridgeCommand('phone', payload);
+          } else if (dev.connectionType === 'cloud_bridge') {
+            sendBridgeCommand('all', {
+              action: 'speak',
+              text: `${dev.name} set to ${desired.toUpperCase()} by ${voiceProfile.bossName}.`,
+            });
+          }
+        })
+      );
+
+      const nextList: UltronControlledItem[] = controlledDevices.map((d) => {
+        const nextState = resolvedTargets.get(d.id);
+        if (!nextState) return d;
+        const resolvedPower: UltronControlledItem['powerState'] =
+          d.connectionType === 'adb_wireless' || d.connectionType === 'cloud_bridge'
+            ? nextState === 'on'
+              ? 'connected'
+              : 'standby'
+            : nextState;
+        return {
+          ...d,
+          powerState: resolvedPower,
+          lastUpdated: nowStr,
+        };
+      });
+      persistControlledDevices(nextList);
+
+      const namesPreview = targets
+        .slice(0, 4)
+        .map((t) => `${t.name} -> ${(resolvedTargets.get(t.id) || 'on').toUpperCase()}`)
+        .join(', ');
+      const extraCount = targets.length > 4 ? ` (+${targets.length - 4} more)` : '';
+      const summary = `${label ? `${label}: ` : ''}Updated ${targets.length} item${targets.length === 1 ? '' : 's'} simultaneously (${namesPreview}${extraCount}).`;
+
+      recordAudit({
+        action: label || 'Multi-Device Batch Control',
+        risk: 'low',
+        status: isAdminBoss ? 'Admin Executed' : 'Executed',
+        detail: summary,
+      });
+
+      return { executedCount: targets.length, summary };
+    },
+    [
+      controlledDevices,
+      triggerHomeAssistant,
+      sendDesktopPayload,
+      sendBridgeCommand,
+      voiceProfile.bossName,
+      persistControlledDevices,
+      recordAudit,
+      isAdminBoss,
+    ]
+  );
+
+  const runDeviceScene = useCallback(
+    async (scene: 'all_on' | 'all_off' | 'night_mode' | 'entertainment' | 'focus_work') => {
+      let targetIds: string[] = [];
+      let desired: 'on' | 'off' = 'on';
+      let title = 'Scene';
+
+      if (scene === 'all_on') {
+        targetIds = controlledDevices.map((d) => d.id);
+        desired = 'on';
+        title = 'All Devices ON';
+      } else if (scene === 'all_off') {
+        targetIds = controlledDevices.map((d) => d.id);
+        desired = 'off';
+        title = 'All Electronics OFF';
+      } else if (scene === 'night_mode') {
+        targetIds = controlledDevices
+          .filter((d) => d.category === 'light' || d.category === 'tv_media')
+          .map((d) => d.id);
+        desired = 'off';
+        title = 'Night Mode';
+      } else if (scene === 'entertainment') {
+        targetIds = controlledDevices
+          .filter(
+            (d) =>
+              d.category === 'tv_media' ||
+              d.category === 'speaker' ||
+              d.category === 'bluetooth' ||
+              d.category === 'light'
+          )
+          .map((d) => d.id);
+        desired = 'on';
+        title = 'Entertainment & Media Mode';
+      } else {
+        targetIds = controlledDevices
+          .filter((d) => d.category === 'laptop' || d.category === 'light' || d.category === 'fan_plug')
+          .map((d) => d.id);
+        desired = 'on';
+        title = 'Focus Work Setup';
+      }
+
+      if (targetIds.length === 0) {
+        targetIds = controlledDevices.map((d) => d.id);
+      }
+
+      const res = await controlMultipleDevices(targetIds, desired, title);
+      appendLog({ role: 'ultron', text: res.summary, actionBadge: title });
+      void speakUltronReply(res.summary);
+    },
+    [controlledDevices, controlMultipleDevices, appendLog, speakUltronReply]
+  );
+
   const cancelPendingAction = useCallback(() => {
     if (!pendingAction) return;
     recordAudit({
@@ -1285,12 +1879,26 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
   }, [pendingAction, voiceProfile.bossName, recordAudit, appendLog, speakUltronReply]);
 
   const confirmPendingAction = useCallback(
-    async (pinAttempt?: string) => {
+    async (pinAttempt?: string, viaBiometric = false) => {
       if (!pendingAction) return;
       const expectedPin = (voiceProfile.securityPin || '').trim();
-      if (pendingAction.requiresPin && expectedPin) {
+      if (viaBiometric) {
+        const bioCheck = await verifyDeviceBiometric();
+        if (!bioCheck.ok) {
+          const denyMsg = bioCheck.error || 'OS fingerprint / Windows Hello confirmation was not completed.';
+          recordAudit({
+            action: pendingAction.title,
+            risk: 'blocked',
+            status: 'Biometric Canceled',
+            detail: denyMsg,
+          });
+          appendLog({ role: 'ultron', text: denyMsg, actionBadge: 'OS Security Respected' });
+          void speakUltronReply(denyMsg);
+          return;
+        }
+      } else if (pendingAction.requiresPin && expectedPin) {
         if (!pinAttempt || pinAttempt.trim() !== expectedPin) {
-          const denyMsg = 'PIN verification failed. Enter your valid Boss PIN to authorize this sensitive operation.';
+          const denyMsg = 'PIN verification failed. Enter your valid Boss PIN or verify with Fingerprint / Windows Hello.';
           recordAudit({
             action: pendingAction.title,
             risk: 'blocked',
@@ -1321,7 +1929,7 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
         current.kind === 'payment'
           ? `Payment authorization verified, ${voiceProfile.bossName}. Opening Plans & Billing for your final checkout review (ULTRON never submits money silently).`
           : dispatched
-            ? `Confirmed and verified. Executing "${current.title}" on your connected agent now.`
+            ? `Confirmed and verified${viaBiometric ? ' via OS biometrics' : ''}. Executing "${current.title}" on your connected agent now.`
             : `Confirmed and logged ("${current.title}"). Connect your Windows/Android Companion Agent to execute OS-level actions locally.`;
 
       if (current.kind === 'payment') {
@@ -1332,7 +1940,11 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
         action: current.title,
         risk: 'high',
         status: dispatched ? 'Executed' : 'Confirmed',
-        detail: current.requiresPin ? 'Authorized with Boss PIN & explicit confirmation.' : 'Confirmed by user.',
+        detail: viaBiometric
+          ? 'Authorized with OS Fingerprint / Windows Hello confirmation.'
+          : current.requiresPin
+            ? 'Authorized with Boss PIN & explicit confirmation.'
+            : 'Confirmed by user.',
       });
       appendLog({ role: 'ultron', text: reply, actionBadge: 'Confirmed & Authorized' });
       void speakUltronReply(reply);
@@ -1856,9 +2468,98 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
-        // 10. Smart Home Command
-        if (/(light|lamp|ac|air conditioner|tv|television|switch|fan|thermostat)/i.test(lower)) {
-          const turnOff = /\b(off|stop|close|disable|shut|band)\b/i.test(lower);
+        // 10. Multi-Device Home Electronics, Wi-Fi & Bluetooth Voice Commands
+        const mentionsBatchElectronics =
+          /(all devices|all electronics|everything|sabhi|sab kuch|saare|night mode|entertainment mode|focus mode|pair bluetooth|connect bluetooth|bluetooth device|smart home|light|lights|lamp|ac\b|air conditioner|tv\b|television|switch|fan|plug|speaker|thermostat)/i.test(
+            lower
+          ) ||
+          controlledDevices.some((d) => lower.includes(d.name.toLowerCase()));
+
+        if (mentionsBatchElectronics) {
+          if (/(pair|scan|connect)\s+(a\s+)?bluetooth/i.test(lower)) {
+            const btRes = await scanAndPairBluetooth();
+            appendLog({
+              role: 'ultron',
+              text: btRes.message,
+              actionBadge: btRes.ok ? 'Bluetooth Paired' : 'Bluetooth Info',
+            });
+            setStatusLabel('Listening mode');
+            void speakUltronReply(btRes.message);
+            return;
+          }
+
+          if (/night\s*mode|sone\s*ja\s*raha/i.test(lower)) {
+            await runDeviceScene('night_mode');
+            setStatusLabel('Night Mode Active');
+            return;
+          }
+          if (/entertainment\s*mode|movie\s*mode|party\s*mode/i.test(lower)) {
+            await runDeviceScene('entertainment');
+            setStatusLabel('Entertainment Active');
+            return;
+          }
+          if (/focus\s*mode|work\s*mode|study\s*mode/i.test(lower)) {
+            await runDeviceScene('focus_work');
+            setStatusLabel('Focus Mode Active');
+            return;
+          }
+
+          const turnOff = /\b(off|stop|close|disable|shut|band|hatao)\b/i.test(lower);
+          const wantsToggle = /\btoggle\b/i.test(lower);
+          const targetState: 'on' | 'off' | 'toggle' = wantsToggle
+            ? 'toggle'
+            : turnOff
+              ? 'off'
+              : 'on';
+
+          const wantsAll =
+            /\b(all devices|all electronics|everything|sabhi|sab kuch|saare|all items)\b/i.test(
+              lower
+            );
+          const matchedIds = new Set<string>();
+
+          if (wantsAll) {
+            for (const d of controlledDevices) matchedIds.add(d.id);
+          } else {
+            for (const d of controlledDevices) {
+              if (lower.includes(d.name.toLowerCase())) {
+                matchedIds.add(d.id);
+                continue;
+              }
+              if (d.category === 'light' && /(light|lights|lamp|batti)/i.test(lower)) {
+                matchedIds.add(d.id);
+              } else if (d.category === 'climate' && /(ac\b|air conditioner|thermostat)/i.test(lower)) {
+                matchedIds.add(d.id);
+              } else if (d.category === 'tv_media' && /(tv\b|television)/i.test(lower)) {
+                matchedIds.add(d.id);
+              } else if (d.category === 'fan_plug' && /(fan|pankha|plug|switch)/i.test(lower)) {
+                matchedIds.add(d.id);
+              } else if (
+                (d.category === 'speaker' || d.category === 'bluetooth') &&
+                /(speaker|bluetooth|audio)/i.test(lower)
+              ) {
+                matchedIds.add(d.id);
+              }
+            }
+          }
+
+          if (matchedIds.size > 0) {
+            const batch = await controlMultipleDevices(
+              Array.from(matchedIds),
+              targetState,
+              isAdminBoss ? 'Admin Multi-Device Command' : 'Multi-Device Command'
+            );
+            const reply = `Certainly, ${voiceProfile.bossName}. ${batch.summary}`;
+            appendLog({
+              role: 'ultron',
+              text: reply,
+              actionBadge: `Multi-Control (${batch.executedCount})`,
+            });
+            setStatusLabel('Devices Updated');
+            void speakUltronReply(reply);
+            return;
+          }
+
           const service = turnOff ? 'turn_off' : 'turn_on';
           const domain = /ac|air conditioner|thermostat/.test(lower)
             ? 'climate'
@@ -1991,6 +2692,8 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
       authorizedDocs,
       reminders,
       connectedDevices,
+      controlledDevices,
+      isAdminBoss,
       playVideo,
       appendLog,
       recordAudit,
@@ -2001,6 +2704,9 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
       sendDesktopPayload,
       sendBridgeCommand,
       triggerHomeAssistant,
+      controlMultipleDevices,
+      runDeviceScene,
+      scanAndPairBluetooth,
     ]
   );
 
@@ -2037,6 +2743,120 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
     executeRef.current = executeUltronCommand;
   }, [executeUltronCommand]);
 
+  const transcribeAudioCommandFile = useCallback(
+    async (file: File | Blob, fileName = 'voice-command.webm') => {
+      if (!firebaseUser || !isVerified) {
+        openAuthHandlerRef.current('login');
+        setError('Sign in to transcribe voice recordings with Gemini 3.5 Transcribe.');
+        return;
+      }
+
+      setError(null);
+      setIsTranscribingClip(true);
+      setStatusLabel('Transcribing with Gemini 3.5...');
+      try {
+        const token = await getIdToken();
+        const audioBase64 = await blobToBase64Audio(file);
+        const mimeType = normalizeRecordedAudioMimeType(file.type, fileName);
+        const resp = await fetch('/api/ai/transcribe', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            audioBase64,
+            mimeType,
+            languageHint: voiceProfile.speechLocale || voiceProfile.language,
+            mode: 'verbatim',
+          }),
+        });
+        const data = (await resp.json()) as { transcript?: string; error?: string };
+        if (!resp.ok || !data.transcript) {
+          throw new Error(data.error || 'Gemini 3.5 audio transcription failed.');
+        }
+        setStatusLabel('Executing voice command...');
+        await executeRef.current(data.transcript);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to transcribe audio clip.');
+        setStatusLabel('Standing by');
+      } finally {
+        setIsTranscribingClip(false);
+      }
+    },
+    [firebaseUser, isVerified, getIdToken, voiceProfile.speechLocale, voiceProfile.language]
+  );
+
+  const stopActiveClipRecorder = useCallback(() => {
+    if (clipRecorderRef.current && clipRecorderRef.current.state !== 'inactive') {
+      try {
+        clipRecorderRef.current.stop();
+      } catch {
+        // ignore stop race
+      }
+    } else if (clipStreamRef.current) {
+      for (const track of clipStreamRef.current.getTracks()) track.stop();
+      clipStreamRef.current = null;
+    }
+    setIsRecordingClip(false);
+  }, []);
+
+  const toggleClipRecording = useCallback(async () => {
+    if (isRecordingClip) {
+      stopActiveClipRecorder();
+      return;
+    }
+
+    setError(null);
+    setIsEmbeddedMicBlocked(false);
+    const access = await ensureMicrophoneAccess(true);
+    if (!access.ok || !access.stream) {
+      setIsEmbeddedMicBlocked(Boolean(access.isEmbedded));
+      setStatusLabel('Permission needed');
+      setError(access.error || 'Unable to access microphone on this device.');
+      return;
+    }
+
+    try {
+      const mimeType = pickSupportedAudioMimeType();
+      clipMimeTypeRef.current = mimeType || 'audio/webm';
+      const recorder = mimeType
+        ? new MediaRecorder(access.stream, { mimeType })
+        : new MediaRecorder(access.stream);
+      clipStreamRef.current = access.stream;
+      clipRecorderRef.current = recorder;
+      clipChunksRef.current = [];
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          clipChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        if (clipStreamRef.current) {
+          for (const track of clipStreamRef.current.getTracks()) track.stop();
+          clipStreamRef.current = null;
+        }
+        clipRecorderRef.current = null;
+        setIsRecordingClip(false);
+        const chunks = clipChunksRef.current;
+        clipChunksRef.current = [];
+        if (chunks.length === 0) return;
+        const blob = new Blob(chunks, { type: clipMimeTypeRef.current });
+        void transcribeAudioCommandFile(blob, 'ultron-voice.webm');
+      };
+
+      recorder.start(250);
+      setIsRecordingClip(true);
+      setStatusLabel('Recording voice clip (tap Stop to send)');
+    } catch (err) {
+      for (const track of access.stream.getTracks()) track.stop();
+      setError(describeMicrophoneError(err));
+      setStatusLabel('Standing by');
+    }
+  }, [isRecordingClip, stopActiveClipRecorder, transcribeAudioCommandFile]);
+
   const startRecognitionInstance = useCallback(() => {
     const win = window as unknown as {
       SpeechRecognition?: new () => SpeechRecognitionInstance;
@@ -2044,11 +2864,10 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
     };
     const RecognitionCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
     if (!RecognitionCtor) {
-      setError(
-        'Browser speech recognition is not supported here. Use Live Voice or the Python Desktop Agent.'
-      );
       shouldKeepListeningRef.current = false;
       setIsListening(false);
+      // Seamless mobile/tablet fallback: automatically launch live MediaRecorder -> Gemini 3.5 Transcribe
+      void toggleClipRecording();
       return;
     }
 
@@ -2074,15 +2893,29 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
     };
 
     recognition.onerror = (evt) => {
-      if (evt?.error === 'not-allowed' || evt?.error === 'service-not-allowed') {
+      const errCode = evt?.error || '';
+      if (errCode === 'service-not-allowed' || errCode === 'audio-capture' || errCode === 'network') {
+        // Android/tablet browsers often block Web SpeechRecognition service even when mic permission IS allowed.
+        // Fall back smoothly to MediaRecorder + Gemini 3.5 Transcribe without throwing a permission dead-end.
         shouldKeepListeningRef.current = false;
         setIsListening(false);
-        setError(
-          describeMicrophoneError(
-            new Error('Microphone permission denied. Allow microphone access for touchless commands.')
-          )
-        );
-        setStatusLabel('Permission needed');
+        setStatusLabel('Switched to Mobile Gemini Voice Recorder');
+        void toggleClipRecording();
+        return;
+      }
+      if (errCode === 'not-allowed') {
+        shouldKeepListeningRef.current = false;
+        setIsListening(false);
+        void ensureMicrophoneAccess(false).then((probe) => {
+          if (probe.ok) {
+            // Mic hardware permission actually succeeded; Web Speech engine itself was blocked on device.
+            void toggleClipRecording();
+          } else {
+            setIsEmbeddedMicBlocked(Boolean(probe.isEmbedded));
+            setError(probe.error || describeMicrophoneError(new Error('Microphone permission denied.')));
+            setStatusLabel('Permission needed');
+          }
+        });
       }
     };
 
@@ -2108,15 +2941,28 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
       recognition.start();
       recognitionRef.current = recognition;
       setIsListening(true);
+      setIsEmbeddedMicBlocked(false);
       setStatusLabel(
         voiceProfile.alwaysOnBackground ? 'Always-On Background Listening' : 'Listening mode'
       );
     } catch {
       setIsListening(false);
+      void toggleClipRecording();
     }
-  }, [voiceProfile.speechLocale, voiceProfile.wakeWord, voiceProfile.alwaysOnBackground, wakeWordOnly]);
+  }, [
+    voiceProfile.speechLocale,
+    voiceProfile.wakeWord,
+    voiceProfile.alwaysOnBackground,
+    wakeWordOnly,
+    toggleClipRecording,
+  ]);
 
   const toggleVoiceListening = useCallback(async () => {
+    if (isRecordingClip) {
+      stopActiveClipRecorder();
+      return;
+    }
+
     if (isListening || shouldKeepListeningRef.current) {
       shouldKeepListeningRef.current = false;
       if (restartTimerRef.current) {
@@ -2135,20 +2981,22 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
     }
 
     setError(null);
-    const permState = await getMicrophonePermissionState();
-    if (permState === 'denied') {
-      setStatusLabel('Checking microphone...');
-      const micPerm = await ensureMicrophoneAccess();
-      if (!micPerm.ok) {
-        shouldKeepListeningRef.current = false;
-        setIsListening(false);
-        setStatusLabel('Permission needed');
-        setError(
-          micPerm.error ||
-            'Microphone permission denied. Allow microphone access for touchless commands.'
-        );
-        return;
-      }
+    setIsEmbeddedMicBlocked(false);
+    setStatusLabel('Requesting microphone...');
+
+    // Request getUserMedia synchronously inside the user tap gesture (no async permissions.query beforehand)
+    // so Android, iOS, and tablet browsers always show the native Allow Microphone prompt.
+    const micPerm = await ensureMicrophoneAccess(false);
+    if (!micPerm.ok) {
+      shouldKeepListeningRef.current = false;
+      setIsListening(false);
+      setIsEmbeddedMicBlocked(Boolean(micPerm.isEmbedded));
+      setStatusLabel('Permission needed');
+      setError(
+        micPerm.error ||
+          'Microphone permission denied. Allow microphone access or use Record / Upload Audio.'
+      );
+      return;
     }
 
     shouldKeepListeningRef.current = true;
@@ -2188,7 +3036,14 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
         // ignore unsupported browser mediaSession fields
       }
     }
-  }, [isListening, startRecognitionInstance, voiceProfile.bossName, stopSpeaking]);
+  }, [
+    isRecordingClip,
+    stopActiveClipRecorder,
+    isListening,
+    startRecognitionInstance,
+    voiceProfile.bossName,
+    stopSpeaking,
+  ]);
 
   const enrollVoiceprint = useCallback(async () => {
     setError(null);
@@ -2301,6 +3156,11 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
       retryLastCommand,
       logs,
       clearLogs,
+      isAdminBoss,
+      biometricStatus,
+      enrollBiometric,
+      removeBiometric,
+      verifyBiometricUnlock,
       pendingAction,
       confirmPendingAction,
       cancelPendingAction,
@@ -2318,6 +3178,11 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
       clearAuditTrail,
       executeUltronCommand,
       toggleVoiceListening,
+      isRecordingClip,
+      isTranscribingClip,
+      isEmbeddedMicBlocked,
+      toggleClipRecording,
+      transcribeAudioCommandFile,
       stopSpeaking,
       testUltronVoice,
       enrollVoiceprint,
@@ -2343,6 +3208,16 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
       disconnectCloudBridge,
       sendBridgeCommand,
       runWirelessAdbAction,
+      controlledDevices,
+      selectedDeviceIds,
+      toggleDeviceSelection,
+      selectAllDevices,
+      addControlledDevice,
+      removeControlledDevice,
+      scanAndPairBluetooth,
+      controlMultipleDevices,
+      runDeviceScene,
+      syncDevicesToBridge,
       haUrl,
       setHaUrl,
       haToken,
@@ -2371,6 +3246,11 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
       retryLastCommand,
       logs,
       clearLogs,
+      isAdminBoss,
+      biometricStatus,
+      enrollBiometric,
+      removeBiometric,
+      verifyBiometricUnlock,
       pendingAction,
       confirmPendingAction,
       cancelPendingAction,
@@ -2388,6 +3268,11 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
       clearAuditTrail,
       executeUltronCommand,
       toggleVoiceListening,
+      isRecordingClip,
+      isTranscribingClip,
+      isEmbeddedMicBlocked,
+      toggleClipRecording,
+      transcribeAudioCommandFile,
       stopSpeaking,
       testUltronVoice,
       enrollVoiceprint,
@@ -2413,6 +3298,16 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
       disconnectCloudBridge,
       sendBridgeCommand,
       runWirelessAdbAction,
+      controlledDevices,
+      selectedDeviceIds,
+      toggleDeviceSelection,
+      selectAllDevices,
+      addControlledDevice,
+      removeControlledDevice,
+      scanAndPairBluetooth,
+      controlMultipleDevices,
+      runDeviceScene,
+      syncDevicesToBridge,
       haUrl,
       setHaUrl,
       haToken,
@@ -2464,6 +3359,7 @@ export function PersistentUltronHud({
     pendingAction,
     confirmPendingAction,
     cancelPendingAction,
+    biometricStatus,
     voiceProfile,
   } = useUltron();
   const { hasPlayableVideo, miniCorner } = useBackgroundPlayer();
@@ -2556,6 +3452,11 @@ export function PersistentUltronHud({
                   <span>Linked</span>
                 </span>
               )}
+              {biometricStatus.enrolled && (
+                <span className="inline-flex items-center text-blue-400" title="OS Biometric Ready">
+                  <Fingerprint className="w-3 h-3" />
+                </span>
+              )}
             </div>
             <p className="text-[11px] text-slate-300 truncate">
               {pendingAction
@@ -2614,24 +3515,37 @@ export function PersistentUltronHud({
               className="w-full px-2.5 py-1 rounded bg-slate-900 border border-amber-500/40 text-xs text-white"
             />
           )}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={() => {
-                confirmPendingAction(hudPin);
+                void confirmPendingAction(hudPin, false);
                 setHudPin('');
               }}
-              className="flex-1 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-bold"
+              className="flex-1 py-1 px-2 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-bold"
             >
-              Confirm
+              Confirm PIN
             </button>
+            {biometricStatus.enrolled && (
+              <button
+                type="button"
+                onClick={() => {
+                  void confirmPendingAction(undefined, true);
+                  setHudPin('');
+                }}
+                className="py-1 px-2 rounded bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold inline-flex items-center gap-1"
+              >
+                <Fingerprint className="w-3 h-3" />
+                <span>Bio</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
                 cancelPendingAction();
                 setHudPin('');
               }}
-              className="flex-1 py-1 rounded border border-slate-700 text-slate-300 hover:bg-slate-800 text-[11px] font-semibold"
+              className="py-1 px-2 rounded border border-slate-700 text-slate-300 hover:bg-slate-800 text-[11px] font-semibold"
             >
               Cancel
             </button>

@@ -5,6 +5,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { verifyFirebaseToken } from '../middleware/auth.ts';
 import { VALID_VOICE_NAMES, type VoiceName } from '../validation.ts';
 import { getLiveClient, normalizeGeminiError } from './geminiService.ts';
+import { shouldUseCloudAi } from './m2mSelfEngine.ts';
 
 type VoiceMode = 'conversation' | 'tutor' | 'translate' | 'ultron';
 
@@ -172,6 +173,16 @@ export function createVoiceUpgradeHandler(): (
               ? parsed.targetLanguageCode.trim()
               : 'es';
 
+          if (!shouldUseCloudAi()) {
+            safeSend(clientWs, {
+              type: 'self_voice_fallback',
+              reason: 'M2M Self-Voice Engine active.',
+            });
+            initialized = true;
+            clientWs.close(1000, 'Self-voice fallback');
+            return;
+          }
+
           const liveAi = getLiveClient();
           const model =
             activeMode === 'translate' ? 'gemini-4-live-translate' : 'gemini-4-live';
@@ -240,7 +251,14 @@ export function createVoiceUpgradeHandler(): (
               },
               onerror: (errEvent) => {
                 const normalized = normalizeGeminiError(errEvent?.error ?? errEvent);
-                safeSend(clientWs, { type: 'error', error: normalized.message });
+                if (!readySent) {
+                  safeSend(clientWs, {
+                    type: 'self_voice_fallback',
+                    reason: normalized.message,
+                  });
+                } else {
+                  safeSend(clientWs, { type: 'error', error: normalized.message });
+                }
               },
               onclose: () => {
                 if (!closed && clientWs.readyState === WebSocket.OPEN) {
@@ -255,8 +273,11 @@ export function createVoiceUpgradeHandler(): (
           emitReadyOnce(model, activeMode);
         } catch (err) {
           const normalized = normalizeGeminiError(err);
-          safeSend(clientWs, { type: 'error', error: normalized.message });
-          clientWs.close(1011, 'Voice connection error');
+          safeSend(clientWs, {
+            type: 'self_voice_fallback',
+            reason: normalized.message,
+          });
+          clientWs.close(1000, 'Self-voice fallback');
           cleanup();
         }
         return;

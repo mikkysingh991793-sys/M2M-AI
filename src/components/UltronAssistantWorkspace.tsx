@@ -1,41 +1,60 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  Bluetooth,
   CalendarClock,
   Check,
   CheckCircle2,
+  CheckSquare,
   Copy,
   Database,
   Download,
+  ExternalLink,
+  FileAudio,
   FileSearch,
+  Fingerprint,
   FolderCheck,
   Home,
   KeyRound,
   Laptop,
+  Lightbulb,
+  Loader2,
   Lock,
   Mic,
   MicOff,
   Play,
+  Plug,
   Plus,
+  Power,
   RefreshCw,
   Send,
   ShieldAlert,
   ShieldCheck,
   Smartphone,
   Sparkles,
+  Speaker,
+  Square,
   Terminal,
+  Thermometer,
   Trash2,
   Tv,
+  Upload,
   Volume2,
   VolumeX,
   Wifi,
 } from 'lucide-react';
 import QRCode from 'qrcode';
-import { useUltron, type UltronSpeechLocale } from '../context/UltronContext';
+import {
+  useUltron,
+  type UltronControlledItemCategory,
+  type UltronConnectionType,
+  type UltronSpeechLocale,
+} from '../context/UltronContext';
 import { MarkdownMessage } from './MarkdownMessage';
 import { PWAInstallButton } from './PWAInstallBanner';
 import type { UltronVoiceTimbre } from '../utils/ultronAudioFx';
+import { isEmbeddedPreviewFrame } from '../lib/microphonePermission';
 
 type UltronTab = 'console' | 'identity' | 'safeguards' | 'devices' | 'roadmap';
 
@@ -87,7 +106,7 @@ Run standalone (local WS ws://127.0.0.1:8765 + FastAPI http://127.0.0.1:8766):
 Run & connect remotely with M2M AI Cloud Bridge:
   python ultron_windows_daemon.py --bridge wss://YOUR_M2M_HOST/ws/ultron-bridge --code YOUR_CODE
 """
-import argparse, asyncio, ipaddress, json, os, re, shutil, sqlite3, subprocess, threading, time, webbrowser
+import argparse, asyncio, ipaddress, json, os, re, shutil, sqlite3, subprocess, threading, time, urllib.parse, urllib.request, webbrowser
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
@@ -398,6 +417,31 @@ def execute_action(payload):
         preview = " · ".join(labels[:18]) if labels else "No readable text nodes on screen."
         return True, f"Phone Screen Elements: {preview}", None
 
+    if action == "wifi_http_request" and payload.get("url"):
+        raw_url = str(payload["url"]).strip()
+        parsed = urllib.parse.urlparse(raw_url)
+        host = (parsed.hostname or "").strip().lower()
+        if parsed.scheme not in ("http", "https") or not host:
+            return False, "Only valid http:// or https:// local Wi-Fi URLs are permitted.", None
+        is_lan_host = host.endswith(".local") or host == "localhost"
+        if not is_lan_host:
+            try:
+                ip_obj = ipaddress.ip_address(host)
+                is_lan_host = ip_obj.is_private or ip_obj.is_loopback
+            except ValueError:
+                is_lan_host = False
+        if not is_lan_host:
+            return False, f"Blocked non-LAN host '{host}' for safety. Only home Wi-Fi LAN / .local devices are allowed.", None
+        try:
+            req = urllib.request.Request(raw_url, method=str(payload.get("method", "GET")).upper())
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                status_code = getattr(resp, "status", 200)
+            log_activity("wifi_http_request", "ok", f"{raw_url} -> HTTP {status_code}")
+            return True, f"Wi-Fi LAN device responded HTTP {status_code} ({host}).", None
+        except Exception as exc:
+            log_activity("wifi_http_request", "failed", f"{raw_url} -> {exc}")
+            return False, f"Wi-Fi device '{host}' unreachable: {exc}", None
+
     return False, f"Unknown action: {action}", None
 
 app = FastAPI(title="ULTRON Background & ADB Wireless Daemon")
@@ -673,10 +717,20 @@ export function UltronAssistantWorkspace() {
     clearAuditTrail,
     executeUltronCommand,
     toggleVoiceListening,
+    isRecordingClip,
+    isTranscribingClip,
+    isEmbeddedMicBlocked,
+    toggleClipRecording,
+    transcribeAudioCommandFile,
     stopSpeaking,
     testUltronVoice,
     enrollVoiceprint,
     enrollingVoice,
+    isAdminBoss,
+    biometricStatus,
+    enrollBiometric,
+    removeBiometric,
+    verifyBiometricUnlock,
     desktopWsUrl,
     setDesktopWsUrl,
     desktopStatus,
@@ -696,6 +750,16 @@ export function UltronAssistantWorkspace() {
     connectCloudBridge,
     sendBridgeCommand,
     runWirelessAdbAction,
+    controlledDevices,
+    selectedDeviceIds,
+    toggleDeviceSelection,
+    selectAllDevices,
+    addControlledDevice,
+    removeControlledDevice,
+    scanAndPairBluetooth,
+    controlMultipleDevices,
+    runDeviceScene,
+    syncDevicesToBridge,
     haUrl,
     setHaUrl,
     haToken,
@@ -708,6 +772,13 @@ export function UltronAssistantWorkspace() {
   const [commandInput, setCommandInput] = useState('');
   const [pinEntry, setPinEntry] = useState('');
   const [confirmPinInput, setConfirmPinInput] = useState('');
+  const [biometricNotice, setBiometricNotice] = useState<string | null>(null);
+  const [bluetoothNotice, setBluetoothNotice] = useState<string | null>(null);
+  const [newDevName, setNewDevName] = useState('');
+  const [newDevCategory, setNewDevCategory] = useState<UltronControlledItemCategory>('light');
+  const [newDevConnType, setNewDevConnType] = useState<UltronConnectionType>('wifi_lan');
+  const [newDevRoom, setNewDevRoom] = useState('Living Room');
+  const [newDevAddress, setNewDevAddress] = useState('');
   const [copiedScript, setCopiedScript] = useState(false);
   const [copiedAndroid, setCopiedAndroid] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
@@ -740,6 +811,8 @@ export function UltronAssistantWorkspace() {
   });
 
   const logsEndRef = useRef<HTMLDivElement | null>(null);
+  const audioFileInputRef = useRef<HTMLInputElement | null>(null);
+  const isEmbeddedFrame = useMemo(() => isEmbeddedPreviewFrame(), []);
 
   useEffect(() => {
     logsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -1023,13 +1096,44 @@ ${pairingCode ? `python3 "$(dirname "$0")/ultron_windows_daemon.py" --bridge "${
                   type="button"
                   onClick={toggleVoiceListening}
                   className={`px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
-                    isListening
+                    isListening || isRecordingClip
                       ? 'bg-red-600 hover:bg-red-700 text-white'
                       : 'bg-blue-600 hover:bg-blue-700 text-white'
                   }`}
                 >
-                  <Mic className="w-3.5 h-3.5" />
-                  <span>{isListening ? 'Stop Listening' : 'Start Listening Mode'}</span>
+                  {isRecordingClip ? <Square className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                  <span>
+                    {isRecordingClip
+                      ? 'Stop & Transcribe'
+                      : isListening
+                        ? 'Stop Listening'
+                        : 'Start Listening Mode'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void toggleClipRecording()}
+                  disabled={isTranscribingClip}
+                  className={`px-3 py-2 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap disabled:opacity-50 ${
+                    isRecordingClip
+                      ? 'border-red-500 bg-red-600 text-white'
+                      : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200'
+                  }`}
+                >
+                  {isTranscribingClip ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : isRecordingClip ? (
+                    <Square className="w-3.5 h-3.5" />
+                  ) : (
+                    <FileAudio className="w-3.5 h-3.5 text-blue-400" />
+                  )}
+                  <span>
+                    {isTranscribingClip
+                      ? 'Transcribing...'
+                      : isRecordingClip
+                        ? 'Send Clip'
+                        : 'Record Clip'}
+                  </span>
                 </button>
               </div>
             </div>
@@ -1069,12 +1173,25 @@ ${pairingCode ? `python3 "$(dirname "$0")/ultron_windows_daemon.py" --bridge "${
                       onClick={() => {
                         const pin = confirmPinInput;
                         setConfirmPinInput('');
-                        void confirmPendingAction(pin);
+                        void confirmPendingAction(pin, false);
                       }}
                       className="px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold"
                     >
                       Verify PIN &amp; Confirm
                     </button>
+                    {biometricStatus.enrolled && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmPinInput('');
+                          void confirmPendingAction(undefined, true);
+                        }}
+                        className="px-3.5 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <Fingerprint className="w-3.5 h-3.5" />
+                        <span>Fingerprint / Windows Hello</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -1261,7 +1378,7 @@ ${pairingCode ? `python3 "$(dirname "$0")/ultron_windows_daemon.py" --bridge "${
                         : error}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     {autoRetrySeconds !== null && (
                       <button
                         type="button"
@@ -1271,15 +1388,37 @@ ${pairingCode ? `python3 "$(dirname "$0")/ultron_windows_daemon.py" --bridge "${
                         Cancel
                       </button>
                     )}
-                    {/mic|microphone|permission/i.test(error) ? (
-                      <button
-                        type="button"
-                        onClick={() => void toggleVoiceListening()}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-red-700 hover:bg-red-800 text-white font-semibold shrink-0"
-                      >
-                        <Mic className="w-3.5 h-3.5" />
-                        <span>Allow &amp; Retry Mic</span>
-                      </button>
+                    {/mic|microphone|permission|record/i.test(error) ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void toggleVoiceListening()}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-red-700 hover:bg-red-800 text-white font-semibold shrink-0"
+                        >
+                          <Mic className="w-3.5 h-3.5" />
+                          <span>Allow &amp; Retry Mic</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => audioFileInputRef.current?.click()}
+                          disabled={isTranscribingClip}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-900 hover:bg-slate-800 text-white font-semibold shrink-0 disabled:opacity-50"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>Upload Audio (Gemini 3.5)</span>
+                        </button>
+                        {(isEmbeddedMicBlocked || isEmbeddedFrame) && typeof window !== 'undefined' && (
+                          <a
+                            href={window.location.href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-700 hover:bg-blue-800 text-white font-semibold shrink-0"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>Open Standalone App</span>
+                          </a>
+                        )}
+                      </>
                     ) : (
                       hasLastCommand && (
                         <button
@@ -1296,6 +1435,19 @@ ${pairingCode ? `python3 "$(dirname "$0")/ultron_windows_daemon.py" --bridge "${
                   </div>
                 </div>
               )}
+              <input
+                ref={audioFileInputRef}
+                type="file"
+                accept="audio/*,.mp3,.wav,.m4a,.webm,.ogg,.aac,.flac"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    void transcribeAudioCommandFile(file, file.name);
+                  }
+                  e.target.value = '';
+                }}
+              />
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -1303,8 +1455,40 @@ ${pairingCode ? `python3 "$(dirname "$0")/ultron_windows_daemon.py" --bridge "${
                   setCommandInput('');
                   void executeUltronCommand(cmd);
                 }}
-                className="flex items-center gap-3"
+                className="flex items-center gap-2 sm:gap-3"
               >
+                <button
+                  type="button"
+                  onClick={() => void toggleClipRecording()}
+                  disabled={isTranscribingClip}
+                  title="Record live voice clip via Gemini 3.5 Transcribe (works great on phones & tablets)"
+                  className={`h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50 ${
+                    isRecordingClip
+                      ? 'bg-red-600 border-red-600 text-white'
+                      : 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {isTranscribingClip ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                  ) : isRecordingClip ? (
+                    <Square className="w-4 h-4" />
+                  ) : (
+                    <Mic className="w-4 h-4 text-blue-600" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {isTranscribingClip ? 'Transcribing' : isRecordingClip ? 'Stop' : 'Clip'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => audioFileInputRef.current?.click()}
+                  disabled={isTranscribingClip}
+                  title="Upload or capture audio file command via Gemini 3.5 Transcribe"
+                  className="h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                >
+                  <Upload className="w-4 h-4 text-blue-600" />
+                  <span className="hidden md:inline">Audio</span>
+                </button>
                 <input
                   type="text"
                   value={commandInput}
@@ -1312,7 +1496,7 @@ ${pairingCode ? `python3 "$(dirname "$0")/ultron_windows_daemon.py" --bridge "${
                   disabled={isProcessing}
                   placeholder={`Speak or type in Hindi, Hinglish, English, or any language...`}
                   maxLength={2000}
-                  className="flex-1 px-4 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="flex-1 min-w-0 px-4 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
                 <button
                   type="submit"
@@ -1320,7 +1504,7 @@ ${pairingCode ? `python3 "$(dirname "$0")/ultron_windows_daemon.py" --bridge "${
                   className="h-10 px-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-50 shrink-0"
                 >
                   <Send className="w-4 h-4" />
-                  <span>Execute</span>
+                  <span className="hidden sm:inline">Execute</span>
                 </button>
               </form>
             </div>
@@ -1516,7 +1700,7 @@ ${pairingCode ? `python3 "$(dirname "$0")/ultron_windows_daemon.py" --bridge "${
                     }}
                     className="accent-blue-600"
                   />
-                  <span>Lock all commands until Boss PIN is verified</span>
+                  <span>Lock all commands until Boss PIN or OS Fingerprint is verified</span>
                 </label>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -1546,9 +1730,91 @@ ${pairingCode ? `python3 "$(dirname "$0")/ultron_windows_daemon.py" --bridge "${
                       >
                         {voiceUnlocked ? 'Verified' : 'Verify PIN'}
                       </button>
+                      {biometricStatus.enrolled && !voiceUnlocked && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void verifyBiometricUnlock().then((res) => {
+                              setBiometricNotice(
+                                res.ok
+                                  ? 'Unlocked via OS Fingerprint / Windows Hello.'
+                                  : res.error || 'Biometric verification canceled.'
+                              );
+                            });
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                        >
+                          <Fingerprint className="w-3.5 h-3.5" />
+                          <span>Unlock with Biometrics</span>
+                        </button>
+                      )}
                     </>
                   )}
                 </div>
+              </div>
+
+              {/* Android BiometricPrompt & Windows Hello PIN/Fingerprint Security Card */}
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <Fingerprint className="w-4 h-4 text-blue-600" />
+                      <p className="text-xs font-bold text-slate-900 dark:text-white">
+                        Android &amp; Windows OS Biometrics (WebAuthn Platform Security)
+                      </p>
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {biometricStatus.enrolled
+                        ? `Active: ${biometricStatus.deviceLabel || 'Platform Biometrics'} · Registered ${biometricStatus.enrolledAt || 'Ready'}`
+                        : biometricStatus.supported
+                          ? 'Register Android Fingerprint/PIN or Windows Hello so ULTRON verifies sensitive actions with OS confirmation.'
+                          : 'OS platform biometrics require HTTPS Chrome, Edge, or Safari; Boss PIN remains active.'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={!biometricStatus.supported}
+                      onClick={() => {
+                        void enrollBiometric().then((res) => {
+                          setBiometricNotice(
+                            res.ok
+                              ? 'Fingerprint / Windows Hello registered cleanly using supported OS APIs.'
+                              : res.error || 'Registration canceled.'
+                          );
+                        });
+                      }}
+                      className="px-3.5 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold whitespace-nowrap disabled:opacity-40 inline-flex items-center gap-1.5"
+                    >
+                      <Fingerprint className="w-3.5 h-3.5" />
+                      <span>
+                        {biometricStatus.enrolled
+                          ? 'Re-register Biometrics'
+                          : 'Register Fingerprint / Hello'}
+                      </span>
+                    </button>
+                    {biometricStatus.enrolled && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          removeBiometric();
+                          setBiometricNotice('Removed biometric credential; Boss PIN stays active.');
+                        }}
+                        className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {biometricNotice && (
+                  <p className="text-[11px] text-blue-700 dark:text-blue-300">
+                    {biometricNotice}
+                  </p>
+                )}
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Respects Android &amp; Windows OS security — uses supported WebAuthn / BiometricPrompt / Windows Hello PIN &amp; fingerprint APIs instead of bypassing OS locks.
+                </p>
               </div>
             </div>
           </div>
@@ -1875,6 +2141,321 @@ ${pairingCode ? `python3 "$(dirname "$0")/ultron_windows_daemon.py" --bridge "${
                     Use <code className="font-mono">UltronBackgroundService.kt</code> (<code className="font-mono">START_STICKY</code> ForegroundService) so mic runs after swipe-away.
                   </p>
                 </div>
+              </div>
+            </div>
+
+            {/* Unified Wi-Fi, Bluetooth & Home Electronics Multi-Control Hub */}
+            <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <Wifi className="w-5 h-5 text-blue-600" />
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                        ULTRON Multi-Device Home, Wi-Fi &amp; Bluetooth Control Hub
+                      </h3>
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                        {isAdminBoss ? 'Admin Boss Active' : 'Self-Voice Mode'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Connect and control lights, AC, TV, fans, speakers, Bluetooth gear, phones &amp; PCs simultaneously by tap or voice.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void scanAndPairBluetooth().then((res) => setBluetoothNotice(res.message));
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Bluetooth className="w-3.5 h-3.5" />
+                    <span>Pair Bluetooth Device</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={syncDevicesToBridge}
+                    className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Sync via Bridge</span>
+                  </button>
+                </div>
+              </div>
+
+              {bluetoothNotice && (
+                <p className="text-xs text-blue-700 dark:text-blue-300 bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900/60 rounded-lg px-3 py-2">
+                  {bluetoothNotice}
+                </p>
+              )}
+
+              {/* One-Tap Multi-Device Simultaneous Scenes */}
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  One-Tap Simultaneous Multi-Device Scenes
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {(
+                    [
+                      { id: 'all_on', label: 'All Devices ON' },
+                      { id: 'all_off', label: 'All Devices OFF' },
+                      { id: 'night_mode', label: 'Night Mode' },
+                      { id: 'entertainment', label: 'Entertainment' },
+                      { id: 'focus_work', label: 'Focus Setup' },
+                    ] as const
+                  ).map((scene) => (
+                    <button
+                      key={scene.id}
+                      type="button"
+                      onClick={() => void runDeviceScene(scene.id)}
+                      className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 hover:border-blue-600 text-xs font-semibold text-slate-800 dark:text-slate-200 inline-flex items-center justify-center gap-1.5"
+                    >
+                      <Power className="w-3.5 h-3.5 text-blue-600" />
+                      <span>{scene.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Simultaneous Batch Selection Toolbar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <div className="flex items-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      selectAllDevices(selectedDeviceIds.length !== controlledDevices.length)
+                    }
+                    className="inline-flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-200 hover:text-blue-600"
+                  >
+                    <CheckSquare className="w-4 h-4 text-blue-600" />
+                    <span>
+                      {selectedDeviceIds.length === controlledDevices.length &&
+                      controlledDevices.length > 0
+                        ? 'Clear Selection'
+                        : `Select All (${controlledDevices.length})`}
+                    </span>
+                  </button>
+                  <span className="text-slate-400">·</span>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    {selectedDeviceIds.length} selected
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={selectedDeviceIds.length === 0}
+                    onClick={() =>
+                      void controlMultipleDevices(
+                        selectedDeviceIds,
+                        'on',
+                        'Batch Power ON'
+                      )
+                    }
+                    className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold disabled:opacity-40"
+                  >
+                    Turn Selected ON
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedDeviceIds.length === 0}
+                    onClick={() =>
+                      void controlMultipleDevices(
+                        selectedDeviceIds,
+                        'off',
+                        'Batch Power OFF'
+                      )
+                    }
+                    className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold disabled:opacity-40"
+                  >
+                    Turn Selected OFF
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedDeviceIds.length === 0}
+                    onClick={() =>
+                      void controlMultipleDevices(
+                        selectedDeviceIds,
+                        'toggle',
+                        'Batch Toggle'
+                      )
+                    }
+                    className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 disabled:opacity-40"
+                  >
+                    Toggle
+                  </button>
+                </div>
+              </div>
+
+              {/* Connected Electronics, Wi-Fi & Bluetooth Device Cards */}
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {controlledDevices.map((dev) => {
+                  const isSelected = selectedDeviceIds.includes(dev.id);
+                  const isActive = dev.powerState === 'on' || dev.powerState === 'connected';
+                  return (
+                    <div
+                      key={dev.id}
+                      className={`p-3.5 rounded-xl border transition-colors space-y-2.5 ${
+                        isSelected
+                          ? 'border-blue-600 bg-blue-50/40 dark:bg-blue-950/30'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <label className="flex items-start gap-2 cursor-pointer min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleDeviceSelection(dev.id)}
+                            className="mt-1 accent-blue-600"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
+                              {dev.category === 'light' && <Lightbulb className="w-3.5 h-3.5 text-amber-500 shrink-0" />}
+                              {dev.category === 'climate' && <Thermometer className="w-3.5 h-3.5 text-cyan-500 shrink-0" />}
+                              {dev.category === 'tv_media' && <Tv className="w-3.5 h-3.5 text-blue-500 shrink-0" />}
+                              {dev.category === 'fan_plug' && <Plug className="w-3.5 h-3.5 text-emerald-500 shrink-0" />}
+                              {(dev.category === 'speaker' || dev.category === 'bluetooth') && (
+                                <Speaker className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                              )}
+                              {dev.category === 'phone' && <Smartphone className="w-3.5 h-3.5 text-blue-500 shrink-0" />}
+                              {dev.category === 'laptop' && <Laptop className="w-3.5 h-3.5 text-slate-500 shrink-0" />}
+                              <span className="truncate">{dev.name}</span>
+                            </p>
+                            <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                              {dev.room} · {dev.connectionType.replace('_', ' ')}
+                              {dev.batteryLevel !== undefined ? ` · ${dev.batteryLevel}%` : ''}
+                            </p>
+                          </div>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => removeControlledDevice(dev.id)}
+                          aria-label={`Remove ${dev.name}`}
+                          className="text-slate-400 hover:text-red-500 shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/80 dark:border-slate-800">
+                        <span
+                          className={`text-[10px] font-mono font-bold uppercase ${
+                            isActive
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          {dev.powerState}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void controlMultipleDevices(
+                              [dev.id],
+                              'toggle',
+                              dev.name
+                            )
+                          }
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                            isActive
+                              ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                              : 'bg-slate-900 dark:bg-slate-800 hover:bg-blue-700 text-white'
+                          }`}
+                        >
+                          {isActive ? 'Turn OFF' : 'Turn ON'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Add Wi-Fi LAN / Smart Home / Bluetooth Item Form */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!newDevName.trim()) return;
+                  addControlledDevice({
+                    name: newDevName.trim(),
+                    category: newDevCategory,
+                    connectionType: newDevConnType,
+                    room: newDevRoom.trim() || 'Home',
+                    entityOrAddress:
+                      newDevAddress.trim() ||
+                      `${newDevCategory === 'climate' ? 'climate' : newDevCategory === 'light' ? 'light' : 'switch'}.${newDevName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+                    powerState: 'off',
+                  });
+                  setNewDevName('');
+                  setNewDevAddress('');
+                }}
+                className="pt-3 border-t border-slate-200 dark:border-slate-800 grid sm:grid-cols-6 gap-2"
+              >
+                <input
+                  type="text"
+                  value={newDevName}
+                  onChange={(e) => setNewDevName(e.target.value)}
+                  placeholder="Device name (e.g. Kitchen Light)"
+                  className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                />
+                <select
+                  value={newDevCategory}
+                  onChange={(e) =>
+                    setNewDevCategory(e.target.value as UltronControlledItemCategory)
+                  }
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                >
+                  <option value="light">Light / Lamp</option>
+                  <option value="fan_plug">Fan / Smart Plug</option>
+                  <option value="climate">AC / Climate</option>
+                  <option value="tv_media">TV / Display</option>
+                  <option value="speaker">Speaker / Audio</option>
+                  <option value="bluetooth">Bluetooth Gear</option>
+                  <option value="phone">Android Phone</option>
+                  <option value="laptop">PC / Laptop</option>
+                </select>
+                <select
+                  value={newDevConnType}
+                  onChange={(e) =>
+                    setNewDevConnType(e.target.value as UltronConnectionType)
+                  }
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                >
+                  <option value="wifi_lan">Wi-Fi LAN / Webhook</option>
+                  <option value="home_assistant">Home Assistant</option>
+                  <option value="bluetooth">Bluetooth</option>
+                  <option value="adb_wireless">Phone Wireless ADB</option>
+                  <option value="cloud_bridge">Cloud Bridge</option>
+                </select>
+                <input
+                  type="text"
+                  value={newDevAddress}
+                  onChange={(e) => setNewDevAddress(e.target.value)}
+                  placeholder="http://192.168.1.40/cm?cmnd=Power%20{state}"
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                />
+                <button
+                  type="submit"
+                  disabled={!newDevName.trim()}
+                  className="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1 disabled:opacity-40"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Item</span>
+                </button>
+              </form>
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                <span>Room:</span>
+                <input
+                  type="text"
+                  value={newDevRoom}
+                  onChange={(e) => setNewDevRoom(e.target.value)}
+                  className="w-28 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-[11px]"
+                />
+                <span>
+                  Try voice commands like &quot;Hey ULTRON, turn on living room light, AC and fan&quot;, &quot;All devices off&quot;, or &quot;Night mode&quot;.
+                </span>
               </div>
             </div>
 

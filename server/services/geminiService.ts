@@ -17,6 +17,13 @@ import {
   fetchLiveWebContextForAi,
   type LiveWebAiGrounding,
 } from './browserSearchService.ts';
+import {
+  generateSelfEngineResponse,
+  isGeminiConfigured,
+  shouldUseCloudAi,
+} from './m2mSelfEngine.ts';
+
+export { isGeminiConfigured };
 
 const TEXT_MODEL = 'gemini-4-hydrogen';
 const FALLBACK_TEXT_MODEL = 'gemini-3.5-flash-lite';
@@ -951,7 +958,6 @@ export async function generateTextResponse(params: {
   plugins?: PluginId[];
   attachments?: ValidatedAttachment[];
 }): Promise<{ text: string; model: string; sources: GroundingSource[] }> {
-  const ai = getClient();
   const researchMode: ResearchMode = params.researchMode || 'standard';
   const plugins: PluginId[] = params.plugins || [];
   const attachments: ValidatedAttachment[] = params.attachments || [];
@@ -979,6 +985,29 @@ export async function generateTextResponse(params: {
       ? fetchLiveWebContextForAi(params.prompt).catch(() => null)
       : Promise.resolve(null),
   ]);
+
+  const buildSelfFallback = () => {
+    const selfOut = generateSelfEngineResponse({
+      toolId: params.toolId,
+      prompt: params.prompt,
+      history: params.history,
+      options: params.options,
+      researchMode,
+      plugins,
+      attachments,
+      liveWebContextBlock: liveWeb?.contextBlock || null,
+      youtubeData,
+    });
+    return {
+      text: selfOut.text,
+      model: selfOut.model,
+      sources: mergeLiveGroundingSources(new Map<string, GroundingSource>(), liveWeb),
+    };
+  };
+
+  if (!shouldUseCloudAi()) {
+    return buildSelfFallback();
+  }
 
   // Only invoke Gemini's quota-heavy { googleSearch } tool when deep_research/think_harder is active,
   // an explicit URL needs { urlContext }, or local live search returned no results.
@@ -997,118 +1026,123 @@ export async function generateTextResponse(params: {
   let firstRateLimitError: unknown;
   let executedCount = 0;
 
-  for (let i = 0; i < attempts.length; i++) {
-    const attempt = attempts[i];
-    if (!attempt.bypassCooldown && isModelInCooldown(attempt.model) && executedCount > 0) {
-      continue;
-    }
+  try {
+    const ai = getClient();
 
-    if (executedCount > 0 && attempt.delayMs > 0) {
-      const jitter = Math.floor(Math.random() * 200);
-      await sleep(attempt.delayMs + jitter);
-    }
-    executedCount++;
-
-    try {
-      const contents = buildContents(params.history, params.prompt, {
-        youtubeData,
-        attachVideoFileUri: attempt.useVideoFileData ? canonicalUrl : null,
-        liveWebContextBlock: liveWeb?.contextBlock || null,
-        attachments,
-      });
-
-      const isStudyVisualMode =
-        params.toolId === 'study' &&
-        (params.options.mode === 'Animated Visual Explainer' ||
-          params.options.mode === '3D Concept Visual Notes');
-      const thinkingLevel =
-        researchMode === 'think_harder' && i === 0
-          ? ThinkingLevel.XHIGH
-          : researchMode === 'deep_research'
-            ? ThinkingLevel.MEDIUM
-            : attempt.thinkingOverride ||
-              (isStudyVisualMode ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW);
-
-      const response = await ai.models.generateContent({
-        model: attempt.model,
-        contents,
-        config: {
-          systemInstruction,
-          ...(attempt.useTools && tools ? { tools } : {}),
-          ...(attempt.model === TEXT_MODEL && !attempt.omitThinking
-            ? { thinkingConfig: { thinkingLevel } }
-            : {}),
-        },
-      });
-      const text = extractTextFromCandidate(response).trim();
-      if (!text) {
-        throw new Error('No response content was generated. Please try again.');
-      }
-      clearModelCooldown(attempt.model);
-      const sourceMap = new Map<string, GroundingSource>();
-      collectGroundingSources(response, sourceMap);
-      return {
-        text,
-        model: attempt.model,
-        sources: mergeLiveGroundingSources(sourceMap, liveWeb),
-      };
-    } catch (error) {
-      lastError = error;
-      if (isRateLimitError(error) && !firstRateLimitError) {
-        firstRateLimitError = error;
-      }
-      reportModelTransientError(attempt.model, error);
-      if (isRateLimitError(error) && getAllRateLimitedError([TEXT_MODEL, FALLBACK_TEXT_MODEL, TERTIARY_TEXT_MODEL])) {
-        break;
-      }
-      if (isFallbackEligibleError(error, attempt.useVideoFileData, attempt.useTools) && i < attempts.length - 1) {
+    for (let i = 0; i < attempts.length; i++) {
+      const attempt = attempts[i];
+      if (!attempt.bypassCooldown && isModelInCooldown(attempt.model) && executedCount > 0) {
         continue;
       }
-      break;
-    }
-  }
 
-  // Transparent cooldown recovery up to 9s so brief ~6s free-tier rate limits succeed in one shot
-  if (firstRateLimitError || (lastError && isRetryableError(lastError))) {
-    const recovery = getWaitableCooldownRecovery(9000);
-    if (recovery) {
+      if (executedCount > 0 && attempt.delayMs > 0) {
+        const jitter = Math.floor(Math.random() * 200);
+        await sleep(attempt.delayMs + jitter);
+      }
+      executedCount++;
+
       try {
-        await sleep(recovery.waitMs + 250);
         const contents = buildContents(params.history, params.prompt, {
           youtubeData,
-          attachVideoFileUri: null,
+          attachVideoFileUri: attempt.useVideoFileData ? canonicalUrl : null,
           liveWebContextBlock: liveWeb?.contextBlock || null,
           attachments,
         });
+
+        const isStudyVisualMode =
+          params.toolId === 'study' &&
+          (params.options.mode === 'Animated Visual Explainer' ||
+            params.options.mode === '3D Concept Visual Notes');
+        const thinkingLevel =
+          researchMode === 'think_harder' && i === 0
+            ? ThinkingLevel.XHIGH
+            : researchMode === 'deep_research'
+              ? ThinkingLevel.MEDIUM
+              : attempt.thinkingOverride ||
+                (isStudyVisualMode ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW);
+
         const response = await ai.models.generateContent({
-          model: recovery.model,
+          model: attempt.model,
           contents,
           config: {
             systemInstruction,
-            ...(recovery.model === TEXT_MODEL ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+            ...(attempt.useTools && tools ? { tools } : {}),
+            ...(attempt.model === TEXT_MODEL && !attempt.omitThinking
+              ? { thinkingConfig: { thinkingLevel } }
+              : {}),
           },
         });
         const text = extractTextFromCandidate(response).trim();
-        if (text) {
-          clearModelCooldown(recovery.model);
-          const sourceMap = new Map<string, GroundingSource>();
-          collectGroundingSources(response, sourceMap);
-          return {
-            text,
-            model: recovery.model,
-            sources: mergeLiveGroundingSources(sourceMap, liveWeb),
-          };
+        if (!text) {
+          throw new Error('No response content was generated. Please try again.');
         }
-      } catch (recoveryErr) {
-        reportModelTransientError(recovery.model, recoveryErr);
-        lastError = recoveryErr;
+        clearModelCooldown(attempt.model);
+        const sourceMap = new Map<string, GroundingSource>();
+        collectGroundingSources(response, sourceMap);
+        return {
+          text,
+          model: attempt.model,
+          sources: mergeLiveGroundingSources(sourceMap, liveWeb),
+        };
+      } catch (error) {
+        lastError = error;
+        if (isRateLimitError(error) && !firstRateLimitError) {
+          firstRateLimitError = error;
+        }
+        reportModelTransientError(attempt.model, error);
+        if (isRateLimitError(error) && getAllRateLimitedError([TEXT_MODEL, FALLBACK_TEXT_MODEL, TERTIARY_TEXT_MODEL])) {
+          break;
+        }
+        if (isFallbackEligibleError(error, attempt.useVideoFileData, attempt.useTools) && i < attempts.length - 1) {
+          continue;
+        }
+        break;
       }
     }
+
+    // Transparent cooldown recovery up to 9s so brief ~6s free-tier rate limits succeed in one shot
+    if (firstRateLimitError || (lastError && isRetryableError(lastError))) {
+      const recovery = getWaitableCooldownRecovery(9000);
+      if (recovery) {
+        try {
+          await sleep(recovery.waitMs + 250);
+          const contents = buildContents(params.history, params.prompt, {
+            youtubeData,
+            attachVideoFileUri: null,
+            liveWebContextBlock: liveWeb?.contextBlock || null,
+            attachments,
+          });
+          const response = await ai.models.generateContent({
+            model: recovery.model,
+            contents,
+            config: {
+              systemInstruction,
+              ...(recovery.model === TEXT_MODEL ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+            },
+          });
+          const text = extractTextFromCandidate(response).trim();
+          if (text) {
+            clearModelCooldown(recovery.model);
+            const sourceMap = new Map<string, GroundingSource>();
+            collectGroundingSources(response, sourceMap);
+            return {
+              text,
+              model: recovery.model,
+              sources: mergeLiveGroundingSources(sourceMap, liveWeb),
+            };
+          }
+        } catch (recoveryErr) {
+          reportModelTransientError(recovery.model, recoveryErr);
+          lastError = recoveryErr;
+        }
+      }
+    }
+  } catch (outerErr) {
+    lastError = outerErr;
   }
 
-  throw normalizeGeminiError(
-    firstRateLimitError || lastError || new Error('The AI model is temporarily experiencing high demand. Please wait a few seconds and try again.')
-  );
+  // Seamless fallback to M2M Self-Based Software Engine when Cloud AI is unavailable or rate-limited
+  return buildSelfFallback();
 }
 
 export async function streamTextResponse(params: {
@@ -1122,7 +1156,6 @@ export async function streamTextResponse(params: {
   abortSignal?: AbortSignal;
   onChunk: (chunkText: string) => void;
 }): Promise<{ fullText: string; model: string; sources: GroundingSource[] }> {
-  const ai = getClient();
   const researchMode: ResearchMode = params.researchMode || 'standard';
   const plugins: PluginId[] = params.plugins || [];
   const attachments: ValidatedAttachment[] = params.attachments || [];
@@ -1151,6 +1184,47 @@ export async function streamTextResponse(params: {
       : Promise.resolve(null),
   ]);
 
+  const emitSelfFallbackStream = async (): Promise<{
+    fullText: string;
+    model: string;
+    sources: GroundingSource[];
+  }> => {
+    if (params.abortSignal?.aborted) {
+      throw new Error('Request cancelled by client.');
+    }
+    const selfOut = generateSelfEngineResponse({
+      toolId: params.toolId,
+      prompt: params.prompt,
+      history: params.history,
+      options: params.options,
+      researchMode,
+      plugins,
+      attachments,
+      liveWebContextBlock: liveWeb?.contextBlock || null,
+      youtubeData,
+    });
+    const text = selfOut.text;
+    const chunkSize = 180;
+    for (let pos = 0; pos < text.length; pos += chunkSize) {
+      if (params.abortSignal?.aborted) {
+        throw new Error('Request cancelled by client.');
+      }
+      params.onChunk(text.slice(pos, pos + chunkSize));
+      if (pos + chunkSize < text.length) {
+        await sleep(16, params.abortSignal).catch(() => {});
+      }
+    }
+    return {
+      fullText: text,
+      model: selfOut.model,
+      sources: mergeLiveGroundingSources(new Map<string, GroundingSource>(), liveWeb),
+    };
+  };
+
+  if (!shouldUseCloudAi()) {
+    return emitSelfFallbackStream();
+  }
+
   const useBuiltInTools =
     useSearch &&
     (hasExplicitUrl ||
@@ -1166,179 +1240,187 @@ export async function streamTextResponse(params: {
   let firstRateLimitError: unknown;
   let executedCount = 0;
 
-  for (let i = 0; i < attempts.length; i++) {
-    if (params.abortSignal?.aborted) {
-      throw new Error('Request cancelled by client.');
-    }
+  try {
+    const ai = getClient();
 
-    const attempt = attempts[i];
-    if (!attempt.bypassCooldown && isModelInCooldown(attempt.model) && executedCount > 0) {
-      continue;
-    }
-
-    if (executedCount > 0 && attempt.delayMs > 0) {
-      const jitter = Math.floor(Math.random() * 200);
-      await sleep(attempt.delayMs + jitter, params.abortSignal);
+    for (let i = 0; i < attempts.length; i++) {
       if (params.abortSignal?.aborted) {
         throw new Error('Request cancelled by client.');
       }
-    }
-    executedCount++;
 
-    let emittedAnyChunk = false;
-    const sourceMap = new Map<string, GroundingSource>();
-    try {
-      const contents = buildContents(params.history, params.prompt, {
-        youtubeData,
-        attachVideoFileUri: attempt.useVideoFileData ? canonicalUrl : null,
-        liveWebContextBlock: liveWeb?.contextBlock || null,
-        attachments,
-      });
+      const attempt = attempts[i];
+      if (!attempt.bypassCooldown && isModelInCooldown(attempt.model) && executedCount > 0) {
+        continue;
+      }
 
-      const isStudyVisualMode =
-        params.toolId === 'study' &&
-        (params.options.mode === 'Animated Visual Explainer' ||
-          params.options.mode === '3D Concept Visual Notes');
-      const thinkingLevel =
-        researchMode === 'think_harder' && i === 0
-          ? ThinkingLevel.XHIGH
-          : researchMode === 'deep_research'
-            ? ThinkingLevel.MEDIUM
-            : attempt.thinkingOverride ||
-              (isStudyVisualMode ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW);
-
-      let fullText = '';
-      if (attempt.nonStreamingFallback) {
-        const response = await ai.models.generateContent({
-          model: attempt.model,
-          contents,
-          config: {
-            systemInstruction,
-            ...(params.abortSignal ? { abortSignal: params.abortSignal } : {}),
-            ...(attempt.useTools && tools ? { tools } : {}),
-            ...(attempt.model === TEXT_MODEL && !attempt.omitThinking
-              ? { thinkingConfig: { thinkingLevel } }
-              : {}),
-          },
-        });
+      if (executedCount > 0 && attempt.delayMs > 0) {
+        const jitter = Math.floor(Math.random() * 200);
+        await sleep(attempt.delayMs + jitter, params.abortSignal);
         if (params.abortSignal?.aborted) {
           throw new Error('Request cancelled by client.');
         }
-        collectGroundingSources(response, sourceMap);
-        fullText = extractTextFromCandidate(response);
-        if (fullText.trim()) {
-          emittedAnyChunk = true;
-          params.onChunk(fullText);
-        }
-      } else {
-        const stream = await ai.models.generateContentStream({
-          model: attempt.model,
-          contents,
-          config: {
-            systemInstruction,
-            ...(params.abortSignal ? { abortSignal: params.abortSignal } : {}),
-            ...(attempt.useTools && tools ? { tools } : {}),
-            ...(attempt.model === TEXT_MODEL && !attempt.omitThinking
-              ? { thinkingConfig: { thinkingLevel } }
-              : {}),
-          },
+      }
+      executedCount++;
+
+      let emittedAnyChunk = false;
+      const sourceMap = new Map<string, GroundingSource>();
+      try {
+        const contents = buildContents(params.history, params.prompt, {
+          youtubeData,
+          attachVideoFileUri: attempt.useVideoFileData ? canonicalUrl : null,
+          liveWebContextBlock: liveWeb?.contextBlock || null,
+          attachments,
         });
 
-        for await (const chunk of stream) {
-          if (params.abortSignal?.aborted) {
-            throw new Error('Request cancelled by client.');
-          }
-          collectGroundingSources(chunk, sourceMap);
-          const part = extractTextFromCandidate(chunk);
-          if (part) {
-            emittedAnyChunk = true;
-            fullText += part;
-            params.onChunk(part);
-          }
-        }
-      }
+        const isStudyVisualMode =
+          params.toolId === 'study' &&
+          (params.options.mode === 'Animated Visual Explainer' ||
+            params.options.mode === '3D Concept Visual Notes');
+        const thinkingLevel =
+          researchMode === 'think_harder' && i === 0
+            ? ThinkingLevel.XHIGH
+            : researchMode === 'deep_research'
+              ? ThinkingLevel.MEDIUM
+              : attempt.thinkingOverride ||
+                (isStudyVisualMode ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW);
 
-      if (!fullText.trim()) {
-        throw new Error('No response content was generated. Please try again.');
-      }
-
-      clearModelCooldown(attempt.model);
-      return {
-        fullText,
-        model: attempt.model,
-        sources: mergeLiveGroundingSources(sourceMap, liveWeb),
-      };
-    } catch (error) {
-      if (isAbortError(error, params.abortSignal)) {
-        throw new Error('Request cancelled by client.');
-      }
-      lastError = error;
-      if (isRateLimitError(error) && !firstRateLimitError) {
-        firstRateLimitError = error;
-      }
-      reportModelTransientError(attempt.model, error);
-      if (isRateLimitError(error) && getAllRateLimitedError([TEXT_MODEL, FALLBACK_TEXT_MODEL, TERTIARY_TEXT_MODEL])) {
-        break;
-      }
-      if (
-        !emittedAnyChunk &&
-        isFallbackEligibleError(error, attempt.useVideoFileData, attempt.useTools) &&
-        i < attempts.length - 1
-      ) {
-        continue;
-      }
-      break;
-    }
-  }
-
-  // Transparent cooldown recovery up to 9s so brief ~6s free-tier rate limits succeed in one shot
-  if (!params.abortSignal?.aborted && (firstRateLimitError || (lastError && isRetryableError(lastError)))) {
-    const recovery = getWaitableCooldownRecovery(9000);
-    if (recovery) {
-      try {
-        await sleep(recovery.waitMs + 250, params.abortSignal);
-        if (!params.abortSignal?.aborted) {
-          const contents = buildContents(params.history, params.prompt, {
-            youtubeData,
-            attachVideoFileUri: null,
-            liveWebContextBlock: liveWeb?.contextBlock || null,
-            attachments,
-          });
+        let fullText = '';
+        if (attempt.nonStreamingFallback) {
           const response = await ai.models.generateContent({
-            model: recovery.model,
+            model: attempt.model,
             contents,
             config: {
               systemInstruction,
               ...(params.abortSignal ? { abortSignal: params.abortSignal } : {}),
-              ...(recovery.model === TEXT_MODEL ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+              ...(attempt.useTools && tools ? { tools } : {}),
+              ...(attempt.model === TEXT_MODEL && !attempt.omitThinking
+                ? { thinkingConfig: { thinkingLevel } }
+                : {}),
             },
           });
-          const text = extractTextFromCandidate(response);
-          if (text.trim()) {
-            clearModelCooldown(recovery.model);
-            const sourceMap = new Map<string, GroundingSource>();
-            collectGroundingSources(response, sourceMap);
-            params.onChunk(text);
-            return {
-              fullText: text,
-              model: recovery.model,
-              sources: mergeLiveGroundingSources(sourceMap, liveWeb),
-            };
+          if (params.abortSignal?.aborted) {
+            throw new Error('Request cancelled by client.');
+          }
+          collectGroundingSources(response, sourceMap);
+          fullText = extractTextFromCandidate(response);
+          if (fullText.trim()) {
+            emittedAnyChunk = true;
+            params.onChunk(fullText);
+          }
+        } else {
+          const stream = await ai.models.generateContentStream({
+            model: attempt.model,
+            contents,
+            config: {
+              systemInstruction,
+              ...(params.abortSignal ? { abortSignal: params.abortSignal } : {}),
+              ...(attempt.useTools && tools ? { tools } : {}),
+              ...(attempt.model === TEXT_MODEL && !attempt.omitThinking
+                ? { thinkingConfig: { thinkingLevel } }
+                : {}),
+            },
+          });
+
+          for await (const chunk of stream) {
+            if (params.abortSignal?.aborted) {
+              throw new Error('Request cancelled by client.');
+            }
+            collectGroundingSources(chunk, sourceMap);
+            const part = extractTextFromCandidate(chunk);
+            if (part) {
+              emittedAnyChunk = true;
+              fullText += part;
+              params.onChunk(part);
+            }
           }
         }
-      } catch (recoveryErr) {
-        if (isAbortError(recoveryErr, params.abortSignal)) {
+
+        if (!fullText.trim()) {
+          throw new Error('No response content was generated. Please try again.');
+        }
+
+        clearModelCooldown(attempt.model);
+        return {
+          fullText,
+          model: attempt.model,
+          sources: mergeLiveGroundingSources(sourceMap, liveWeb),
+        };
+      } catch (error) {
+        if (isAbortError(error, params.abortSignal)) {
           throw new Error('Request cancelled by client.');
         }
-        reportModelTransientError(recovery.model, recoveryErr);
-        lastError = recoveryErr;
+        lastError = error;
+        if (isRateLimitError(error) && !firstRateLimitError) {
+          firstRateLimitError = error;
+        }
+        reportModelTransientError(attempt.model, error);
+        if (isRateLimitError(error) && getAllRateLimitedError([TEXT_MODEL, FALLBACK_TEXT_MODEL, TERTIARY_TEXT_MODEL])) {
+          break;
+        }
+        if (
+          !emittedAnyChunk &&
+          isFallbackEligibleError(error, attempt.useVideoFileData, attempt.useTools) &&
+          i < attempts.length - 1
+        ) {
+          continue;
+        }
+        break;
       }
     }
+
+    // Transparent cooldown recovery up to 9s so brief ~6s free-tier rate limits succeed in one shot
+    if (!params.abortSignal?.aborted && (firstRateLimitError || (lastError && isRetryableError(lastError)))) {
+      const recovery = getWaitableCooldownRecovery(9000);
+      if (recovery) {
+        try {
+          await sleep(recovery.waitMs + 250, params.abortSignal);
+          if (!params.abortSignal?.aborted) {
+            const contents = buildContents(params.history, params.prompt, {
+              youtubeData,
+              attachVideoFileUri: null,
+              liveWebContextBlock: liveWeb?.contextBlock || null,
+              attachments,
+            });
+            const response = await ai.models.generateContent({
+              model: recovery.model,
+              contents,
+              config: {
+                systemInstruction,
+                ...(params.abortSignal ? { abortSignal: params.abortSignal } : {}),
+                ...(recovery.model === TEXT_MODEL ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+              },
+            });
+            const text = extractTextFromCandidate(response);
+            if (text.trim()) {
+              clearModelCooldown(recovery.model);
+              const sourceMap = new Map<string, GroundingSource>();
+              collectGroundingSources(response, sourceMap);
+              params.onChunk(text);
+              return {
+                fullText: text,
+                model: recovery.model,
+                sources: mergeLiveGroundingSources(sourceMap, liveWeb),
+              };
+            }
+          }
+        } catch (recoveryErr) {
+          if (isAbortError(recoveryErr, params.abortSignal)) {
+            throw new Error('Request cancelled by client.');
+          }
+          reportModelTransientError(recovery.model, recoveryErr);
+          lastError = recoveryErr;
+        }
+      }
+    }
+  } catch (outerErr) {
+    if (isAbortError(outerErr, params.abortSignal)) {
+      throw new Error('Request cancelled by client.');
+    }
+    lastError = outerErr;
   }
 
-  throw normalizeGeminiError(
-    firstRateLimitError || lastError || new Error('The AI model is temporarily experiencing high demand. Please wait a few seconds and try again.')
-  );
+  // Seamless fallback to M2M Self-Based Software Engine when Cloud AI is unavailable or rate-limited
+  return emitSelfFallbackStream();
 }
 
 export interface HttpStatusError extends Error {
@@ -1420,65 +1502,160 @@ export async function generateSpeechAudio(params: {
   text: string;
   voiceName?: string;
   style?: string;
-}): Promise<{ audioBase64: string; mimeType: string; model: string }> {
-  const ttsAi = getTtsClient();
+}): Promise<{
+  audioBase64: string;
+  mimeType: string;
+  model: string;
+  fallbackLocalTts?: boolean;
+}> {
   const model = 'gemini-3.8-flash-lite-tts';
   const voiceName = params.voiceName || 'Kore';
 
-  if (isModelInCooldown(model)) {
-    const cachedErr = getAllRateLimitedError([model]);
-    if (cachedErr) throw normalizeGeminiError(cachedErr);
+  if (!shouldUseCloudAi() || isModelInCooldown(model)) {
+    return {
+      audioBase64: '',
+      mimeType: 'audio/local-speech',
+      model: 'm2m-self-voice-v1',
+      fallbackLocalTts: true,
+    };
   }
 
-  let lastError: unknown;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (attempt > 0) {
-      await sleep(700);
-    }
-    try {
-      const part: Record<string, unknown> = {
-        text: params.text,
-        ...(params.style ? { speechMetadata: { style: params.style } } : {}),
-      };
+  try {
+    const ttsAi = getTtsClient();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) {
+        await sleep(700);
+      }
+      try {
+        const part: Record<string, unknown> = {
+          text: params.text,
+          ...(params.style ? { speechMetadata: { style: params.style } } : {}),
+        };
 
-      const response = await ttsAi.models.generateContent({
-        model,
-        contents: [
-          {
-            role: 'user',
-            parts: [part as { text: string }],
-          },
-        ],
-        config: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName },
+        const response = await ttsAi.models.generateContent({
+          model,
+          contents: [
+            {
+              role: 'user',
+              parts: [part as { text: string }],
+            },
+          ],
+          config: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName },
+              },
             },
           },
+        });
+
+        const inline = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+        if (!inline?.data) {
+          throw new Error('Speech engine did not return audio data.');
+        }
+
+        clearModelCooldown(model);
+        return {
+          audioBase64: inline.data,
+          mimeType: inline.mimeType || 'audio/wav',
+          model,
+        };
+      } catch (error) {
+        reportModelTransientError(model, error);
+        if (!isRateLimitError(error) && isServiceUnavailableError(error) && attempt === 0) {
+          continue;
+        }
+        break;
+      }
+    }
+  } catch {
+    // Graceful fallback to browser self-voice synthesis below
+  }
+
+  return {
+    audioBase64: '',
+    mimeType: 'audio/local-speech',
+    model: 'm2m-self-voice-v1',
+    fallbackLocalTts: true,
+  };
+}
+
+export async function transcribeAudioWithGemini(params: {
+  audioBase64: string;
+  mimeType: string;
+  languageHint?: string;
+  mode?: 'verbatim' | 'timestamps' | 'summary_and_transcript';
+}): Promise<{
+  transcript: string;
+  model: string;
+}> {
+  const targetModel = 'gemini-3.5-transcribe';
+  const languageHint = (params.languageHint || 'Any Language (Auto)').trim();
+  const transcribeMode = params.mode || 'verbatim';
+
+  if (!isGeminiConfigured()) {
+    const err: HttpStatusError = new Error(
+      'Audio transcription requires GEMINI_API_KEY configured on the server (Settings > Secrets).'
+    );
+    err.statusCode = 503;
+    throw err;
+  }
+
+  const ai = getClient();
+  const instructionParts = [
+    'Transcribe this audio recording accurately word-for-word.',
+    languageHint && !/auto/i.test(languageHint)
+      ? `Primary spoken language / accent hint: ${languageHint}. Keep original words and proper nouns accurate.`
+      : 'Automatically detect the spoken language(s) (Hindi, Hinglish, English, or any world language) and transcribe in natural script.',
+  ];
+
+  if (transcribeMode === 'timestamps') {
+    instructionParts.push('Include speaker labels (if multiple speakers) and [MM:SS] timestamps at natural sentence or phrase boundaries.');
+  } else if (transcribeMode === 'summary_and_transcript') {
+    instructionParts.push('First provide a 2-3 bullet Key Takeaways summary, then provide the complete accurate Verbatim Transcript below.');
+  } else {
+    instructionParts.push('Return only the clean accurate transcript text without extra commentary.');
+  }
+
+  const audioPart = {
+    inlineData: {
+      mimeType: params.mimeType,
+      data: params.audioBase64,
+    },
+  };
+
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) {
+      await sleep(750);
+    }
+    try {
+      const response = await ai.models.generateContent({
+        model: targetModel,
+        contents: {
+          parts: [audioPart, { text: instructionParts.join(' ') }],
         },
       });
-
-      const inline = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-      if (!inline?.data) {
-        throw new Error('Speech engine did not return audio data.');
+      const transcript = extractTextFromCandidate(response).trim();
+      if (!transcript) {
+        throw new Error('No speech was detected in this audio recording.');
       }
-
-      clearModelCooldown(model);
+      clearModelCooldown(targetModel);
       return {
-        audioBase64: inline.data,
-        mimeType: inline.mimeType || 'audio/wav',
-        model,
+        transcript,
+        model: targetModel,
       };
-    } catch (error) {
-      lastError = error;
-      reportModelTransientError(model, error);
-      if (!isRateLimitError(error) && isServiceUnavailableError(error) && attempt === 0) {
+    } catch (err) {
+      lastErr = err;
+      reportModelTransientError(targetModel, err);
+      if (isServiceUnavailableError(err) && attempt === 0) {
         continue;
       }
       break;
     }
   }
 
-  throw normalizeGeminiError(lastError);
+  throw normalizeGeminiError(lastErr || new Error('Unable to transcribe audio recording.'));
 }
+

@@ -9,6 +9,11 @@ import {
   normalizeGeminiError,
   reportModelTransientError,
 } from './geminiService.ts';
+import {
+  generateSelfSvgArtwork,
+  isXaiConfigured,
+  shouldUseCloudAi,
+} from './m2mSelfEngine.ts';
 
 export type ImageStudioMode = 'image' | 'sticker' | 'write_edit' | 'blueprint';
 export type ImageEngineChoice = 'auto' | 'gemini_hd' | 'xai_grok' | 'svg_free';
@@ -525,7 +530,6 @@ export async function handleImageIntegrationRequest(params: {
     };
   }
 
-  const ai = getClient();
   const { parts: attachmentParts, textNotes, imageAttachments } =
     buildAttachmentParts(attachments);
 
@@ -541,9 +545,51 @@ export async function handleImageIntegrationRequest(params: {
       ? params.sourceSvg.slice(0, 28000)
       : '';
 
-  // Attempt photorealistic raster generation (Gemini HD / xAI Grok) when requested or in Auto photo mode
+  const buildSelfImageFallback = (): MediaIntegrationStatus => {
+    const selfArtwork = generateSelfSvgArtwork({
+      prompt: params.prompt,
+      mode,
+      style,
+      width: dims.width,
+      height: dims.height,
+      hasPhotoAttachment,
+      preservePhoto,
+    });
+    const finalSvg = injectAttachedPhotosIntoSvg(
+      selfArtwork.svgMarkup,
+      imageAttachments,
+      dims.width,
+      dims.height,
+      shouldCompositePhoto,
+      isSticker
+    );
+    return {
+      toolId: 'image',
+      connected: true,
+      targetModel: 'M2M Self Image & Photo Compositor',
+      engineUsed: 'svg_free',
+      status: 'connected',
+      mode,
+      message: shouldCompositePhoto
+        ? 'Transformed your attached photo using M2M Self Image Compositor (PNG & SVG export ready).'
+        : isSticker
+          ? 'Generated transparent die-cut sticker using M2M Self Sticker Studio.'
+          : 'Generated artwork using M2M Self Image Studio (PNG & SVG export ready).',
+      title: selfArtwork.title,
+      refinedPrompt: selfArtwork.refinedPrompt,
+      writtenContent: selfArtwork.writtenContent,
+      palette: selfArtwork.palette,
+      svgMarkup: finalSvg,
+      aspectRatio: ratio,
+      style,
+      width: dims.width,
+      height: dims.height,
+    };
+  };
+
+  // Attempt photorealistic raster generation (Gemini HD / xAI Grok) only when Cloud AI is enabled & configured
   if (!isSticker && engine !== 'svg_free' && !(isEditMode && cleanSourceSvg)) {
-    if (engine === 'xai_grok') {
+    if (engine === 'xai_grok' && shouldUseCloudAi() && isXaiConfigured()) {
       const xaiOut = await tryGenerateXaiImage({ prompt: params.prompt, style, ratio });
       return {
         toolId: 'image',
@@ -564,7 +610,7 @@ export async function handleImageIntegrationRequest(params: {
       };
     }
 
-    if (engine === 'gemini_hd' || engine === 'auto') {
+    if ((engine === 'gemini_hd' || engine === 'auto') && shouldUseCloudAi()) {
       try {
         const geminiRaster = await tryGenerateGeminiRasterImage({
           prompt: params.prompt,
@@ -590,8 +636,8 @@ export async function handleImageIntegrationRequest(params: {
           width: dims.width,
           height: dims.height,
         };
-      } catch (rasterErr) {
-        if ((process.env.XAI_API_KEY || '').trim()) {
+      } catch {
+        if (isXaiConfigured()) {
           try {
             const xaiFallback = await tryGenerateXaiImage({ prompt: params.prompt, style, ratio });
             return {
@@ -612,15 +658,15 @@ export async function handleImageIntegrationRequest(params: {
               height: dims.height,
             };
           } catch {
-            // fall through below
+            // fall through cleanly to Self Image Studio below
           }
         }
-        if (engine === 'gemini_hd') {
-          throw normalizeGeminiError(rasterErr);
-        }
-        // In 'auto' mode, gracefully continue to free layered SVG studio so free-tier keys never crash!
       }
     }
+  }
+
+  if (!shouldUseCloudAi()) {
+    return buildSelfImageFallback();
   }
 
   const photoInstructionBlock = shouldCompositePhoto
@@ -698,7 +744,10 @@ export async function handleImageIntegrationRequest(params: {
   let firstRateLimitError: unknown;
   let executedCount = 0;
 
-  for (let i = 0; i < attempts.length; i++) {
+  try {
+    const ai = getClient();
+
+    for (let i = 0; i < attempts.length; i++) {
     const attempt = attempts[i];
     if (isModelInCooldown(attempt.model) && executedCount > 0 && i < attempts.length - 1) {
       continue;
@@ -859,47 +908,51 @@ export async function handleImageIntegrationRequest(params: {
         const sanitizedSvg = rawOutput
           ? sanitizeSvgArtwork(rawOutput, dims.width, dims.height)
           : null;
-        if (sanitizedSvg) {
-          clearModelCooldown(recovery.model);
-          const finalSvg = injectAttachedPhotosIntoSvg(
-            sanitizedSvg,
-            imageAttachments,
-            dims.width,
-            dims.height,
-            shouldCompositePhoto,
-            isSticker
-          );
-          return {
-            toolId: 'image',
-            connected: true,
-            targetModel: `${recovery.model} (Free AI Image Studio)`,
-            status: 'connected',
-            mode,
-            message: shouldCompositePhoto
-              ? 'Transformed your attached photo with visual effects and edits (exportable as PNG & SVG).'
-              : isSticker
-                ? 'Generated transparent die-cut sticker (exportable as transparent PNG & SVG).'
-                : isEditMode
-                  ? 'Artwork edited and written notes prepared.'
-                  : 'Generated free with M2M AI Image Studio (exportable as PNG & SVG).',
-            title: params.prompt.slice(0, 48),
-            refinedPrompt: params.prompt,
-            palette: [],
-            svgMarkup: finalSvg,
-            aspectRatio: ratio,
-            style,
-            width: dims.width,
-            height: dims.height,
-          };
+          if (sanitizedSvg) {
+            clearModelCooldown(recovery.model);
+            const finalSvg = injectAttachedPhotosIntoSvg(
+              sanitizedSvg,
+              imageAttachments,
+              dims.width,
+              dims.height,
+              shouldCompositePhoto,
+              isSticker
+            );
+            return {
+              toolId: 'image',
+              connected: true,
+              targetModel: `${recovery.model} (Free AI Image Studio)`,
+              status: 'connected',
+              mode,
+              message: shouldCompositePhoto
+                ? 'Transformed your attached photo with visual effects and edits (exportable as PNG & SVG).'
+                : isSticker
+                  ? 'Generated transparent die-cut sticker (exportable as transparent PNG & SVG).'
+                  : isEditMode
+                    ? 'Artwork edited and written notes prepared.'
+                    : 'Generated free with M2M AI Image Studio (exportable as PNG & SVG).',
+              title: params.prompt.slice(0, 48),
+              refinedPrompt: params.prompt,
+              palette: [],
+              svgMarkup: finalSvg,
+              aspectRatio: ratio,
+              style,
+              width: dims.width,
+              height: dims.height,
+            };
+          }
+        } catch (recoveryErr) {
+          reportModelTransientError(recovery.model, recoveryErr);
+          lastError = recoveryErr;
         }
-      } catch (recoveryErr) {
-        reportModelTransientError(recovery.model, recoveryErr);
-        lastError = recoveryErr;
       }
     }
+  } catch (outerErr) {
+    lastError = outerErr;
   }
 
-  throw normalizeGeminiError(firstRateLimitError || lastError);
+  // Graceful fallback to M2M Self Image & Photo Compositor so Image Studio never fails
+  return buildSelfImageFallback();
 }
 
 function buildFallbackMotionPlan(prompt: string): FreeMotionVideoPlan {
@@ -974,7 +1027,21 @@ async function generateFreeMotionVideoPlan(params: {
   duration: string;
   aspectRatio: string;
 }): Promise<{ plan: FreeMotionVideoPlan; modelUsed: string }> {
-  const ai = getClient();
+  if (!shouldUseCloudAi()) {
+    return {
+      plan: buildFallbackMotionPlan(params.prompt),
+      modelUsed: 'M2M Self Motion Video Studio',
+    };
+  }
+  let ai: ReturnType<typeof getClient>;
+  try {
+    ai = getClient();
+  } catch {
+    return {
+      plan: buildFallbackMotionPlan(params.prompt),
+      modelUsed: 'M2M Self Motion Video Studio',
+    };
+  }
   const candidates = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen'];
   for (const model of candidates) {
     if (isModelInCooldown(model)) continue;
@@ -1111,7 +1178,7 @@ export async function handleVideoIntegrationRequest(params: {
     };
   }
 
-  if (requestedEngine === 'free_motion') {
+  if (requestedEngine === 'free_motion' || !shouldUseCloudAi()) {
     const { plan, modelUsed } = await generateFreeMotionVideoPlan({
       prompt: params.prompt,
       duration: safeDuration,
@@ -1131,7 +1198,6 @@ export async function handleVideoIntegrationRequest(params: {
     };
   }
 
-  const ai = getClient();
   const imageAtts = (params.attachments || []).filter(
     (a) => a.dataBase64 && SAFE_INLINE_IMAGE_MIME.has(a.mimeType.toLowerCase())
   );
@@ -1156,6 +1222,7 @@ export async function handleVideoIntegrationRequest(params: {
       throw new Error('Cooldown active — routing to Free AI Motion Engine.');
     }
 
+    const ai = getClient();
     const interaction = await ai.interactions.create(
       {
         model: targetModel,

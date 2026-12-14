@@ -393,3 +393,76 @@ export function validateStripeSessionVerificationRequest(
   }
   return { ok: true, sessionId: raw };
 }
+
+const ALLOWED_AUDIO_MIME_TYPES = new Set([
+  'audio/webm',
+  'audio/mp3',
+  'audio/mpeg',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/wave',
+  'audio/mp4',
+  'audio/m4a',
+  'audio/x-m4a',
+  'audio/aac',
+  'audio/ogg',
+  'audio/opus',
+  'audio/flac',
+]);
+
+export function validateTranscribeRequest(body: unknown):
+  | {
+      ok: true;
+      audioBase64: string;
+      mimeType: string;
+      languageHint?: string;
+      mode: 'verbatim' | 'timestamps' | 'summary_and_transcript';
+    }
+  | { ok: false; error: string } {
+  if (!isPlainObject(body)) {
+    return { ok: false, error: 'Request body must be a JSON object.' };
+  }
+  const rawData = typeof body.audioBase64 === 'string' ? body.audioBase64 : '';
+  const cleanBase64 = rawData.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+  if (!cleanBase64 || cleanBase64.length < 16) {
+    return { ok: false, error: 'Please record audio or select a valid audio file first.' };
+  }
+  if (cleanBase64.length > 20_000_000 || !/^[A-Za-z0-9+/=]+$/.test(cleanBase64)) {
+    return { ok: false, error: 'Audio recording exceeds the 15 MB limit or is invalid base64.' };
+  }
+
+  let mimeType =
+    typeof body.mimeType === 'string' ? body.mimeType.split(';')[0].trim().toLowerCase() : 'audio/webm';
+  if (mimeType === 'audio/m4a' || mimeType === 'audio/x-m4a' || mimeType === 'video/mp4') {
+    mimeType = 'audio/mp4';
+  } else if (mimeType === 'audio/x-wav' || mimeType === 'audio/wave') {
+    mimeType = 'audio/wav';
+  } else if (mimeType === 'video/webm') {
+    mimeType = 'audio/webm';
+  } else if (mimeType === 'audio/mpeg') {
+    mimeType = 'audio/mp3';
+  }
+
+  if (!ALLOWED_AUDIO_MIME_TYPES.has(mimeType)) {
+    return { ok: false, error: `Unsupported audio format: ${mimeType || 'unknown'}` };
+  }
+
+  const languageHint =
+    typeof body.languageHint === 'string' && body.languageHint.trim()
+      ? body.languageHint.trim().slice(0, 80)
+      : undefined;
+
+  const mode =
+    body.mode === 'timestamps' || body.mode === 'summary_and_transcript'
+      ? body.mode
+      : 'verbatim';
+
+  return {
+    ok: true,
+    audioBase64: cleanBase64,
+    mimeType,
+    languageHint,
+    mode,
+  };
+}
+

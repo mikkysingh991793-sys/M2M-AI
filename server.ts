@@ -14,7 +14,16 @@ import {
   generateSpeechAudio,
   generateTextResponse,
   streamTextResponse,
+  transcribeAudioWithGemini,
 } from './server/services/geminiService.ts';
+import {
+  getEngineMode,
+  getSelfSystemCapabilities,
+  isGeminiConfigured,
+  isXaiConfigured,
+  setEngineMode,
+  shouldUseCloudAi,
+} from './server/services/m2mSelfEngine.ts';
 import { fetchTopicVisualMedia } from './server/services/mediaSearchService.ts';
 import { createVoiceUpgradeHandler } from './server/services/liveVoiceService.ts';
 import {
@@ -61,6 +70,7 @@ import {
   validateCheckoutRequest,
   validatePluginsInput,
   validateStripeSessionVerificationRequest,
+  validateTranscribeRequest,
   validateTtsRequest,
 } from './server/validation.ts';
 
@@ -130,14 +140,51 @@ async function bootstrap() {
     prefix: 'payments',
   });
 
-  // Public health endpoint
+  // Public health & Self-Based Software status endpoint
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
       service: 'M2M AI',
-      geminiConfigured: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'),
-      xaiImageConfigured: Boolean(process.env.XAI_API_KEY && process.env.XAI_API_KEY.trim().length > 0),
+      engineMode: getEngineMode(),
+      cloudAiActive: shouldUseCloudAi(),
+      selfEngineReady: true,
+      geminiConfigured: isGeminiConfigured(),
+      xaiImageConfigured: isXaiConfigured(),
+      subsystems: getSelfSystemCapabilities(),
       timestamp: new Date().toISOString(),
+    });
+  });
+
+  app.get('/api/system/engine-mode', (_req, res) => {
+    res.json({
+      mode: getEngineMode(),
+      cloudAiActive: shouldUseCloudAi(),
+      selfEngineReady: true,
+      geminiConfigured: isGeminiConfigured(),
+      xaiImageConfigured: isXaiConfigured(),
+      subsystems: getSelfSystemCapabilities(),
+    });
+  });
+
+  app.post('/api/system/engine-mode', requireAuth, (req: AuthenticatedRequest, res) => {
+    const adminEmail = (req.user?.email || '').toLowerCase();
+    if (adminEmail !== 'mikkysingh991793@gmail.com') {
+      res.status(403).json({ error: 'Only the primary M2M AI administrator can switch system engine mode.' });
+      return;
+    }
+    const rawMode = (req.body as { mode?: unknown } | undefined)?.mode;
+    if (rawMode !== 'hybrid' && rawMode !== 'self_only') {
+      res.status(400).json({ error: 'Mode must be either "hybrid" or "self_only".' });
+      return;
+    }
+    const mode = setEngineMode(rawMode, adminEmail);
+    res.json({
+      mode,
+      cloudAiActive: shouldUseCloudAi(),
+      selfEngineReady: true,
+      geminiConfigured: isGeminiConfigured(),
+      xaiImageConfigured: isXaiConfigured(),
+      subsystems: getSelfSystemCapabilities(),
     });
   });
 
@@ -314,6 +361,32 @@ async function bootstrap() {
           ? (error as { statusCode: number }).statusCode
           : 500;
       const message = error instanceof Error ? error.message : 'Unable to generate speech audio.';
+      res.status(statusCode).json({ error: message });
+    }
+  });
+
+  // Audio Transcription endpoint powered by Gemini 3.5 Transcribe
+  app.post('/api/ai/transcribe', requireAiAccess, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
+    const validation = validateTranscribeRequest(req.body);
+    if (!validation.ok) {
+      res.status(400).json({ error: validation.error });
+      return;
+    }
+
+    try {
+      const result = await transcribeAudioWithGemini({
+        audioBase64: validation.audioBase64,
+        mimeType: validation.mimeType,
+        languageHint: validation.languageHint,
+        mode: validation.mode,
+      });
+      res.json(result);
+    } catch (error) {
+      const statusCode =
+        typeof (error as { statusCode?: unknown })?.statusCode === 'number'
+          ? (error as { statusCode: number }).statusCode
+          : 500;
+      const message = error instanceof Error ? error.message : 'Unable to transcribe audio recording.';
       res.status(statusCode).json({ error: message });
     }
   });

@@ -2,12 +2,14 @@ import { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   CheckCircle2,
+  Cpu,
   CreditCard,
   Loader2,
   Lock,
   QrCode,
   RefreshCw,
   Save,
+  ShieldCheck,
   Wallet,
 } from 'lucide-react';
 import {
@@ -68,9 +70,17 @@ const PLAN_DAILY_LIMITS: Record<PlanTier, number> = {
   enterprise: 5000,
 };
 
+interface SelfSystemStatusItem {
+  id: string;
+  name: string;
+  engineType: 'self_software' | 'self_plus_web';
+  status: 'active';
+  summary: string;
+}
+
 export function AdminDashboardPage() {
-  const { isAdmin, authReady } = useAuth();
-  const [tab, setTab] = useState<'users' | 'usage' | 'subscriptions' | 'payments' | 'contact'>(
+  const { isAdmin, authReady, getIdToken } = useAuth();
+  const [tab, setTab] = useState<'users' | 'usage' | 'subscriptions' | 'payments' | 'systems' | 'contact'>(
     'users'
   );
   const [users, setUsers] = useState<UserProfile[]>([]);
@@ -83,6 +93,10 @@ export function AdminDashboardPage() {
   const [receivingCardDigitsInput, setReceivingCardDigitsInput] = useState<string>('');
   const [previewQrDataUrl, setPreviewQrDataUrl] = useState<string>('');
   const [savingMerchant, setSavingMerchant] = useState(false);
+  const [engineMode, setEngineMode] = useState<'hybrid' | 'self_only'>('hybrid');
+  const [cloudAiActive, setCloudAiActive] = useState(false);
+  const [subsystems, setSubsystems] = useState<SelfSystemStatusItem[]>([]);
+  const [savingEngineMode, setSavingEngineMode] = useState(false);
   const [loading, setLoading] = useState(true);
   const [savingUid, setSavingUid] = useState<string | null>(null);
   const [savingSubId, setSavingSubId] = useState<string | null>(null);
@@ -101,17 +115,25 @@ export function AdminDashboardPage() {
     setLoading(true);
     setError(null);
     try {
-      const [u, l, s, m, merchant] = await Promise.all([
+      const [u, l, s, m, merchant, engineResp] = await Promise.all([
         adminListAllUsers(),
         adminListRecentUsageLogs(),
         adminListSubscriptions(),
         adminListContactMessages(),
         getMerchantSettings(),
+        fetch('/api/system/engine-mode').then((r) => r.json()).catch(() => null),
       ]);
       setUsers(u);
       setLogs(l);
       setSubs(s);
       setMessages(m);
+      if (engineResp && (engineResp.mode === 'hybrid' || engineResp.mode === 'self_only')) {
+        setEngineMode(engineResp.mode);
+        setCloudAiActive(Boolean(engineResp.cloudAiActive));
+        if (Array.isArray(engineResp.subsystems)) {
+          setSubsystems(engineResp.subsystems as SelfSystemStatusItem[]);
+        }
+      }
 
       setMerchantForm({
         merchantName: merchant.merchantName || 'M2M AI',
@@ -331,6 +353,44 @@ export function AdminDashboardPage() {
     }
   };
 
+  const handleEngineModeChange = async (nextMode: 'hybrid' | 'self_only') => {
+    setSavingEngineMode(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const token = await getIdToken();
+      const resp = await fetch('/api/system/engine-mode', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ mode: nextMode }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        mode?: 'hybrid' | 'self_only';
+        cloudAiActive?: boolean;
+        subsystems?: SelfSystemStatusItem[];
+        error?: string;
+      };
+      if (!resp.ok || !data.mode) {
+        throw new Error(data.error || 'Unable to update system engine mode.');
+      }
+      setEngineMode(data.mode);
+      setCloudAiActive(Boolean(data.cloudAiActive));
+      if (Array.isArray(data.subsystems)) setSubsystems(data.subsystems);
+      setNotice(
+        data.mode === 'self_only'
+          ? 'M2M AI is now running 100% on its own self-based software & built-in engines (zero paid external AI calls).'
+          : 'Hybrid Auto active: uses Cloud AI when available and automatically falls back to M2M Self-Engine.'
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update engine mode.');
+    } finally {
+      setSavingEngineMode(false);
+    }
+  };
+
   return (
     <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -382,6 +442,7 @@ export function AdminDashboardPage() {
             { id: 'usage', label: 'Usage Audit' },
             { id: 'subscriptions', label: 'Subscriptions' },
             { id: 'payments', label: 'Payment & QR Setup' },
+            { id: 'systems', label: 'Self Systems' },
             { id: 'contact', label: 'Contact Inbox' },
           ] as const
         ).map((t) => (
@@ -1117,6 +1178,96 @@ export function AdminDashboardPage() {
                 </button>
               </div>
             </form>
+          )}
+
+          {tab === 'systems' && (
+            <div className="p-6 space-y-6">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    <Cpu className="w-4 h-4 text-blue-700 dark:text-blue-400" />
+                    <span>M2M Own Self-Based Software &amp; Engine Mode</span>
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 max-w-2xl">
+                    Run M2M AI autonomously on your own built-in software engines or combine them with Cloud AI models when keys/paid tiers are active.
+                  </p>
+                </div>
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>
+                    {engineMode === 'self_only'
+                      ? '100% Own Self-Software Active'
+                      : cloudAiActive
+                        ? 'Hybrid Auto · Cloud + Self-Engine'
+                        : 'Self-Engine Autonomous Fallback'}
+                  </span>
+                </span>
+              </div>
+
+              <div className="grid md:grid-cols-2 gap-4">
+                <button
+                  type="button"
+                  disabled={savingEngineMode}
+                  onClick={() => void handleEngineModeChange('self_only')}
+                  className={`text-left p-4 rounded-xl border transition-colors ${
+                    engineMode === 'self_only'
+                      ? 'border-blue-700 bg-blue-50/70 dark:bg-blue-950/40'
+                      : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                  }`}
+                >
+                  <p className="text-sm font-bold text-slate-900 dark:text-white">
+                    100% Own Self-Based Software Only
+                  </p>
+                  <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                    Zero external paid AI API calls. Uses M2M&apos;s own Text/Math/Study 3D/Excel core, Procedural SVG &amp; Photo Compositor, Canvas + WebAudio Video &amp; 14-Track DAW, PDF Studio, Proxy Browser, and Self-Voice/ULTRON.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={savingEngineMode}
+                  onClick={() => void handleEngineModeChange('hybrid')}
+                  className={`text-left p-4 rounded-xl border transition-colors ${
+                    engineMode === 'hybrid'
+                      ? 'border-blue-700 bg-blue-50/70 dark:bg-blue-950/40'
+                      : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                  }`}
+                >
+                  <p className="text-sm font-bold text-slate-900 dark:text-white">
+                    Hybrid Auto (Own Self-Engine + Cloud AI)
+                  </p>
+                  <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                    Uses Cloud AI models whenever configured and within quota, and seamlessly switches to M2M&apos;s own built-in software whenever external keys are off or rate-limited.
+                  </p>
+                </button>
+              </div>
+
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
+                  Active Built-In Software Subsystems
+                </h3>
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {subsystems.map((sys) => (
+                    <div
+                      key={sys.id}
+                      className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950 space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900 dark:text-white">
+                          {sys.name}
+                        </span>
+                        <span className="text-[10px] font-semibold uppercase text-emerald-700 dark:text-emerald-400">
+                          Active
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                        {sys.summary}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
           )}
 
           {tab === 'contact' && (
