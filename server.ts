@@ -3,7 +3,6 @@ import http from 'node:http';
 import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
-import { createServer as createViteServer } from 'vite';
 import {
   requireAiAccess,
   requireAuth,
@@ -1000,6 +999,7 @@ async function bootstrap() {
 
   // Serve Vite dev middleware in dev, or built static dist/ in production
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
