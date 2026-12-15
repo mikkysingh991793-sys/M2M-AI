@@ -1,0 +1,21 @@
+name: M2MAI
+options:
+  bundleIdPrefix: com.m2mai
+  deploymentTarget:
+    iOS: "15.0"
+targets:
+  M2MAI:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: M2MAIApp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.m2mai.app
+        INFOPLIST_FILE: M2MAIApp/Info.plist
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        DEVELOPMENT_TEAM: ""

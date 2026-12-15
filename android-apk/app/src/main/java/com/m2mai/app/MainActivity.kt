@@ -37,16 +37,23 @@ class MainActivity : Activity() {
     private val fileChooserCode = 4002
     private val liveAppUrl = "https://ais-pre-7zzocm5h26lfsvbgkjri6x-808479319165.asia-southeast1.run.app"
 
-    private fun ensureRuntimePermissionsOnLaunch() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
-        val needed = listOf(
+    private fun requiredAndroidPermissions(): Array<String> {
+        val perms = mutableListOf(
             Manifest.permission.RECORD_AUDIO,
             Manifest.permission.CAMERA,
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION
-        ).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (needed.isNotEmpty()) {
-            requestPermissions(needed.toTypedArray(), runtimePermissionCode)
+        )
+        return perms.toTypedArray()
+    }
+
+    private fun ensureRuntimePermissionsOnLaunch() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val missing = requiredAndroidPermissions().filter {
+            checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            requestPermissions(missing.toTypedArray(), runtimePermissionCode)
         }
     }
 
@@ -63,7 +70,7 @@ class MainActivity : Activity() {
 
         webView = object : WebView(this) {
             override fun onWindowVisibilityChanged(visibility: Int) {
-                // Keep media songs and videos running when app is minimized or exited to home
+                // Keep media songs and videos running when user switches apps or returns to home screen
                 super.onWindowVisibilityChanged(View.VISIBLE)
             }
         }
@@ -81,16 +88,20 @@ class MainActivity : Activity() {
             loadWithOverviewMode = true
         }
 
-        // Prevent Chrome-like "Copy/Download/Open in Chrome" popups on artwork images
+        // Prevent Chrome-like "Copy/Download/Open in Chrome" popups when holding album artwork
         webView.setOnLongClickListener {
             val result = webView.hitTestResult
             result.type == WebView.HitTestResult.IMAGE_TYPE ||
                 result.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
         }
 
-        // Automatically export M2Mtube & Web downloads directly into Android File Manager / Downloads folder
+        // Automatically export all M2Mtube & Web downloads directly into Android File Manager / Downloads folder
         webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
             try {
+                if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                    Toast.makeText(this, "Download ready in app", Toast.LENGTH_SHORT).show()
+                    return@setDownloadListener
+                }
                 val request = DownloadManager.Request(Uri.parse(url))
                 val fileName = URLUtil.guessFileName(url, contentDisposition, mimetype)
                 val cookies = CookieManager.getInstance().getCookie(url)
@@ -106,7 +117,7 @@ class MainActivity : Activity() {
                 dm.enqueue(request)
                 Toast.makeText(this, "Saving to Downloads: " + fileName, Toast.LENGTH_SHORT).show()
             } catch (_: Exception) {
-                Toast.makeText(this, "Download queued", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Download queued in browser", Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -222,6 +233,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        // Keep WebView active so songs & videos continue playing when app is minimized
         webView.resumeTimers()
     }
 

@@ -22,6 +22,7 @@ import { useAuth } from '../context/AuthContext';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import {
   downloadStandaloneM2mAndroidApkZip,
+  downloadStandaloneM2mIosProjectZip,
   M2M_PUBLIC_APP_URL,
 } from '../lib/androidApkExporter';
 import {
@@ -43,6 +44,7 @@ export function AppDownloadShareModal({ isOpen, onClose }: AppDownloadShareModal
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [copiedRefUrl, setCopiedRefUrl] = useState(false);
   const [downloadedZip, setDownloadedZip] = useState(false);
+  const [downloadedIosZip, setDownloadedIosZip] = useState(false);
   const [shareNote, setShareNote] = useState<string | null>(null);
 
   const [friendNameInput, setFriendNameInput] = useState('');
@@ -281,6 +283,12 @@ export function AppDownloadShareModal({ isOpen, onClose }: AppDownloadShareModal
     setTimeout(() => setDownloadedZip(false), 2600);
   };
 
+  const handleDownloadIosProject = () => {
+    downloadStandaloneM2mIosProjectZip(baseShareUrl);
+    setDownloadedIosZip(true);
+    setTimeout(() => setDownloadedIosZip(false), 2600);
+  };
+
   const whatsappInviteHref = `https://wa.me/?text=${encodeURIComponent(
     `Try M2M AI — AI Study, Music & Beats Studio, Image & Video Tools, Web Browser & Workspace: ${referralUrl}`
   )}`;
@@ -303,10 +311,10 @@ export function AppDownloadShareModal({ isOpen, onClose }: AppDownloadShareModal
                 id="app-download-share-title"
                 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate"
               >
-                M2M AI Phone App, APK Project &amp; Public Share
+                M2M AI Phone App, Android APK, iOS &amp; Share
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                Install standalone, refer 5 friends for +5 daily credits, or share publicly
+                Test on Android &amp; iPhone immediately, download APK/iOS projects, or refer friends
               </p>
             </div>
           </div>
@@ -593,12 +601,12 @@ export function AppDownloadShareModal({ isOpen, onClose }: AppDownloadShareModal
             )}
           </div>
 
-          {/* Section 2: Standalone Phone App (No Browser Chrome) */}
+          {/* Section 2: Instant Phone Testing (No Browser Chrome) */}
           <div className="p-4 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/60 dark:bg-blue-950/30 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-bold text-blue-950 dark:text-blue-200">
                 <Monitor className="w-4 h-4 text-blue-600 shrink-0" />
-                <span>Option A — Instant Standalone Phone &amp; Desktop App</span>
+                <span>Option A — Instant Phone Testing (Android &amp; iOS, Zero Build)</span>
               </div>
               {isInstalled ? (
                 <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
@@ -607,8 +615,22 @@ export function AppDownloadShareModal({ isOpen, onClose }: AppDownloadShareModal
               ) : null}
             </div>
             <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-              Installs M2M AI directly into your Android app drawer, iPhone Home Screen, or PC Start Menu so it opens full-screen without Chrome tabs or address bars.
+              Test M2M AI on your phone right now with full background playback, ULTRON mic, and no Chrome/Safari toolbars:
             </p>
+            <div className="grid sm:grid-cols-2 gap-2 text-[11px]">
+              <div className="p-2.5 rounded-lg bg-white/80 dark:bg-slate-900/80 border border-blue-200/80 dark:border-blue-800/70 text-slate-700 dark:text-slate-300">
+                <span className="font-bold text-slate-900 dark:text-white block mb-0.5">
+                  Android Phone (Chrome)
+                </span>
+                Open the link above -&gt; tap <strong>⋮ Menu -&gt; Install app</strong> (or tap Install below).
+              </div>
+              <div className="p-2.5 rounded-lg bg-white/80 dark:bg-slate-900/80 border border-blue-200/80 dark:border-blue-800/70 text-slate-700 dark:text-slate-300">
+                <span className="font-bold text-slate-900 dark:text-white block mb-0.5">
+                  iPhone / iPad (Safari)
+                </span>
+                Open the link above in Safari -&gt; tap <strong>Share -&gt; Add to Home Screen</strong>.
+              </div>
+            </div>
             <div className="flex flex-wrap items-center gap-2.5">
               {canInstall && (
                 <button
@@ -622,35 +644,35 @@ export function AppDownloadShareModal({ isOpen, onClose }: AppDownloadShareModal
               )}
               <span className="text-[11px] text-slate-600 dark:text-slate-400">
                 {installPlatform === 'ios'
-                  ? 'iPhone Safari: Share -> Add to Home Screen'
-                  : 'Android Chrome: Menu (⋮) -> Install app'}
+                  ? 'Detected iOS Safari: Share -> Add to Home Screen'
+                  : 'QR scan above also opens this page directly on your phone.'}
               </span>
             </div>
           </div>
 
-          {/* Section 3: Standalone Android APK Project in /android-apk & ZIP Download */}
+          {/* Section 3: Native Android APK (/android-apk) & iOS IPA (/ios-app) Projects */}
           <div className="p-4 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/50 dark:bg-emerald-950/25 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-bold text-emerald-950 dark:text-emerald-200">
                 <Package className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Option B — Standalone Android APK Project (com.m2mai.app)</span>
+                <span>Option B — Native Android APK &amp; iOS Projects (com.m2mai.app)</span>
               </div>
               <span className="text-[11px] font-mono font-semibold text-emerald-800 dark:text-emerald-300">
-                /android-apk
+                /android-apk &amp; /ios-app
               </span>
             </div>
 
             <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-              The complete standalone Android Gradle/Kotlin APK wrapper (<code className="font-mono">/android-apk</code>) is already extracted outside in the <strong>Code</strong> section, and you can also download it as a ZIP right here. It includes full-screen WebView, Mic/Camera/Location runtime grants, file upload, Google sign-in &amp; UPI intents, and offline fallback.
+              Complete native source projects are placed in the <strong>Code</strong> section (<code className="font-mono">/android-apk</code> for Kotlin/Gradle Android APK and <code className="font-mono">/ios-app</code> for SwiftUI/WKWebView iOS IPA) with background audio, mic/camera/location permissions, file chooser, and offline fallback.
             </p>
 
             <div className="p-3 rounded-lg bg-white/80 dark:bg-slate-900/80 border border-emerald-200/80 dark:border-emerald-800/70 text-[11px] text-slate-700 dark:text-slate-300 space-y-1">
               <p className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
                 <Code2 className="w-3.5 h-3.5 text-emerald-600" />
-                <span>How to compile your installable app-debug.apk:</span>
+                <span>Why compiled .apk / .ipa files are built outside the preview sandbox:</span>
               </p>
               <p>
-                This cloud preview container does not have Android SDK/Gradle preinstalled, so push <code className="font-mono">/android-apk</code> to GitHub and click <strong>Actions -&gt; Build Android APK</strong> (builds <code className="font-mono">app-debug.apk</code> free in ~2 minutes) or run <code className="font-mono">gradle assembleDebug</code> in Android Studio.
+                This cloud Linux web container does not include Android SDK/Gradle or macOS Xcode, so binary <code className="font-mono">.apk</code> and <code className="font-mono">.ipa</code> files cannot be compiled inside this sandbox. Download a project ZIP below (or copy <code className="font-mono">/android-apk</code> / <code className="font-mono">/ios-app</code> from Code) to GitHub and run the included <strong>Actions</strong> workflow (<code className="font-mono">app-debug.apk</code> on Ubuntu, <code className="font-mono">M2MAI-unsigned.ipa</code> on macOS), or open in Android Studio / Xcode.
               </p>
             </div>
 
@@ -667,13 +689,27 @@ export function AppDownloadShareModal({ isOpen, onClose }: AppDownloadShareModal
                 )}
                 <span>
                   {downloadedZip
-                    ? 'Downloaded m2m-ai-android-apk-project.zip'
+                    ? 'Downloaded Android APK (.zip)'
                     : 'Download Android APK Project (.zip)'}
                 </span>
               </button>
-              <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                Code path: /android-apk/
-              </span>
+
+              <button
+                type="button"
+                onClick={handleDownloadIosProject}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white text-xs font-semibold border border-slate-700"
+              >
+                {downloadedIosZip ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {downloadedIosZip
+                    ? 'Downloaded iOS Project (.zip)'
+                    : 'Download iOS App Project (.zip)'}
+                </span>
+              </button>
             </div>
           </div>
         </div>

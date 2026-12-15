@@ -326,6 +326,10 @@ class MainActivity : Activity() {
         // Automatically export all M2Mtube & Web downloads directly into Android File Manager / Downloads folder
         webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
             try {
+                if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                    Toast.makeText(this, "Download ready in app", Toast.LENGTH_SHORT).show()
+                    return@setDownloadListener
+                }
                 val request = DownloadManager.Request(Uri.parse(url))
                 val fileName = URLUtil.guessFileName(url, contentDisposition, mimetype)
                 val cookies = CookieManager.getInstance().getCookie(url)
@@ -678,4 +682,340 @@ export function downloadStandaloneM2mAndroidApkZip(
       location: true,
     },
   });
+}
+
+export function buildIosAppProjectFiles(
+  targetUrl = M2M_PUBLIC_APP_URL
+): ZipEntryInput[] {
+  const safeUrl = targetUrl.replace(/["<>\\]/g, '').trim() || M2M_PUBLIC_APP_URL;
+
+  const projectYml = `name: M2MAI
+options:
+  bundleIdPrefix: com.m2mai
+  deploymentTarget:
+    iOS: "15.0"
+targets:
+  M2MAI:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: M2MAIApp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.m2mai.app
+        INFOPLIST_FILE: M2MAIApp/Info.plist
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        DEVELOPMENT_TEAM: ""
+`;
+
+  const appSwift = `import AVFoundation
+import SwiftUI
+
+@main
+struct M2MAIApp: App {
+    init() {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(
+                .playback,
+                mode: .default,
+                options: [.mixWithOthers]
+            )
+            try session.setActive(true)
+        } catch {
+            // Fallback handled by WebKit
+        }
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+                .preferredColorScheme(.dark)
+        }
+    }
+}
+`;
+
+  const webViewSwift = `import SwiftUI
+import WebKit
+
+private let m2mLiveAppURL = URL(string: "${safeUrl}")!
+
+struct ContentView: View {
+    @State private var isLoading = true
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color(red: 9.0 / 255.0, green: 13.0 / 255.0, blue: 22.0 / 255.0)
+                .ignoresSafeArea()
+
+            M2MWebView(url: m2mLiveAppURL, isLoading: $isLoading)
+                .ignoresSafeArea(.container, edges: .bottom)
+
+            if isLoading {
+                ProgressView()
+                    .progressViewStyle(.linear)
+                    .tint(.blue)
+            }
+        }
+    }
+}
+
+struct M2MWebView: UIViewRepresentable {
+    let url: URL
+    @Binding var isLoading: Bool
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(isLoading: $isLoading)
+    }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+        config.allowsAirPlayForMediaPlayback = true
+        config.allowsPictureInPictureMediaPlayback = true
+
+        let prefs = WKWebpagePreferences()
+        prefs.allowsContentJavaScript = true
+        config.defaultWebpagePreferences = prefs
+
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator
+        webView.allowsBackForwardNavigationGestures = true
+        webView.scrollView.bounces = false
+        webView.isOpaque = false
+        webView.backgroundColor = UIColor(red: 9.0 / 255.0, green: 13.0 / 255.0, blue: 22.0 / 255.0, alpha: 1.0)
+
+        webView.load(URLRequest(url: url))
+        return webView
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+        @Binding var isLoading: Bool
+
+        init(isLoading: Binding<Bool>) {
+            _isLoading = isLoading
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            isLoading = true
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            isLoading = false
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            isLoading = false
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            didFailProvisionalNavigation navigation: WKNavigation!,
+            withError error: Error
+        ) {
+            isLoading = false
+            if let offlineURL = Bundle.main.url(forResource: "offline", withExtension: "html") {
+                webView.loadFileURL(offlineURL, allowingReadAccessTo: offlineURL.deletingLastPathComponent())
+            }
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+        ) {
+            guard let targetURL = navigationAction.request.url else {
+                decisionHandler(.allow)
+                return
+            }
+
+            let scheme = targetURL.scheme?.lowercased() ?? ""
+            if ["tel", "mailto", "whatsapp", "upi", "tez", "phonepe", "paytmmp"].contains(scheme) {
+                UIApplication.shared.open(targetURL)
+                decisionHandler(.cancel)
+                return
+            }
+
+            decisionHandler(.allow)
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            createWebViewWith configuration: WKWebViewConfiguration,
+            for navigationAction: WKNavigationAction,
+            windowFeatures: WKWindowFeatures
+        ) -> WKWebView? {
+            if let url = navigationAction.request.url {
+                if let host = url.host?.lowercased(),
+                   host.contains("accounts.google.com") || host.contains("stripe.com")
+                {
+                    UIApplication.shared.open(url)
+                } else {
+                    webView.load(URLRequest(url: url))
+                }
+            }
+            return nil
+        }
+
+        @available(iOS 15.0, *)
+        func webView(
+            _ webView: WKWebView,
+            requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+            initiatedByFrame frame: WKFrameInfo,
+            type: WKMediaCaptureType,
+            decisionHandler: @escaping (WKPermissionDecision) -> Void
+        ) {
+            decisionHandler(.grant)
+        }
+    }
+}
+`;
+
+  const infoPlist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+\t<key>CFBundleDevelopmentRegion</key>
+\t<string>en</string>
+\t<key>CFBundleDisplayName</key>
+\t<string>M2M AI</string>
+\t<key>CFBundleExecutable</key>
+\t<string>$(EXECUTABLE_NAME)</string>
+\t<key>CFBundleIdentifier</key>
+\t<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+\t<key>CFBundleInfoDictionaryVersion</key>
+\t<string>6.0</string>
+\t<key>CFBundleName</key>
+\t<string>$(PRODUCT_NAME)</string>
+\t<key>CFBundlePackageType</key>
+\t<string>APPL</string>
+\t<key>CFBundleShortVersionString</key>
+\t<string>$(MARKETING_VERSION)</string>
+\t<key>CFBundleVersion</key>
+\t<string>$(CURRENT_PROJECT_VERSION)</string>
+\t<key>LSApplicationQueriesSchemes</key>
+\t<array>
+\t\t<string>whatsapp</string>
+\t\t<string>upi</string>
+\t\t<string>tez</string>
+\t\t<string>phonepe</string>
+\t\t<string>paytmmp</string>
+\t</array>
+\t<key>LSRequiresIPhoneOS</key>
+\t<true/>
+\t<key>NSCameraUsageDescription</key>
+\t<string>M2M AI uses your camera for visual AI tools, scanning, and media capture.</string>
+\t<key>NSLocationWhenInUseUsageDescription</key>
+\t<string>M2M AI uses your location for map and local workspace tools.</string>
+\t<key>NSMicrophoneUsageDescription</key>
+\t<string>M2M AI uses your microphone for ULTRON voice commands and live audio transcription.</string>
+\t<key>UIBackgroundModes</key>
+\t<array>
+\t\t<string>audio</string>
+\t</array>
+\t<key>UILaunchScreen</key>
+\t<dict>
+\t\t<key>UIColorName</key>
+\t\t<string></string>
+\t</dict>
+\t<key>UIRequiredDeviceCapabilities</key>
+\t<array>
+\t\t<string>arm64</string>
+\t</array>
+\t<key>UISupportedInterfaceOrientations</key>
+\t<array>
+\t\t<string>UIInterfaceOrientationPortrait</string>
+\t\t<string>UIInterfaceOrientationLandscapeLeft</string>
+\t\t<string>UIInterfaceOrientationLandscapeRight</string>
+\t</array>
+</dict>
+</plist>
+`;
+
+  const offlineHtml = buildStandaloneM2mFallbackHtml('M2M AI', safeUrl);
+
+  const iosWorkflow = `name: Build iOS IPA
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode Project
+        run: xcodegen generate
+      - name: Build Unsigned iOS App
+        run: |
+          xcodebuild \\
+            -project M2MAI.xcodeproj \\
+            -scheme M2MAI \\
+            -configuration Release \\
+            -sdk iphoneos \\
+            -derivedDataPath build \\
+            CODE_SIGNING_ALLOWED=NO \\
+            CODE_SIGNING_REQUIRED=NO \\
+            CODE_SIGN_IDENTITY="" \\
+            build
+      - name: Package Unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/M2MAI.app Payload/
+          zip -r M2MAI-unsigned.ipa Payload
+      - name: Upload iOS IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: m2m-ai-ios-ipa
+          path: M2MAI-unsigned.ipa
+`;
+
+  const buildIosMd = `# M2M AI — Standalone iOS App Project (iPhone & iPad)
+
+- **Bundle ID**: \`com.m2mai.app\`
+- **Live Cloud URL**: \`${safeUrl}\`
+
+## Option 1: Instant iPhone / iPad Testing (Zero Build)
+Open \`${safeUrl}\` in Safari -> tap Share -> Add to Home Screen.
+
+## Option 2: Build Unsigned IPA via GitHub Actions (macos-latest)
+Upload this \`ios-app\` folder to GitHub, run **Build iOS IPA** in the Actions tab, and download \`M2MAI-unsigned.ipa\` (install via AltStore/Sideloadly or sign in Xcode).
+`;
+
+  return [
+    { path: 'project.yml', content: projectYml },
+    { path: 'M2MAIApp/M2MAIApp.swift', content: appSwift },
+    { path: 'M2MAIApp/WebViewScreen.swift', content: webViewSwift },
+    { path: 'M2MAIApp/Info.plist', content: infoPlist },
+    { path: 'M2MAIApp/offline.html', content: offlineHtml },
+    { path: '.github/workflows/build-ios.yml', content: iosWorkflow },
+    { path: 'BUILD_IOS.md', content: buildIosMd },
+  ];
+}
+
+export function downloadStandaloneM2mIosProjectZip(
+  targetUrl = M2M_PUBLIC_APP_URL
+): void {
+  const files = buildIosAppProjectFiles(targetUrl);
+  const zipBlob = createZipBlob(files);
+  const url = URL.createObjectURL(zipBlob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'm2m-ai-ios-app-project.zip';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 }
