@@ -126,3 +126,4 @@ export const DIRTY_DOZEN_SECURITY_CASES: SecurityTestCase[] = [
     description: 'Payload attempts to store full PAN in receivingCardLast4 or undocumented card keys.',
   },
 ];
+

@@ -672,6 +672,7 @@
         "watchCount",
         "watchedAt",
         "createdAt"
+      ]
     }
   },
   "firestore": {

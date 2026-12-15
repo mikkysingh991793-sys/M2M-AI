@@ -60,9 +60,17 @@ import {
 } from './server/services/browserProxyService.ts';
 import {
   handleM2MtubeDownloadRequest,
+  handleM2MtubeStreamRequest,
   resolveM2MtubeUrl,
+  resolvePlayableStreamsForVideoId,
   searchM2MtubeMusicTracks,
 } from './server/services/m2mtubeService.ts';
+import {
+  getBackgroundAiJobForUser,
+  listBackgroundAiJobsForUser,
+  startBackgroundAiJob,
+  subscribeToBackgroundJob,
+} from './server/services/backgroundJobService.ts';
 import { runAdvancedBrowserSearch } from './server/services/browserSearchService.ts';
 import {
   validateAiRequest,
@@ -338,6 +346,101 @@ async function bootstrap() {
     } finally {
       res.off('close', handleResponseClose);
     }
+  });
+
+  // Detached Background AI Job Runner — keeps AI tools completing even when user leaves app/website
+  app.post('/api/ai/jobs', requireAiAccess, aiRateLimiter, (req: AuthenticatedRequest, res) => {
+    const validation = validateAiRequest(req.body);
+    if (!validation.ok) {
+      res.status(400).json({ error: validation.error });
+      return;
+    }
+    const { toolId } = validation.data;
+    if (toolId === 'image') {
+      res.status(400).json({ error: 'Use /api/ai/image for image generation.' });
+      return;
+    }
+    const rawConvId =
+      req.body && typeof (req.body as { convId?: unknown }).convId === 'string'
+        ? (req.body as { convId: string }).convId.trim().slice(0, 128)
+        : undefined;
+
+    const job = startBackgroundAiJob({
+      userId: req.user!.uid,
+      convId: rawConvId,
+      request: validation.data,
+    });
+    res.status(202).json({
+      jobId: job.id,
+      status: job.status,
+      toolId: job.toolId,
+      createdAt: job.createdAt,
+    });
+  });
+
+  app.get('/api/ai/jobs', requireAuth, (req: AuthenticatedRequest, res) => {
+    res.json({ jobs: listBackgroundAiJobsForUser(req.user!.uid) });
+  });
+
+  app.get('/api/ai/jobs/:jobId', requireAuth, (req: AuthenticatedRequest, res) => {
+    const jobId = typeof req.params.jobId === 'string' ? req.params.jobId.trim() : '';
+    const job = getBackgroundAiJobForUser(jobId, req.user!.uid);
+    if (!job) {
+      res.status(404).json({ error: 'Background task not found or expired.' });
+      return;
+    }
+    res.json(job);
+  });
+
+  app.get('/api/ai/jobs/:jobId/stream', requireAuth, (req: AuthenticatedRequest, res) => {
+    const jobId = typeof req.params.jobId === 'string' ? req.params.jobId.trim() : '';
+    const job = getBackgroundAiJobForUser(jobId, req.user!.uid);
+    if (!job) {
+      res.status(404).json({ error: 'Background task not found or expired.' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders();
+
+    // Immediately replay already-generated text so minimized/reconnected tabs catch up cleanly
+    if (job.text) {
+      res.write(`data: ${JSON.stringify({ type: 'snapshot', text: job.text })}\n\n`);
+    }
+    if (job.status === 'completed') {
+      res.write(
+        `data: ${JSON.stringify({
+          type: 'done',
+          model: job.model,
+          text: job.text,
+          sources: job.sources,
+          media: job.media,
+        })}\n\n`
+      );
+      res.end();
+      return;
+    }
+    if (job.status === 'failed') {
+      res.write(`data: ${JSON.stringify({ type: 'error', error: job.error || 'Task failed.' })}\n\n`);
+      res.end();
+      return;
+    }
+
+    const unsubscribe = subscribeToBackgroundJob(job.id, (evt) => {
+      if (res.writableEnded || res.destroyed) return;
+      res.write(`data: ${JSON.stringify(evt)}\n\n`);
+      if (evt.type === 'done' || evt.type === 'error') {
+        unsubscribe();
+        res.end();
+      }
+    });
+
+    req.on('close', () => {
+      unsubscribe();
+    });
   });
 
   // Text-to-Speech endpoint (for listening to AI messages in any language)
@@ -698,6 +801,25 @@ async function bootstrap() {
       const message = error instanceof Error ? error.message : 'Unable to search music tracks.';
       res.status(500).json({ error: message });
     }
+  });
+
+  app.get('/api/m2mtube/playable', aiRateLimiter, async (req, res) => {
+    const videoId = typeof req.query.videoId === 'string' ? req.query.videoId.trim() : '';
+    const titleHint = typeof req.query.q === 'string' ? req.query.q.trim() : undefined;
+    if (!videoId) {
+      res.status(400).json({ error: 'Missing videoId.' });
+      return;
+    }
+    try {
+      const streams = await resolvePlayableStreamsForVideoId(videoId, titleHint);
+      res.json(streams);
+    } catch {
+      res.json({ audioUrl: null, videoUrl: null });
+    }
+  });
+
+  app.get('/api/m2mtube/stream', browserProxyRateLimiter, (req, res) => {
+    void handleM2MtubeStreamRequest(req, res);
   });
 
   app.get('/api/m2mtube/download', browserProxyRateLimiter, (req, res) => {

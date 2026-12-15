@@ -141,21 +141,25 @@ function M2MRouter() {
   return (
     <>
       {hasVisitedWorkspaceShell && (
-        <div className={isWorkspaceRoute ? 'flex-1 h-[100dvh] w-full flex flex-col overflow-hidden' : 'hidden'}>
+        <div
+          className={
+            isWorkspaceRoute
+              ? 'flex-1 h-[100dvh] w-full flex flex-col overflow-hidden'
+              : 'fixed -left-[9999px] top-0 w-[1280px] h-[720px] opacity-0 pointer-events-none overflow-hidden'
+          }
+        >
           <WorkspaceLayout
             currentRoute={route}
             pageTitle={getWorkspaceTitle()}
             onNavigate={(r) => handleNavigate(r)}
             onOpenAuth={openAuth}
           >
-            {/* Keep visited AI tools mounted in background so streams, drafts, builders & audio stay alive */}
+            {/* Keep ALL visited AI tools alive off-screen so AI jobs, WebAudio, TTS, downloads & media stay active */}
             {mountedTools.map((tid) => {
               const isCurrentTool = route.view === 'tool' && route.toolId === tid;
               const req = convRequests[tid] || null;
               const inactiveClass =
-                tid === 'browser' || tid === 'm2mtube'
-                  ? 'fixed -left-[9999px] top-0 w-[1280px] h-[720px] opacity-0 pointer-events-none overflow-hidden'
-                  : 'hidden';
+                'fixed -left-[9999px] top-0 w-[1280px] h-[720px] opacity-0 pointer-events-none overflow-hidden';
               return (
                 <div
                   key={tid}

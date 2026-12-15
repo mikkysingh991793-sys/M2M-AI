@@ -5,6 +5,7 @@ import type {
   ResearchMode,
   ToolId,
   ValidatedAttachment,
+  VoiceName,
 } from '../validation.ts';
 import {
   buildYouTubeWatchUrl,
@@ -1658,4 +1659,5 @@ export async function transcribeAudioWithGemini(params: {
 
   throw normalizeGeminiError(lastErr || new Error('Unable to transcribe audio recording.'));
 }
+
 

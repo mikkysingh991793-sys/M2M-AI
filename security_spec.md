@@ -25,3 +25,4 @@
 12. **Contact Inbox Scraping**: Non-admin authenticated user calls `getDocs('/contactMessages')` -> **DENIED**
 13. **Autopay Amount Tampering**: User updates `/subscriptions/sub1` changing `amount` or `plan` while toggling Autopay -> **DENIED**
 14. **Non-Admin Merchant Payout Hijack / Full Card Injection**: Non-admin writes `/merchantSettings/public` or payload includes PAN/CVV fields -> **DENIED**
+

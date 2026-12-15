@@ -1493,3 +1493,4 @@ export async function clearYoutubeWatchHistory(userId: string): Promise<void> {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+

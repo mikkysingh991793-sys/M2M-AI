@@ -72,6 +72,110 @@ interface ToolWorkspacePageProps {
   onOpenAuth: (mode: 'login' | 'signup') => void;
 }
 
+type VerifiedMediaPayload = {
+  images?: Array<{ title: string; imageUrl: string; sourceUrl: string; sourceName: string }>;
+  videos?: Array<{
+    videoId: string;
+    title: string;
+    channelName: string;
+    durationText: string;
+    viewCountText: string;
+    thumbnailUrl: string;
+    canonicalUrl: string;
+  }>;
+};
+
+interface PendingBgJobRecord {
+  jobId: string;
+  toolId: string;
+  convId: string;
+  prompt: string;
+  nextCount: number;
+  createdAt: number;
+}
+
+const PENDING_BG_JOBS_STORAGE_KEY = 'm2m_pending_ai_jobs_v1';
+const BG_JOB_MAX_AGE_MS = 2 * 60 * 60 * 1000;
+
+function readPendingBgJobs(): PendingBgJobRecord[] {
+  try {
+    const raw = window.localStorage.getItem(PENDING_BG_JOBS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as PendingBgJobRecord[];
+    if (!Array.isArray(parsed)) return [];
+    const cutoff = Date.now() - BG_JOB_MAX_AGE_MS;
+    return parsed.filter((j) => j && typeof j.jobId === 'string' && j.createdAt >= cutoff);
+  } catch {
+    return [];
+  }
+}
+
+function savePendingBgJob(record: PendingBgJobRecord) {
+  try {
+    const list = readPendingBgJobs().filter((j) => j.jobId !== record.jobId);
+    list.unshift(record);
+    window.localStorage.setItem(PENDING_BG_JOBS_STORAGE_KEY, JSON.stringify(list.slice(0, 20)));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function removePendingBgJob(jobId: string) {
+  try {
+    const next = readPendingBgJobs().filter((j) => j.jobId !== jobId);
+    window.localStorage.setItem(PENDING_BG_JOBS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function formatCompletedAiMarkdown(
+  rawText: string,
+  verifiedMedia: VerifiedMediaPayload | null,
+  verifiedSources: Array<{ title: string; uri: string }>
+): string {
+  let output = rawText.trim();
+  if (
+    verifiedMedia &&
+    ((verifiedMedia.images && verifiedMedia.images.length > 0) ||
+      (verifiedMedia.videos && verifiedMedia.videos.length > 0))
+  ) {
+    const mediaBlock = `\n\n\`\`\`m2m-media\n${JSON.stringify({
+      images: (verifiedMedia.images || []).slice(0, 6),
+      videos: (verifiedMedia.videos || []).slice(0, 6),
+    })}\n\`\`\``;
+    if (output.length + mediaBlock.length < 30500) {
+      output = `${output}${mediaBlock}`;
+    }
+  }
+  if (verifiedSources.length > 0) {
+    const citationsBlock = verifiedSources
+      .map((src) => `- [${src.title.replace(/[\[\]]/g, '')}](${src.uri})`)
+      .join('\n');
+    output = `${output}\n\n### Verified Sources\n${citationsBlock}`;
+  }
+  return output;
+}
+
+function fireBackgroundCompleteNotification(toolName: string, promptPreview: string) {
+  try {
+    if (
+      typeof document !== 'undefined' &&
+      document.visibilityState === 'hidden' &&
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      Notification.permission === 'granted'
+    ) {
+      new Notification(`${toolName} response ready`, {
+        body: promptPreview || 'Tap to view your completed M2M AI output.',
+        icon: '/pwa-192x192.png',
+      });
+    }
+  } catch {
+    // Ignore notification API errors on restricted mobile browsers
+  }
+}
+
 export function ToolWorkspacePage({
   toolId,
   isActive = true,
@@ -156,6 +260,8 @@ export function ToolWorkspacePage({
   const lastAssistantCardRef = useRef<HTMLDivElement | null>(null);
   const lastScrolledMsgIdRef = useRef<string | null>(null);
   const inFlightRequestRef = useRef(false);
+  const activeJobIdRef = useRef<string | null>(null);
+  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
 
   // Handle explicit saved-conversation selection from User Dashboard without wiping tool state
   useEffect(() => {
@@ -164,6 +270,34 @@ export function ToolWorkspacePage({
     setError(null);
     setStreamingText('');
   }, [conversationRequest?.nonce, conversationRequest?.convId]);
+
+  // Keep device awake while an AI request is actively streaming so mobile OS does not freeze generation
+  useEffect(() => {
+    if (!isGenerating) {
+      if (wakeLockRef.current) {
+        void wakeLockRef.current.release().catch(() => {});
+        wakeLockRef.current = null;
+      }
+      return;
+    }
+    const navWithWakeLock = navigator as Navigator & {
+      wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+    };
+    if (navWithWakeLock.wakeLock && typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      void navWithWakeLock.wakeLock
+        .request('screen')
+        .then((sentinel) => {
+          wakeLockRef.current = sentinel;
+        })
+        .catch(() => {});
+    }
+    return () => {
+      if (wakeLockRef.current) {
+        void wakeLockRef.current.release().catch(() => {});
+        wakeLockRef.current = null;
+      }
+    };
+  }, [isGenerating]);
 
   // Report live background generation & audio state to sidebar navigation
   useEffect(() => {
@@ -179,6 +313,10 @@ export function ToolWorkspacePage({
       if (ttsAudioRef.current) {
         ttsAudioRef.current.pause();
         ttsAudioRef.current = null;
+      }
+      if (wakeLockRef.current) {
+        void wakeLockRef.current.release().catch(() => {});
+        wakeLockRef.current = null;
       }
       reportToolStatus(tool.id, { isGenerating: false, hasAudio: false });
     };
@@ -574,7 +712,15 @@ export function ToolWorkspacePage({
       const effectiveResearchMode =
         !canUseThinkHarder && researchMode === 'think_harder' ? 'standard' : researchMode;
 
-      const requestBodyPayload = JSON.stringify({
+      if (
+        typeof window !== 'undefined' &&
+        'Notification' in window &&
+        Notification.permission === 'default'
+      ) {
+        void Notification.requestPermission().catch(() => {});
+      }
+
+      const requestObject = {
         toolId: tool.id,
         prompt: trimmed,
         history: historyPayload,
@@ -588,22 +734,11 @@ export function ToolWorkspacePage({
           dataBase64: att.dataBase64,
           textContent: att.textContent,
         })),
-      });
+      };
+      const requestBodyPayload = JSON.stringify(requestObject);
 
       let accumulated = '';
       let modelUsed = 'gemini-4-hydrogen';
-      type VerifiedMediaPayload = {
-        images?: Array<{ title: string; imageUrl: string; sourceUrl: string; sourceName: string }>;
-        videos?: Array<{
-          videoId: string;
-          title: string;
-          channelName: string;
-          durationText: string;
-          viewCountText: string;
-          thumbnailUrl: string;
-          canonicalUrl: string;
-        }>;
-      };
       let verifiedSources: Array<{ title: string; uri: string }> = [];
       let verifiedMedia: VerifiedMediaPayload | null = null;
 
@@ -614,7 +749,7 @@ export function ToolWorkspacePage({
         const jsonStr = line.slice(5).trim();
         if (!jsonStr) return;
         const parsed = JSON.parse(jsonStr) as {
-          type: 'chunk' | 'done' | 'error';
+          type: 'snapshot' | 'chunk' | 'done' | 'error';
           text?: string;
           model?: string;
           error?: string;
@@ -622,7 +757,10 @@ export function ToolWorkspacePage({
           sources?: Array<{ title: string; uri: string }>;
           media?: VerifiedMediaPayload | null;
         };
-        if (parsed.type === 'chunk' && parsed.text) {
+        if (parsed.type === 'snapshot' && parsed.text) {
+          accumulated = parsed.text;
+          setStreamingText(accumulated);
+        } else if (parsed.type === 'chunk' && parsed.text) {
           accumulated += parsed.text;
           setStreamingText(accumulated);
         } else if (parsed.type === 'done') {
@@ -636,38 +774,11 @@ export function ToolWorkspacePage({
         }
       };
 
-      const isTransientTransportFailure = (message: string) => {
-        const lower = message.toLowerCase();
-        return (
-          lower.includes('no output received') ||
-          lower.includes('streaming response body') ||
-          lower.includes('network') ||
-          lower.includes('failed to fetch')
-        );
-      };
-
-      let streamFailedError: Error | null = null;
-      try {
-        const response = await fetch('/api/ai/stream', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: requestBodyPayload,
-        });
-
-        if (!response.ok) {
-          receivedBackendError = true;
-          const errBody = (await response.json().catch(() => ({}))) as { error?: string };
-          throw new Error(errBody.error || `Request failed with status ${response.status}`);
-        }
-
-        if (!response.body) {
+      const consumeSseStream = async (resp: Response) => {
+        if (!resp.body) {
           throw new Error('Streaming response body was unavailable.');
         }
-
-        const reader = response.body.getReader();
+        const reader = resp.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
 
@@ -690,6 +801,77 @@ export function ToolWorkspacePage({
             }
           }
         }
+      };
+
+      const isTransientTransportFailure = (message: string) => {
+        const lower = message.toLowerCase();
+        return (
+          lower.includes('no output received') ||
+          lower.includes('streaming response body') ||
+          lower.includes('network') ||
+          lower.includes('failed to fetch') ||
+          lower.includes('aborted') ||
+          lower.includes('load failed')
+        );
+      };
+
+      let launchedJobId: string | null = null;
+      let streamFailedError: Error | null = null;
+
+      try {
+        // Primary path: launch detached server-side job so switching apps/minimizing phone never kills AI generation
+        const jobResp = await fetch('/api/ai/jobs', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            ...requestObject,
+            convId,
+          }),
+        });
+
+        if (jobResp.status === 202 || jobResp.ok) {
+          const jobInit = (await jobResp.json()) as { jobId: string };
+          launchedJobId = jobInit.jobId;
+          activeJobIdRef.current = launchedJobId;
+          savePendingBgJob({
+            jobId: launchedJobId,
+            toolId: tool.id,
+            convId,
+            prompt: trimmed,
+            nextCount: currentCount + 1,
+            createdAt: Date.now(),
+          });
+
+          const sseResp = await fetch(`/api/ai/jobs/${encodeURIComponent(launchedJobId)}/stream`, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (!sseResp.ok) {
+            throw new Error(`Background stream connection interrupted (${sseResp.status}).`);
+          }
+          await consumeSseStream(sseResp);
+        } else if (jobResp.status >= 400 && jobResp.status < 500 && jobResp.status !== 404) {
+          receivedBackendError = true;
+          const errBody = (await jobResp.json().catch(() => ({}))) as { error?: string };
+          throw new Error(errBody.error || `Request failed with status ${jobResp.status}`);
+        } else {
+          const response = await fetch('/api/ai/stream', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: requestBodyPayload,
+          });
+          if (!response.ok) {
+            receivedBackendError = true;
+            const errBody = (await response.json().catch(() => ({}))) as { error?: string };
+            throw new Error(errBody.error || `Request failed with status ${response.status}`);
+          }
+          await consumeSseStream(response);
+        }
 
         if (!accumulated.trim()) {
           throw new Error('No output received from the AI engine.');
@@ -699,9 +881,52 @@ export function ToolWorkspacePage({
           streamErr instanceof Error ? streamErr : new Error('Streaming request failed.');
       }
 
-      // Only fall back to /api/ai/generate if streaming broke due to transport/empty stream BEFORE the backend returned an explicit error
+      // If browser dropped the SSE connection (e.g. OS froze Chrome while in WhatsApp), recover the server job directly
+      if (streamFailedError && launchedJobId && !receivedBackendError) {
+        try {
+          for (let attempt = 0; attempt < 90; attempt++) {
+            const freshToken = await getIdToken().catch(() => token);
+            const statusResp = await fetch(
+              `/api/ai/jobs/${encodeURIComponent(launchedJobId)}`,
+              { headers: { Authorization: `Bearer ${freshToken}` } }
+            );
+            if (!statusResp.ok) break;
+            const jobSnap = (await statusResp.json()) as {
+              status: 'running' | 'completed' | 'failed';
+              text: string;
+              model: string;
+              sources: Array<{ title: string; uri: string }>;
+              media: VerifiedMediaPayload | null;
+              error?: string;
+            };
+            if (jobSnap.text) {
+              accumulated = jobSnap.text;
+              setStreamingText(accumulated);
+            }
+            if (jobSnap.status === 'completed') {
+              modelUsed = jobSnap.model || modelUsed;
+              accumulated = jobSnap.text || accumulated;
+              verifiedSources = Array.isArray(jobSnap.sources) ? jobSnap.sources : [];
+              verifiedMedia = jobSnap.media || null;
+              streamFailedError = null;
+              break;
+            }
+            if (jobSnap.status === 'failed') {
+              receivedBackendError = true;
+              streamFailedError = new Error(jobSnap.error || 'Background AI task failed.');
+              break;
+            }
+            await new Promise((r) => setTimeout(r, 1200));
+          }
+        } catch {
+          // Leave pending job record in localStorage for visibilitychange auto-recovery
+        }
+      }
+
+      // Only fall back to /api/ai/generate if no detached job existed and streaming broke on transport
       if (
         streamFailedError &&
+        !launchedJobId &&
         !receivedBackendError &&
         !accumulated.trim() &&
         isTransientTransportFailure(streamFailedError.message)
@@ -733,6 +958,9 @@ export function ToolWorkspacePage({
       }
 
       if (streamFailedError) {
+        if (launchedJobId && receivedBackendError) {
+          removePendingBgJob(launchedJobId);
+        }
         throw streamFailedError;
       }
 
@@ -740,27 +968,12 @@ export function ToolWorkspacePage({
         throw new Error('No output received from the AI engine.');
       }
 
-      const finalMedia = verifiedMedia as VerifiedMediaPayload | null;
-      if (
-        finalMedia &&
-        ((finalMedia.images && finalMedia.images.length > 0) ||
-          (finalMedia.videos && finalMedia.videos.length > 0))
-      ) {
-        const mediaBlock = `\n\n\`\`\`m2m-media\n${JSON.stringify({
-          images: (finalMedia.images || []).slice(0, 6),
-          videos: (finalMedia.videos || []).slice(0, 6),
-        })}\n\`\`\``;
-        if (accumulated.length + mediaBlock.length < 30500) {
-          accumulated = `${accumulated.trim()}${mediaBlock}`;
-        }
+      if (launchedJobId) {
+        removePendingBgJob(launchedJobId);
       }
+      activeJobIdRef.current = null;
 
-      if (verifiedSources.length > 0) {
-        const citationsBlock = verifiedSources
-          .map((src) => `- [${src.title.replace(/[\[\]]/g, '')}](${src.uri})`)
-          .join('\n');
-        accumulated = `${accumulated.trim()}\n\n### Verified Sources\n${citationsBlock}`;
-      }
+      accumulated = formatCompletedAiMarkdown(accumulated, verifiedMedia, verifiedSources);
 
       // Persist assistant response + increment quota + write usage log
       await appendMessageToConversation({
@@ -782,6 +995,7 @@ export function ToolWorkspacePage({
         responseChars: accumulated.length,
       });
 
+      fireBackgroundCompleteNotification(tool.name, trimmed.slice(0, 90));
       setStreamingText('');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to complete request.';
@@ -806,9 +1020,187 @@ export function ToolWorkspacePage({
       }
     } finally {
       inFlightRequestRef.current = false;
+      activeJobIdRef.current = null;
       setIsGenerating(false);
     }
   };
+
+  // Recover any background AI jobs that finished or continued while the user switched apps or reloaded
+  useEffect(() => {
+    if (!workspaceUid || !isVerified || !userProfile) return;
+    let cancelled = false;
+
+    const recoverPendingJobs = async () => {
+      if (inFlightRequestRef.current || cancelled) return;
+      const pending = readPendingBgJobs().filter(
+        (j) => j.toolId === tool.id && j.jobId !== activeJobIdRef.current
+      );
+      if (pending.length === 0) return;
+
+      for (const item of pending) {
+        if (cancelled || inFlightRequestRef.current) break;
+        try {
+          const token = await getIdToken();
+          const resp = await fetch(`/api/ai/jobs/${encodeURIComponent(item.jobId)}`, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (resp.status === 404) {
+            removePendingBgJob(item.jobId);
+            continue;
+          }
+          if (!resp.ok) continue;
+          const job = (await resp.json()) as {
+            status: 'running' | 'completed' | 'failed';
+            text: string;
+            model: string;
+            sources: Array<{ title: string; uri: string }>;
+            media: VerifiedMediaPayload | null;
+            error?: string;
+          };
+
+          if (job.status === 'completed' && job.text?.trim()) {
+            const finalMd = formatCompletedAiMarkdown(
+              job.text,
+              job.media || null,
+              Array.isArray(job.sources) ? job.sources : []
+            );
+            setActiveConvId(item.convId);
+            await appendMessageToConversation({
+              conversationId: item.convId,
+              userId: workspaceUid,
+              role: 'assistant',
+              content: finalMd,
+              model: job.model || 'gemini-4-hydrogen',
+              nextMessageCount: item.nextCount + 1,
+            });
+            await recordUserUsageIncrement(userProfile);
+            await createUsageLog({
+              userId: workspaceUid,
+              toolId: tool.id,
+              model: job.model || 'gemini-4-hydrogen',
+              status: 'success',
+              promptChars: item.prompt.length,
+              responseChars: finalMd.length,
+            });
+            removePendingBgJob(item.jobId);
+            setStreamingText('');
+            setIsGenerating(false);
+          } else if (job.status === 'failed') {
+            removePendingBgJob(item.jobId);
+            setError(job.error || 'Background AI task failed.');
+            setIsGenerating(false);
+          } else if (job.status === 'running') {
+            inFlightRequestRef.current = true;
+            activeJobIdRef.current = item.jobId;
+            setActiveConvId(item.convId);
+            setIsGenerating(true);
+            if (job.text) setStreamingText(job.text);
+            try {
+              const streamResp = await fetch(
+                `/api/ai/jobs/${encodeURIComponent(item.jobId)}/stream`,
+                { headers: { Authorization: `Bearer ${token}` } }
+              );
+              let recoveredText = job.text || '';
+              let recoveredModel = job.model || 'gemini-4-hydrogen';
+              let recoveredSources = Array.isArray(job.sources) ? job.sources : [];
+              let recoveredMedia = job.media || null;
+              let recoveredDone = false;
+
+              if (streamResp.ok && streamResp.body) {
+                const reader = streamResp.body.getReader();
+                const decoder = new TextDecoder();
+                let buf = '';
+                while (true) {
+                  const { done, value } = await reader.read();
+                  if (done) break;
+                  buf += decoder.decode(value, { stream: true });
+                  const evts = buf.split('\n\n');
+                  buf = evts.pop() || '';
+                  for (const raw of evts) {
+                    const line = raw.trim();
+                    if (!line.startsWith('data:')) continue;
+                    const evt = JSON.parse(line.slice(5).trim()) as {
+                      type: 'snapshot' | 'chunk' | 'done' | 'error';
+                      text?: string;
+                      model?: string;
+                      sources?: Array<{ title: string; uri: string }>;
+                      media?: VerifiedMediaPayload | null;
+                      error?: string;
+                    };
+                    if (evt.type === 'snapshot' && evt.text) {
+                      recoveredText = evt.text;
+                      setStreamingText(recoveredText);
+                    } else if (evt.type === 'chunk' && evt.text) {
+                      recoveredText += evt.text;
+                      setStreamingText(recoveredText);
+                    } else if (evt.type === 'done') {
+                      if (evt.text) recoveredText = evt.text;
+                      if (evt.model) recoveredModel = evt.model;
+                      if (Array.isArray(evt.sources)) recoveredSources = evt.sources;
+                      if (evt.media) recoveredMedia = evt.media;
+                      recoveredDone = true;
+                    } else if (evt.type === 'error') {
+                      throw new Error(evt.error || 'Background AI task failed.');
+                    }
+                  }
+                }
+              }
+
+              if (recoveredDone && recoveredText.trim()) {
+                const finalMd = formatCompletedAiMarkdown(
+                  recoveredText,
+                  recoveredMedia,
+                  recoveredSources
+                );
+                await appendMessageToConversation({
+                  conversationId: item.convId,
+                  userId: workspaceUid,
+                  role: 'assistant',
+                  content: finalMd,
+                  model: recoveredModel,
+                  nextMessageCount: item.nextCount + 1,
+                });
+                await recordUserUsageIncrement(userProfile);
+                await createUsageLog({
+                  userId: workspaceUid,
+                  toolId: tool.id,
+                  model: recoveredModel,
+                  status: 'success',
+                  promptChars: item.prompt.length,
+                  responseChars: finalMd.length,
+                });
+                removePendingBgJob(item.jobId);
+                fireBackgroundCompleteNotification(tool.name, item.prompt.slice(0, 90));
+                setStreamingText('');
+                setIsGenerating(false);
+              }
+            } catch (recErr) {
+              removePendingBgJob(item.jobId);
+              setError(recErr instanceof Error ? recErr.message : 'Background AI task failed.');
+              setIsGenerating(false);
+            } finally {
+              inFlightRequestRef.current = false;
+              activeJobIdRef.current = null;
+            }
+          }
+        } catch {
+          // Retry on next visibility/focus event
+        }
+      }
+    };
+
+    void recoverPendingJobs();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void recoverPendingJobs();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [workspaceUid, isVerified, userProfile, tool.id, getIdToken]);
 
   useEffect(() => {
     if (!autoRetryState || isGenerating) return;

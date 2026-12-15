@@ -567,40 +567,113 @@ export function M2MtubeWorkspace() {
     }
   }, [isPlaying]);
 
-  // Auto-enter Picture-in-Picture when Video Mode plays direct MP4/video and user exits/minimizes app
+  const elapsedSecRef = useRef(elapsedSec);
+  elapsedSecRef.current = elapsedSec;
+  const durationSecRef = useRef(durationSec);
+  durationSecRef.current = durationSec;
+  const bgHandOffActiveRef = useRef(false);
+
+  const normalizePlayableUrl = (raw?: string | null): string | null => {
+    if (!raw) return null;
+    if (
+      raw.startsWith('/') ||
+      raw.startsWith('blob:') ||
+      raw.startsWith('data:') ||
+      raw.includes('discoveryprovider.audius.co')
+    ) {
+      return raw;
+    }
+    return `/api/m2mtube/stream?u=${encodeURIComponent(raw)}`;
+  };
+
+  // Auto-enter Picture-in-Picture OR seamlessly hand off Video Mode -> Background Audio when user leaves/minimizes app
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const onVisibilityChange = () => {
       if (!isPlaying) return;
+      if (audioCtxRef.current?.state === 'suspended') {
+        void audioCtxRef.current.resume().catch(() => {});
+      }
+
       if (document.visibilityState === 'hidden') {
-        if (audioCtxRef.current?.state === 'suspended') {
-          void audioCtxRef.current.resume().catch(() => {});
+        if (playerMediaMode === 'video') {
+          const vel = htmlVideoRef.current;
+          const ael = htmlAudioRef.current;
+          const fallbackSrc = normalizePlayableUrl(currentTrack?.audioUrl || currentTrack?.videoUrl);
+
+          // Try Picture-in-Picture first if user didn't disable it; otherwise hand off to <audio> so Android notification player stays alive
+          if (
+            vel &&
+            document.pictureInPictureEnabled &&
+            !document.pictureInPictureElement &&
+            currentTrack?.videoUrl
+          ) {
+            void vel.requestPictureInPicture?.().catch(() => {
+              if (ael && fallbackSrc) {
+                const pos = Number.isFinite(vel.currentTime) ? vel.currentTime : elapsedSecRef.current;
+                bgHandOffActiveRef.current = true;
+                if (ael.dataset.trackSrc !== fallbackSrc) {
+                  ael.dataset.trackSrc = fallbackSrc;
+                  ael.src = fallbackSrc;
+                  ael.load();
+                }
+                ael.currentTime = pos;
+                ael.playbackRate = playbackSpeed;
+                vel.pause();
+                ensureAudioEqPipeline();
+                void ael.play().catch(() => {});
+              }
+            });
+          } else if (ael && fallbackSrc && !document.pictureInPictureElement) {
+            const pos =
+              vel && Number.isFinite(vel.currentTime) ? vel.currentTime : elapsedSecRef.current;
+            bgHandOffActiveRef.current = true;
+            if (ael.dataset.trackSrc !== fallbackSrc) {
+              ael.dataset.trackSrc = fallbackSrc;
+              ael.src = fallbackSrc;
+              ael.load();
+            }
+            ael.currentTime = pos;
+            ael.playbackRate = playbackSpeed;
+            vel?.pause();
+            ensureAudioEqPipeline();
+            void ael.play().catch(() => {});
+          }
         }
-        if (
-          playerMediaMode === 'video' &&
-          htmlVideoRef.current &&
-          document.pictureInPictureEnabled &&
-          !document.pictureInPictureElement &&
-          currentTrack?.videoUrl
-        ) {
-          void htmlVideoRef.current.requestPictureInPicture?.().catch(() => {});
+      } else if (document.visibilityState === 'visible' && bgHandOffActiveRef.current) {
+        bgHandOffActiveRef.current = false;
+        const vel = htmlVideoRef.current;
+        const ael = htmlAudioRef.current;
+        if (playerMediaMode === 'video' && currentTrack?.videoUrl && vel && ael) {
+          const resumedPos = Number.isFinite(ael.currentTime) ? ael.currentTime : elapsedSecRef.current;
+          ael.pause();
+          vel.currentTime = resumedPos;
+          vel.playbackRate = playbackSpeed;
+          if (isPlaying) {
+            void vel.play().catch(() => {});
+          }
         }
       }
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => document.removeEventListener('visibilitychange', onVisibilityChange);
-  }, [isPlaying, playerMediaMode, currentTrack?.videoUrl]);
+  }, [isPlaying, playerMediaMode, currentTrack?.audioUrl, currentTrack?.videoUrl, playbackSpeed]);
 
-  // Sync native HTMLAudioElement, HTMLVideoElement, OR YouTube embed engine
+  // Sync native HTMLAudioElement, HTMLVideoElement, OR YouTube embed engine cleanly without relative-URL reload loops
   useEffect(() => {
     const audio = htmlAudioRef.current;
     const video = htmlVideoRef.current;
-    const useVideoElement = Boolean(playerMediaMode === 'video' && currentTrack?.videoUrl);
+    const useVideoElement =
+      Boolean(playerMediaMode === 'video' && currentTrack?.videoUrl) && !bgHandOffActiveRef.current;
+    const safeVideoSrc = normalizePlayableUrl(currentTrack?.videoUrl);
+    const safeAudioSrc = normalizePlayableUrl(currentTrack?.audioUrl || currentTrack?.videoUrl);
 
     if (video) {
-      if (useVideoElement && currentTrack?.videoUrl) {
-        if (video.src !== currentTrack.videoUrl) {
-          video.src = currentTrack.videoUrl;
+      (video as HTMLVideoElement & { autoPictureInPicture?: boolean }).autoPictureInPicture = true;
+      if (useVideoElement && safeVideoSrc) {
+        if (video.dataset.trackSrc !== safeVideoSrc) {
+          video.dataset.trackSrc = safeVideoSrc;
+          video.src = safeVideoSrc;
           video.load();
         }
         video.playbackRate = playbackSpeed;
@@ -609,15 +682,18 @@ export function M2MtubeWorkspace() {
         } else {
           video.pause();
         }
-      } else {
+      } else if (!bgHandOffActiveRef.current) {
         video.pause();
       }
     }
 
     if (audio) {
-      if (!useVideoElement && currentTrack?.audioUrl) {
-        if (audio.src !== currentTrack.audioUrl) {
-          audio.src = currentTrack.audioUrl;
+      const shouldPlayAudio =
+        (!useVideoElement || bgHandOffActiveRef.current) && Boolean(safeAudioSrc);
+      if (shouldPlayAudio && safeAudioSrc) {
+        if (audio.dataset.trackSrc !== safeAudioSrc) {
+          audio.dataset.trackSrc = safeAudioSrc;
+          audio.src = safeAudioSrc;
           audio.load();
         }
         audio.playbackRate = playbackSpeed;
@@ -785,23 +861,21 @@ export function M2MtubeWorkspace() {
         setMainTab('play');
       }
 
-      // Silently enrich YouTube tracks with direct playable stream if found so native lockscreen background audio works
+      // Silently resolve direct playable stream via same-origin proxy so Android Lockscreen & WhatsApp-switch playback stays alive
       if (track.youtubeId && !track.audioUrl && !track.isLocal) {
-        void fetch('/api/m2mtube/resolve', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: `https://www.youtube.com/watch?v=${track.youtubeId}` }),
-        })
+        void fetch(
+          `/api/m2mtube/playable?videoId=${encodeURIComponent(track.youtubeId)}&q=${encodeURIComponent(track.title)}`
+        )
           .then((r) => (r.ok ? r.json() : null))
-          .then((resolved: M2MtubeResolvedResult | null) => {
+          .then((resolved: { audioUrl?: string | null; videoUrl?: string | null } | null) => {
             if (!resolved) return;
-            if (resolved.playableAudioUrl || resolved.playableVideoUrl) {
+            if (resolved.audioUrl || resolved.videoUrl) {
               setCurrentTrack((prev) =>
                 prev && prev.id === track.id
                   ? {
                       ...prev,
-                      audioUrl: prev.audioUrl || resolved.playableAudioUrl,
-                      videoUrl: prev.videoUrl || resolved.playableVideoUrl,
+                      audioUrl: prev.audioUrl || resolved.audioUrl || null,
+                      videoUrl: prev.videoUrl || resolved.videoUrl || null,
                     }
                   : prev
               );
@@ -813,7 +887,7 @@ export function M2MtubeWorkspace() {
     [settings.audioOnlyDefault]
   );
 
-  // Full Android Lockscreen / Notification Shade Media Controls (MediaSession API)
+  // Full Android Lockscreen / Notification Shade Media Controls (MediaSession API) — flicker-free!
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !currentTrack) {
       return;
@@ -829,17 +903,16 @@ export function M2MtubeWorkspace() {
           { src: `${window.location.origin}/pwa-512x512.png`, sizes: '512x512', type: 'image/png' },
         ],
       });
-      navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
 
       navigator.mediaSession.setActionHandler('play', () => setIsPlaying(true));
       navigator.mediaSession.setActionHandler('pause', () => setIsPlaying(false));
       navigator.mediaSession.setActionHandler('previoustrack', () => handlePrevTrack());
       navigator.mediaSession.setActionHandler('nexttrack', () => handleNextTrack());
       navigator.mediaSession.setActionHandler('seekbackward', (details) => {
-        handleSeek(elapsedSec - (details.seekOffset || 10));
+        handleSeek(elapsedSecRef.current - (details.seekOffset || 10));
       });
       navigator.mediaSession.setActionHandler('seekforward', (details) => {
-        handleSeek(elapsedSec + (details.seekOffset || 10));
+        handleSeek(elapsedSecRef.current + (details.seekOffset || 10));
       });
       navigator.mediaSession.setActionHandler('seekto', (details) => {
         if (typeof details.seekTime === 'number') {
@@ -847,28 +920,35 @@ export function M2MtubeWorkspace() {
         }
       });
       navigator.mediaSession.setActionHandler('stop', () => setIsPlaying(false));
-
-      if (typeof navigator.mediaSession.setPositionState === 'function' && durationSec > 0) {
-        navigator.mediaSession.setPositionState({
-          duration: durationSec,
-          playbackRate: playbackSpeed,
-          position: Math.min(elapsedSec, durationSec),
-        });
-      }
     } catch {
       // ignore unsupported MediaSession operations
     }
-  }, [
-    currentTrack,
-    isPlaying,
-    playerMediaMode,
-    elapsedSec,
-    durationSec,
-    playbackSpeed,
-    handlePrevTrack,
-    handleNextTrack,
-    handleSeek,
-  ]);
+  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.thumbnailUrl, playerMediaMode, handlePrevTrack, handleNextTrack, handleSeek]);
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+    } catch {
+      // ignore
+    }
+  }, [isPlaying]);
+
+  const positionTick = Math.floor(elapsedSec / 2);
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !currentTrack) return;
+    if (typeof navigator.mediaSession.setPositionState === 'function' && durationSec > 0) {
+      try {
+        navigator.mediaSession.setPositionState({
+          duration: durationSec,
+          playbackRate: playbackSpeed,
+          position: Math.min(elapsedSecRef.current, durationSec),
+        });
+      } catch {
+        // ignore invalid seek state errors
+      }
+    }
+  }, [currentTrack?.id, positionTick, durationSec, playbackSpeed]);
 
   const handleTogglePiP = async () => {
     try {

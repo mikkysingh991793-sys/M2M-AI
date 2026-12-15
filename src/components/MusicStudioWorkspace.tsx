@@ -196,6 +196,12 @@ export function MusicStudioWorkspace({
   const vocalTimerRef = useRef<number | null>(null);
   const vocalAudioElemRef = useRef<HTMLAudioElement | null>(null);
 
+  // Background Audio Bridge for Android/iOS Chrome MediaSession & App-Minimize Keep-Alive
+  const bgBridgeDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
+  const bgBridgeAudioRef = useRef<HTMLAudioElement | null>(null);
+  const isPlayingRef = useRef(false);
+  isPlayingRef.current = isPlaying;
+
   useEffect(() => {
     onReportStatus?.({ isGenerating, hasAudio: isPlaying || Boolean(vocalTakeUrl) });
   }, [isGenerating, isPlaying, vocalTakeUrl, onReportStatus]);
@@ -248,6 +254,24 @@ export function MusicStudioWorkspace({
     }
     if (!masterChainRef.current) {
       masterChainRef.current = buildMasterChain(ctx, projectRef.current.mastering, projectRef.current.fx);
+      try {
+        if (typeof ctx.createMediaStreamDestination === 'function') {
+          const bridgeDest = ctx.createMediaStreamDestination();
+          const bridgeGain = ctx.createGain();
+          bridgeGain.gain.value = 0.002;
+          masterChainRef.current.limiter.connect(bridgeGain);
+          bridgeGain.connect(bridgeDest);
+          bgBridgeDestRef.current = bridgeDest;
+          const el = bgBridgeAudioRef.current;
+          if (el) {
+            el.srcObject = bridgeDest.stream;
+            el.volume = 1;
+            void el.play().catch(() => {});
+          }
+        }
+      } catch {
+        // Ignore on browsers without MediaStreamAudioDestinationNode
+      }
     }
     return { ctx, chain: masterChainRef.current };
   }, []);
@@ -333,6 +357,9 @@ export function MusicStudioWorkspace({
     if (vocalAudioElemRef.current) {
       vocalAudioElemRef.current.pause();
       vocalAudioElemRef.current.currentTime = 0;
+    }
+    if (bgBridgeAudioRef.current) {
+      bgBridgeAudioRef.current.pause();
     }
     setIsPlaying(false);
     setCurrentStep(-1);
@@ -472,6 +499,14 @@ export function MusicStudioWorkspace({
         void vocalAudioElemRef.current.play().catch(() => {});
       }
 
+      if (bgBridgeDestRef.current && bgBridgeAudioRef.current) {
+        if (bgBridgeAudioRef.current.srcObject !== bgBridgeDestRef.current.stream) {
+          bgBridgeAudioRef.current.srcObject = bgBridgeDestRef.current.stream;
+        }
+        bgBridgeAudioRef.current.volume = 1;
+        void bgBridgeAudioRef.current.play().catch(() => {});
+      }
+
       elapsedTimerRef.current = window.setInterval(() => {
         setElapsedPlaySeconds((s) => s + 1);
       }, 1000);
@@ -531,6 +566,55 @@ export function MusicStudioWorkspace({
     },
     [currentSectionIdx, ensureAudioChain, scheduleStepAudio, stopPlayback, vocalTakeUrl]
   );
+
+  // Keep Music Studio WebAudio & Android MediaSession alive across app minimize / tab switches
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (!isPlayingRef.current) return;
+      if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
+        void audioCtxRef.current.resume().catch(() => {});
+      }
+      if (bgBridgeAudioRef.current && bgBridgeAudioRef.current.paused) {
+        void bgBridgeAudioRef.current.play().catch(() => {});
+      }
+      if (vocalAudioElemRef.current && vocalAudioElemRef.current.paused && !mutedRef.current.vocal) {
+        void vocalAudioElemRef.current.play().catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, []);
+
+  useEffect(() => {
+    if (!isPlaying) return;
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: project.title || 'M2M Studio Beat',
+        artist: `${project.style} · ${project.bpm} BPM`,
+        album: 'M2M AI Music Studio',
+        artwork: [
+          { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+          { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+        ],
+      });
+      navigator.mediaSession.playbackState = 'playing';
+      navigator.mediaSession.setActionHandler('play', () => startPlayback(currentSectionIdx));
+      navigator.mediaSession.setActionHandler('pause', () => stopPlayback());
+      navigator.mediaSession.setActionHandler('stop', () => stopPlayback());
+    } catch {
+      // Ignore MediaSession errors
+    }
+  }, [isPlaying, project.title, project.style, project.bpm, currentSectionIdx, startPlayback, stopPlayback]);
+
+  useEffect(() => {
+    if (isPlaying || typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.playbackState = 'paused';
+    } catch {
+      // Ignore
+    }
+  }, [isPlaying]);
 
   useEffect(() => {
     return () => {
@@ -2360,6 +2444,8 @@ export function MusicStudioWorkspace({
           />
         )}
       </div>
+      {/* Hidden background audio bridge element for Android/iOS OS lockscreen playback */}
+      <audio ref={bgBridgeAudioRef} playsInline className="hidden" />
     </div>
   );
 }

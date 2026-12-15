@@ -181,6 +181,10 @@ function buildM2MConvertDownloadUrl(params: {
   return `/api/m2mtube/download?${qs.toString()}`;
 }
 
+function buildM2MStreamProxyUrl(targetUrl: string): string {
+  return `/api/m2mtube/stream?u=${encodeURIComponent(targetUrl)}`;
+}
+
 function buildMusicFormats(
   sourceAudioUrl: string | null,
   cleanBase: string,
@@ -406,83 +410,100 @@ async function tryExtractYouTubeStreams(videoId: string): Promise<{
   const audioStreams: Array<{ url: string; mimeType: string; ext: string; bitrateKbps: number; sizeText: string }> = [];
   const videoStreams: Array<{ url: string; mimeType: string; ext: string; qualityLabel: string; sizeText: string }> = [];
 
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 7000);
-    const resp = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': 'com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip',
+  const clients = [
+    {
+      ua: 'com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip',
+      client: {
+        clientName: 'ANDROID',
+        clientVersion: '19.29.37',
+        androidSdkVersion: 34,
+        hl: 'en',
+        gl: 'IN',
       },
-      body: JSON.stringify({
-        videoId,
-        context: {
-          client: {
-            clientName: 'ANDROID',
-            clientVersion: '19.29.37',
-            androidSdkVersion: 34,
-            hl: 'en',
-            gl: 'US',
-          },
+    },
+    {
+      ua: 'com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X)',
+      client: {
+        clientName: 'IOS',
+        clientVersion: '19.29.1',
+        deviceMake: 'Apple',
+        deviceModel: 'iPhone16,2',
+        hl: 'en',
+        gl: 'IN',
+      },
+    },
+  ];
+
+  for (const cfg of clients) {
+    if (audioStreams.length > 0 && videoStreams.length > 0) break;
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      const resp = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': cfg.ua,
         },
-      }),
-    }).finally(() => clearTimeout(timer));
+        body: JSON.stringify({
+          videoId,
+          context: { client: cfg.client },
+        }),
+      }).finally(() => clearTimeout(timer));
 
-    if (!resp.ok) {
-      return { audioStreams, videoStreams };
-    }
-    const data = (await resp.json()) as {
-      streamingData?: {
-        formats?: Array<Record<string, unknown>>;
-        adaptiveFormats?: Array<Record<string, unknown>>;
+      if (!resp.ok) continue;
+      const data = (await resp.json()) as {
+        streamingData?: {
+          formats?: Array<Record<string, unknown>>;
+          adaptiveFormats?: Array<Record<string, unknown>>;
+        };
       };
-    };
 
-    const rawFormats = [
-      ...(data.streamingData?.formats || []),
-      ...(data.streamingData?.adaptiveFormats || []),
-    ];
+      const rawFormats = [
+        ...(data.streamingData?.formats || []),
+        ...(data.streamingData?.adaptiveFormats || []),
+      ];
 
-    for (const fmt of rawFormats) {
-      const rawUrl = typeof fmt.url === 'string' ? fmt.url : '';
-      if (!rawUrl || !rawUrl.startsWith('https://')) continue;
-      try {
-        await assertSafePublicHttpUrl(rawUrl);
-      } catch {
-        continue;
+      for (const fmt of rawFormats) {
+        const rawUrl = typeof fmt.url === 'string' ? fmt.url : '';
+        if (!rawUrl || !rawUrl.startsWith('https://')) continue;
+        try {
+          await assertSafePublicHttpUrl(rawUrl);
+        } catch {
+          continue;
+        }
+
+        const mimeFull = typeof fmt.mimeType === 'string' ? fmt.mimeType : '';
+        const baseMime = mimeFull.split(';')[0].trim().toLowerCase();
+        const contentLen = typeof fmt.contentLength === 'string' ? Number(fmt.contentLength) : 0;
+        const sizeText = formatByteSize(contentLen);
+
+        if (baseMime.startsWith('audio/')) {
+          const bitrate = typeof fmt.bitrate === 'number' ? Math.round(fmt.bitrate / 1000) : 128;
+          const ext = baseMime.includes('webm') ? 'webm' : 'm4a';
+          audioStreams.push({
+            url: rawUrl,
+            mimeType: baseMime,
+            ext,
+            bitrateKbps: bitrate,
+            sizeText,
+          });
+        } else if (baseMime.startsWith('video/') && (fmt.audioQuality || baseMime === 'video/mp4')) {
+          const qualityLabel = typeof fmt.qualityLabel === 'string' ? fmt.qualityLabel : 'MP4';
+          const ext = baseMime.includes('webm') ? 'webm' : 'mp4';
+          videoStreams.push({
+            url: rawUrl,
+            mimeType: baseMime,
+            ext,
+            qualityLabel,
+            sizeText,
+          });
+        }
       }
-
-      const mimeFull = typeof fmt.mimeType === 'string' ? fmt.mimeType : '';
-      const baseMime = mimeFull.split(';')[0].trim().toLowerCase();
-      const contentLen = typeof fmt.contentLength === 'string' ? Number(fmt.contentLength) : 0;
-      const sizeText = formatByteSize(contentLen);
-
-      if (baseMime.startsWith('audio/')) {
-        const bitrate = typeof fmt.bitrate === 'number' ? Math.round(fmt.bitrate / 1000) : 128;
-        const ext = baseMime.includes('webm') ? 'webm' : 'm4a';
-        audioStreams.push({
-          url: rawUrl,
-          mimeType: baseMime,
-          ext,
-          bitrateKbps: bitrate,
-          sizeText,
-        });
-      } else if (baseMime.startsWith('video/') && fmt.audioQuality) {
-        const qualityLabel = typeof fmt.qualityLabel === 'string' ? fmt.qualityLabel : 'MP4';
-        const ext = baseMime.includes('webm') ? 'webm' : 'mp4';
-        videoStreams.push({
-          url: rawUrl,
-          mimeType: baseMime,
-          ext,
-          qualityLabel,
-          sizeText,
-        });
-      }
+    } catch {
+      // Try next YouTube mobile client fallback
     }
-  } catch {
-    // Upstream player endpoint may block datacenter IPs; graceful fallback below
   }
 
   audioStreams.sort((a, b) => b.bitrateKbps - a.bitrateKbps);
@@ -681,6 +702,18 @@ export async function resolveM2MtubeUrl(rawInput: string): Promise<M2MtubeResolv
       });
     }
 
+    const proxiedAudioUrl = fallbackAudioUrl
+      ? fallbackAudioUrl.includes('googlevideo.com')
+        ? buildM2MStreamProxyUrl(fallbackAudioUrl)
+        : fallbackAudioUrl
+      : null;
+    const rawVideoUrl = streams.videoStreams[0]?.url || null;
+    const proxiedVideoUrl = rawVideoUrl
+      ? rawVideoUrl.includes('googlevideo.com')
+        ? buildM2MStreamProxyUrl(rawVideoUrl)
+        : rawVideoUrl
+      : null;
+
     return {
       requestedUrl: rawInput,
       finalUrl: ytMeta?.canonicalUrl || `https://www.youtube.com/watch?v=${ytId}`,
@@ -691,13 +724,13 @@ export async function resolveM2MtubeUrl(rawInput: string): Promise<M2MtubeResolv
       durationText: ytMeta?.durationText || formatDurationSeconds(durationSec),
       thumbnailUrl: ytMeta?.thumbnailUrl || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
       youtubeId: ytId,
-      playableAudioUrl: fallbackAudioUrl,
-      playableVideoUrl: streams.videoStreams[0]?.url || null,
+      playableAudioUrl: proxiedAudioUrl,
+      playableVideoUrl: proxiedVideoUrl,
       formats,
       note:
         fallbackAudioUrl
-          ? 'All MP3 / M4A bitrates ready! Select any format and tap Download to export automatically into your phone File Explorer.'
-          : 'Loaded for continuous background Music & Video playback. Use the Music search tab for direct MP3 File Explorer downloads.',
+          ? 'Native background audio stream ready! Keeps playing even when minimizing the app or locking the screen.'
+          : 'Loaded for background Music & Video playback. Use the Music search tab for instant MP3 background streams.',
     };
   }
 
@@ -988,4 +1021,137 @@ export async function handleM2MtubeDownloadRequest(req: Request, res: Response):
   ff.on('close', () => {
     cleanupTmp();
   });
+}
+
+/**
+ * Same-origin HTTP Range proxy for native HTML5 <audio> & <video> elements so Android Chrome / PWA
+ * treats streams as first-party media with uninterrupted lockscreen & WhatsApp-switch playback.
+ */
+export async function handleM2MtubeStreamRequest(req: Request, res: Response): Promise<void> {
+  const rawTarget = typeof req.query.u === 'string' ? req.query.u.trim() : '';
+  if (!rawTarget) {
+    res.status(400).json({ error: 'Missing stream URL.' });
+    return;
+  }
+
+  let currentUrl: URL;
+  try {
+    currentUrl = await assertSafePublicHttpUrl(rawTarget);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Blocked stream URL.' });
+    return;
+  }
+
+  const forwardHeaders: Record<string, string> = {
+    'User-Agent':
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+    Accept: '*/*',
+    Referer: `${currentUrl.origin}/`,
+  };
+  if (typeof req.headers.range === 'string' && /^bytes=\d*-\d*$/i.test(req.headers.range.trim())) {
+    forwardHeaders.Range = req.headers.range.trim();
+  }
+
+  let upstreamRes: globalThis.Response | null = null;
+  try {
+    for (let hop = 0; hop < 5; hop++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30_000);
+      try {
+        upstreamRes = await fetch(currentUrl.toString(), {
+          method: 'GET',
+          redirect: 'manual',
+          signal: controller.signal,
+          headers: forwardHeaders,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+
+      if (upstreamRes.status >= 300 && upstreamRes.status < 400) {
+        const location = upstreamRes.headers.get('location');
+        if (!location) break;
+        currentUrl = await assertSafePublicHttpUrl(new URL(location, currentUrl).toString());
+        continue;
+      }
+      break;
+    }
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Stream connection failed.' });
+    return;
+  }
+
+  if (!upstreamRes || (!upstreamRes.ok && upstreamRes.status !== 206) || !upstreamRes.body) {
+    res.status(upstreamRes?.status || 502).end();
+    return;
+  }
+
+  const ct = upstreamRes.headers.get('content-type') || 'audio/mp4';
+  const cl = upstreamRes.headers.get('content-length');
+  const cr = upstreamRes.headers.get('content-range');
+  const acceptRanges = upstreamRes.headers.get('accept-ranges') || 'bytes';
+
+  res.status(upstreamRes.status === 206 ? 206 : 200);
+  res.setHeader('Content-Type', ct);
+  res.setHeader('Accept-Ranges', acceptRanges);
+  res.setHeader('Cache-Control', 'no-store');
+  if (cl && /^\d+$/.test(cl)) res.setHeader('Content-Length', cl);
+  if (cr) res.setHeader('Content-Range', cr);
+
+  const nodeStream = Readable.fromWeb(
+    upstreamRes.body as unknown as import('node:stream/web').ReadableStream
+  );
+  req.on('close', () => {
+    nodeStream.destroy();
+  });
+
+  try {
+    await pipeline(nodeStream, res);
+  } catch {
+    if (!res.headersSent) res.status(502).end();
+    else res.end();
+  }
+}
+
+export async function resolvePlayableStreamsForVideoId(
+  videoId: string,
+  titleHint?: string
+): Promise<{
+  audioUrl: string | null;
+  videoUrl: string | null;
+}> {
+  const cleanId = videoId.trim();
+  if (!/^[a-zA-Z0-9_-]{11}$/.test(cleanId)) {
+    return { audioUrl: null, videoUrl: null };
+  }
+  const streams = await tryExtractYouTubeStreams(cleanId);
+  let rawAudio = streams.audioStreams[0]?.url || null;
+  const rawVideo = streams.videoStreams[0]?.url || null;
+
+  if (!rawAudio && titleHint) {
+    const cleaned = titleHint
+      .replace(/\(.*?\)|\[.*?\]|official\s+video|lyrics|hd|4k/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 60);
+    if (cleaned.length >= 4) {
+      const audius = await searchAudiusTracks(cleaned, 3);
+      if (audius[0]?.audioUrl) {
+        rawAudio = audius[0].audioUrl;
+      }
+    }
+  }
+
+  return {
+    audioUrl: rawAudio
+      ? rawAudio.includes('googlevideo.com')
+        ? buildM2MStreamProxyUrl(rawAudio)
+        : rawAudio
+      : null,
+    videoUrl: rawVideo
+      ? rawVideo.includes('googlevideo.com')
+        ? buildM2MStreamProxyUrl(rawVideo)
+        : rawVideo
+      : null,
+  };
 }

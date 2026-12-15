@@ -303,6 +303,63 @@ export function MusicStreamPlayerPanel({
   const ytIframeRef = useRef<HTMLIFrameElement | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [resolvedStreamMap, setResolvedStreamMap] = useState<Record<string, string>>({});
+  const [failedStreamIds, setFailedStreamIds] = useState<Record<string, boolean>>({});
+  const isPlayingRef = useRef(isPlaying);
+  isPlayingRef.current = isPlaying;
+
+  const effectiveAudioUrl = useMemo(() => {
+    if (!currentTrack) return '';
+    if (currentTrack.audioUrl) return currentTrack.audioUrl;
+    if (currentTrack.youtubeId && resolvedStreamMap[currentTrack.youtubeId]) {
+      return resolvedStreamMap[currentTrack.youtubeId];
+    }
+    return '';
+  }, [currentTrack, resolvedStreamMap]);
+
+  const useNativeAudio = Boolean(effectiveAudioUrl);
+  const showFallbackIframe = Boolean(
+    currentTrack?.youtubeId &&
+      !effectiveAudioUrl &&
+      failedStreamIds[currentTrack.youtubeId]
+  );
+
+  // Resolve YouTube tracks to first-party Range-proxied <audio> streams so playback continues in Android background/lockscreen
+  useEffect(() => {
+    const vid = currentTrack?.youtubeId;
+    if (!vid || currentTrack?.audioUrl) return;
+    if (resolvedStreamMap[vid] || failedStreamIds[vid]) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const q = encodeURIComponent(`${currentTrack.title} ${currentTrack.artist}`);
+        const resp = await fetch(`/api/m2mtube/playable?videoId=${encodeURIComponent(vid)}&q=${q}`);
+        const data = (await resp.json().catch(() => ({}))) as {
+          playableAudioUrl?: string | null;
+          playableVideoUrl?: string | null;
+          audioDurationSec?: number | null;
+        };
+        if (cancelled) return;
+        const stream = data.playableAudioUrl || data.playableVideoUrl || '';
+        if (stream) {
+          setResolvedStreamMap((prev) => ({ ...prev, [vid]: stream }));
+          if (data.audioDurationSec && data.audioDurationSec > 0) {
+            setDurationSec(data.audioDurationSec);
+          }
+        } else {
+          setFailedStreamIds((prev) => ({ ...prev, [vid]: true }));
+        }
+      } catch {
+        if (!cancelled) {
+          setFailedStreamIds((prev) => ({ ...prev, [vid]: true }));
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack?.youtubeId, currentTrack?.audioUrl, currentTrack?.title, currentTrack?.artist, resolvedStreamMap, failedStreamIds]);
+
   useEffect(() => {
     try {
       const serializable = offlineSongs.map((s) => ({
@@ -320,16 +377,17 @@ export function MusicStreamPlayerPanel({
     if (!currentTrack) return;
     setElapsedSec(0);
     setDurationSec(parseDurationLabelToSec(currentTrack.durationLabel));
-  }, [currentTrack]);
+  }, [currentTrack?.id]);
 
-  // Sync HTMLAudioElement playback + Speed + KeyLock
+  // Sync HTMLAudioElement playback + Speed + KeyLock (dataset guard prevents relative URL reload loops)
   useEffect(() => {
     const audio = htmlAudioRef.current;
     if (!audio) return;
 
-    if (currentTrack?.audioUrl) {
-      if (audio.src !== currentTrack.audioUrl) {
-        audio.src = currentTrack.audioUrl;
+    if (effectiveAudioUrl) {
+      if (audio.dataset.trackSrc !== effectiveAudioUrl) {
+        audio.dataset.trackSrc = effectiveAudioUrl;
+        audio.src = effectiveAudioUrl;
         audio.load();
       }
       audio.playbackRate = playbackSpeed;
@@ -344,12 +402,86 @@ export function MusicStreamPlayerPanel({
     } else {
       audio.pause();
     }
-  }, [currentTrack, isPlaying, playbackSpeed, keyLock]);
+  }, [effectiveAudioUrl, isPlaying, playbackSpeed, keyLock]);
 
-  // Sync YouTube Iframe Speed & Play/Pause via postMessage
+  // Keep native audio playing when user switches to WhatsApp / locks screen / minimizes browser
+  useEffect(() => {
+    const onVis = () => {
+      const audio = htmlAudioRef.current;
+      if (!audio || !isPlayingRef.current || !audio.dataset.trackSrc) return;
+      if (audio.paused) {
+        void audio.play().catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
+
+  // Stable Android/iOS Lockscreen MediaSession metadata & transport actions (never re-bound per elapsedSec tick)
+  useEffect(() => {
+    if (!currentTrack || typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    try {
+      const art = currentTrack.artworkUrl || '/pwa-512x512.png';
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: currentTrack.title,
+        artist: currentTrack.artist || 'M2M Music Studio',
+        album: currentTrack.albumOrTag || 'M2M AI Music',
+        artwork: [
+          { src: art, sizes: '480x360', type: 'image/jpeg' },
+          { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+        ],
+      });
+      navigator.mediaSession.setActionHandler('play', () => setIsPlaying(true));
+      navigator.mediaSession.setActionHandler('pause', () => setIsPlaying(false));
+      navigator.mediaSession.setActionHandler('previoustrack', () => handleStepQueue(-1));
+      navigator.mediaSession.setActionHandler('nexttrack', () => handleStepQueue(1));
+      navigator.mediaSession.setActionHandler('seekto', (details) => {
+        if (typeof details.seekTime === 'number') {
+          handleSeek(details.seekTime);
+        }
+      });
+    } catch {
+      // Ignore MediaSession errors
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentTrack?.id]);
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+    } catch {
+      // Ignore
+    }
+  }, [isPlaying]);
+
+  useEffect(() => {
+    if (!isPlaying || !currentTrack) return;
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    const syncPos = () => {
+      try {
+        const audio = htmlAudioRef.current;
+        const pos = useNativeAudio && audio ? audio.currentTime : elapsedSec;
+        const dur = useNativeAudio && audio && Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : durationSec;
+        if (dur > 0 && 'setPositionState' in navigator.mediaSession) {
+          navigator.mediaSession.setPositionState({
+            duration: dur,
+            playbackRate: playbackSpeed,
+            position: Math.min(dur, Math.max(0, pos)),
+          });
+        }
+      } catch {
+        // Ignore
+      }
+    };
+    const t = window.setInterval(syncPos, 2000);
+    return () => window.clearInterval(t);
+  }, [isPlaying, currentTrack, useNativeAudio, playbackSpeed, elapsedSec, durationSec]);
+
+  // Sync YouTube Iframe Speed & Play/Pause via postMessage (only when fallback iframe is active)
   useEffect(() => {
     const iframe = ytIframeRef.current;
-    if (!iframe?.contentWindow || !currentTrack?.youtubeId || currentTrack.audioUrl) return;
+    if (!iframe?.contentWindow || !showFallbackIframe) return;
     const rate = snapYoutubeSpeed(playbackSpeed);
     try {
       iframe.contentWindow.postMessage(
@@ -367,13 +499,13 @@ export function MusicStreamPlayerPanel({
     } catch {
       // ignore cross-origin guards
     }
-  }, [currentTrack, isPlaying, playbackSpeed]);
+  }, [showFallbackIframe, isPlaying, playbackSpeed]);
 
   // Smooth elapsed clock progress while streaming or playing
   useEffect(() => {
     if (!isPlaying || !currentTrack) return;
     const timer = window.setInterval(() => {
-      if (currentTrack.audioUrl && htmlAudioRef.current) {
+      if (useNativeAudio && htmlAudioRef.current) {
         const el = htmlAudioRef.current;
         setElapsedSec(el.currentTime);
         if (Number.isFinite(el.duration) && el.duration > 0) {
@@ -387,13 +519,13 @@ export function MusicStreamPlayerPanel({
       }
     }, 500);
     return () => window.clearInterval(timer);
-  }, [isPlaying, currentTrack, playbackSpeed, durationSec]);
+  }, [isPlaying, currentTrack, useNativeAudio, playbackSpeed, durationSec]);
 
   const handleSeek = (nextSec: number) => {
     setElapsedSec(nextSec);
-    if (currentTrack?.audioUrl && htmlAudioRef.current) {
+    if (useNativeAudio && htmlAudioRef.current) {
       htmlAudioRef.current.currentTime = nextSec;
-    } else if (currentTrack?.youtubeId && ytIframeRef.current?.contentWindow) {
+    } else if (showFallbackIframe && ytIframeRef.current?.contentWindow) {
       try {
         ytIframeRef.current.contentWindow.postMessage(
           JSON.stringify({ event: 'command', func: 'seekTo', args: [Math.round(nextSec), true] }),
@@ -625,15 +757,23 @@ export function MusicStreamPlayerPanel({
 
   return (
     <div className="rounded-2xl bg-[#121212] text-white border border-white/10 overflow-hidden flex flex-col shadow-2xl relative min-h-[620px]">
-      {/* Hidden native audio element for local MP3/WAV + speed control */}
+      {/* Persistent native audio element for local & Range-proxied streams (plays smoothly in background & lockscreen) */}
       <audio
         ref={htmlAudioRef}
+        playsInline
+        preload="auto"
         onEnded={() => handleStepQueue(1)}
+        onError={() => {
+          const vid = currentTrack?.youtubeId;
+          if (vid && !currentTrack?.audioUrl) {
+            setFailedStreamIds((prev) => ({ ...prev, [vid]: true }));
+          }
+        }}
         className="hidden"
       />
 
-      {/* Hidden/Compact YouTube stream host when user plays a YouTube catalog/search song */}
-      {currentTrack?.youtubeId && !currentTrack.audioUrl && (
+      {/* Fallback YouTube stream host only when native audio stream resolution failed */}
+      {showFallbackIframe && currentTrack?.youtubeId && (
         <div
           className={
             nowPlayingExpanded
@@ -1372,7 +1512,7 @@ export function MusicStreamPlayerPanel({
               />
             </div>
 
-            {currentTrack.youtubeId && !currentTrack.audioUrl && (
+            {showFallbackIframe && currentTrack?.youtubeId && (
               <div className="rounded-xl overflow-hidden border border-white/15 bg-black aspect-video max-h-40 w-full">
                 <iframe
                   ref={ytIframeRef}
