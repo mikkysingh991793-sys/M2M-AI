@@ -2,14 +2,18 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   ArrowLeft,
+  ArrowLeftRight,
   ArrowRight,
   Bookmark,
   BookmarkCheck,
   BookOpen,
+  Bot,
   Camera,
   ChevronDown,
+  Cloud,
   Columns2,
   Cookie,
+  Cpu,
   Database,
   Download,
   ExternalLink,
@@ -17,6 +21,7 @@ import {
   FileDown,
   FileText,
   Film,
+  Folder,
   FolderOpen,
   Gamepad2,
   Globe,
@@ -69,9 +74,35 @@ import {
   requestLocationAccess,
   type LocationPermissionState,
 } from '../lib/locationPermission';
+import {
+  clearCloudBrowserHistory,
+  deleteBrowserBookmark,
+  fetchBrowserBookmarks,
+  fetchBrowserHistory,
+  fetchBrowserPreferences,
+  recordBrowserHistoryEntry,
+  saveBrowserBookmark,
+  saveBrowserPreferences,
+} from '../lib/firestoreService';
+import { BrowserMapTab } from './browser/BrowserMapTab';
+import { BrowserAiDrawer } from './browser/BrowserAiDrawer';
+import { BrowserBookmarksModal } from './browser/BrowserBookmarksModal';
+import {
+  BrowserPermissionsModal,
+  type SitePermissionsState,
+} from './browser/BrowserPermissionsModal';
+import { BrowserArchitectureModal } from './browser/BrowserArchitectureModal';
 
-export type SearchEngineId = 'google' | 'bing' | 'baidu' | 'yahoo' | 'yandex' | 'naver';
+export type SearchEngineId =
+  | 'google'
+  | 'bing'
+  | 'duckduckgo'
+  | 'baidu'
+  | 'yahoo'
+  | 'yandex'
+  | 'naver';
 type BrowserThemeId = 'cosmic' | 'midnight' | 'light';
+type SplitRatioPreset = '50-50' | '65-35' | '35-65';
 
 interface SearchEngineOption {
   id: SearchEngineId;
@@ -101,6 +132,15 @@ const SEARCH_ENGINES: SearchEngineOption[] = [
     badgeClass: 'bg-sky-600 text-white',
     homeUrl: 'https://www.bing.com',
     placeholder: 'Search Microsoft Bing or enter a website URL...',
+  },
+  {
+    id: 'duckduckgo',
+    name: 'DuckDuckGo',
+    shortLabel: 'DuckDuckGo',
+    badgeText: 'D',
+    badgeClass: 'bg-orange-600 text-white',
+    homeUrl: 'https://duckduckgo.com',
+    placeholder: 'Private search with DuckDuckGo or enter a website URL...',
   },
   {
     id: 'baidu',
@@ -262,7 +302,16 @@ interface InspectedWebPage {
   fetchedAt: string;
 }
 
-type TabKind = 'newtab' | 'web' | 'search' | 'youtube' | 'player' | 'history' | 'bookmarks' | 'discover';
+type TabKind =
+  | 'newtab'
+  | 'web'
+  | 'search'
+  | 'youtube'
+  | 'player'
+  | 'maps'
+  | 'history'
+  | 'bookmarks'
+  | 'discover';
 type WebViewMode = 'proxy' | 'live' | 'reader';
 type SearchCategoryTab = 'all' | 'ai' | 'wikipedia' | 'images' | 'videos' | 'news';
 
@@ -290,6 +339,7 @@ interface BrowserTab {
   title: string;
   kind: TabKind;
   url: string;
+  faviconUrl?: string;
   searchQuery: string;
   searchEngine: SearchEngineId;
   searchAiMode: boolean;
@@ -330,6 +380,9 @@ interface BrowserBookmarkItem {
   id: string;
   url: string;
   title: string;
+  folder: string;
+  faviconUrl?: string;
+  pinned?: boolean;
   createdAt: number;
 }
 
@@ -375,6 +428,7 @@ interface SessionDataPayload {
   isIncognito: boolean;
   uaMode: 'mobile' | 'desktop';
   safeMode: boolean;
+  blockedTrackerCount?: number;
   cookies: SessionCookieSummary[];
   storage: SessionStorageOriginSummary[];
 }
@@ -395,20 +449,92 @@ const GMAIL_LOGIN_URL =
   'https://accounts.google.com/ServiceLogin?service=mail&continue=https%3A%2F%2Fmail.google.com%2Fmail%2F';
 const GMAIL_SIGNUP_URL = 'https://accounts.google.com/SignUp?service=mail';
 
+const MAPS_INTERNAL_URL = 'm2m://maps';
+const COPILOT_URL = 'https://copilot.microsoft.com/';
+const MICROSOFT_365_URL = 'https://www.microsoft365.com/';
+const OUTLOOK_URL = 'https://outlook.live.com/';
+const ONEDRIVE_URL = 'https://onedrive.live.com/';
+const TEAMS_URL = 'https://teams.microsoft.com/';
+
+const MICROSOFT_SUITE_APPS = [
+  {
+    id: 'ms_copilot',
+    name: 'Microsoft Copilot',
+    subtitle: 'AI Companion & Chat',
+    url: COPILOT_URL,
+    badge: 'CP',
+    badgeClass: 'bg-gradient-to-tr from-sky-500 via-blue-600 to-teal-400 text-white',
+  },
+  {
+    id: 'ms_m365',
+    name: 'Microsoft 365',
+    subtitle: 'Word, Excel & PowerPoint',
+    url: MICROSOFT_365_URL,
+    badge: 'M3',
+    badgeClass: 'bg-gradient-to-tr from-blue-600 to-indigo-600 text-white',
+  },
+  {
+    id: 'ms_outlook',
+    name: 'Outlook',
+    subtitle: 'Email & Calendar',
+    url: OUTLOOK_URL,
+    badge: 'OL',
+    badgeClass: 'bg-sky-600 text-white',
+  },
+  {
+    id: 'ms_onedrive',
+    name: 'OneDrive',
+    subtitle: 'Cloud Files & Docs',
+    url: ONEDRIVE_URL,
+    badge: 'OD',
+    badgeClass: 'bg-blue-700 text-white',
+  },
+  {
+    id: 'ms_teams',
+    name: 'Microsoft Teams',
+    subtitle: 'Meetings & Workspace',
+    url: TEAMS_URL,
+    badge: 'TM',
+    badgeClass: 'bg-indigo-600 text-white',
+  },
+  {
+    id: 'g_maps',
+    name: 'Google Maps',
+    subtitle: 'Search, GPS & Directions',
+    url: MAPS_INTERNAL_URL,
+    badge: 'GM',
+    badgeClass: 'bg-emerald-600 text-white',
+  },
+];
+
 const DEFAULT_SHORTCUTS: CustomShortcutItem[] = [
+  {
+    id: 'sc_copilot',
+    name: 'Copilot',
+    url: COPILOT_URL,
+    badge: 'CP',
+    badgeBg: 'bg-gradient-to-tr from-sky-500 via-blue-600 to-teal-400 text-white',
+  },
+  {
+    id: 'sc_maps',
+    name: 'Maps',
+    url: MAPS_INTERNAL_URL,
+    badge: 'GM',
+    badgeBg: 'bg-emerald-600 text-white',
+  },
+  {
+    id: 'sc_m365',
+    name: 'MS 365',
+    url: MICROSOFT_365_URL,
+    badge: 'M3',
+    badgeBg: 'bg-blue-700 text-white',
+  },
   {
     id: 'sc_gmail',
     name: 'Gmail',
     url: GMAIL_INBOX_URL,
     badge: 'M',
     badgeBg: 'bg-red-600 text-white',
-  },
-  {
-    id: 'sc_google_login',
-    name: 'Gmail Login',
-    url: GMAIL_LOGIN_URL,
-    badge: 'G',
-    badgeBg: 'bg-white text-blue-600 border border-slate-200',
   },
   {
     id: 'sc_yt',
@@ -446,13 +572,6 @@ const DEFAULT_SHORTCUTS: CustomShortcutItem[] = [
     badgeBg: 'bg-slate-900 text-amber-400 border border-amber-500/40',
   },
   {
-    id: 'sc_tt',
-    name: 'TikTok',
-    url: 'https://www.tiktok.com/',
-    badge: '♪',
-    badgeBg: 'bg-slate-900 text-white border border-slate-700',
-  },
-  {
     id: 'sc_wiki',
     name: 'Wikipedia',
     url: 'https://en.wikipedia.org/wiki/Main_Page',
@@ -462,16 +581,22 @@ const DEFAULT_SHORTCUTS: CustomShortcutItem[] = [
 ];
 
 const DEFAULT_BOOKMARKS: BrowserBookmarkItem[] = [
-  { id: 'bm_gmail', url: GMAIL_INBOX_URL, title: 'Gmail', createdAt: 1699999999998 },
-  { id: 'bm_gmail_login', url: GMAIL_LOGIN_URL, title: 'Gmail Login', createdAt: 1699999999999 },
-  { id: 'bm_yt', url: 'https://www.youtube.com', title: 'YouTube', createdAt: 1700000000000 },
-  { id: 'bm_ig', url: 'https://www.instagram.com/accounts/login/', title: 'Instagram', createdAt: 1700000000001 },
-  { id: 'bm_fb', url: 'https://www.facebook.com/login/', title: 'Facebook', createdAt: 1700000000002 },
-  { id: 'bm_flipkart', url: 'https://www.flipkart.com/', title: 'Flipkart', createdAt: 1700000000003 },
-  { id: 'bm_amazon', url: 'https://www.amazon.in/', title: 'Amazon', createdAt: 1700000000004 },
-  { id: 'bm_tt', url: 'https://www.tiktok.com/', title: 'TikTok', createdAt: 1700000000005 },
-  { id: 'bm_wiki', url: 'https://en.wikipedia.org/wiki/Main_Page', title: 'Wikipedia', createdAt: 1700000000006 },
-  { id: 'bm_arch', url: 'https://archive.org', title: 'Archive.org', createdAt: 1700000000007 },
+  { id: 'bm_copilot', url: COPILOT_URL, title: 'Microsoft Copilot', folder: 'AI & Microsoft', pinned: true, createdAt: 1700000000010 },
+  { id: 'bm_m365', url: MICROSOFT_365_URL, title: 'Microsoft 365', folder: 'AI & Microsoft', pinned: true, createdAt: 1700000000011 },
+  { id: 'bm_outlook', url: OUTLOOK_URL, title: 'Outlook Mail', folder: 'AI & Microsoft', createdAt: 1700000000012 },
+  { id: 'bm_onedrive', url: ONEDRIVE_URL, title: 'OneDrive', folder: 'AI & Microsoft', createdAt: 1700000000013 },
+  { id: 'bm_teams', url: TEAMS_URL, title: 'Microsoft Teams', folder: 'AI & Microsoft', createdAt: 1700000000014 },
+  { id: 'bm_maps', url: MAPS_INTERNAL_URL, title: 'Google Maps', folder: 'Google Maps', pinned: true, createdAt: 1700000000015 },
+  { id: 'bm_gmail', url: GMAIL_INBOX_URL, title: 'Gmail', folder: 'Saved Websites', createdAt: 1699999999998 },
+  { id: 'bm_gmail_login', url: GMAIL_LOGIN_URL, title: 'Gmail Login', folder: 'Saved Websites', createdAt: 1699999999999 },
+  { id: 'bm_yt', url: 'https://www.youtube.com', title: 'YouTube', folder: 'Saved Websites', createdAt: 1700000000000 },
+  { id: 'bm_ig', url: 'https://www.instagram.com/accounts/login/', title: 'Instagram', folder: 'Social & Shopping', createdAt: 1700000000001 },
+  { id: 'bm_fb', url: 'https://www.facebook.com/login/', title: 'Facebook', folder: 'Social & Shopping', createdAt: 1700000000002 },
+  { id: 'bm_flipkart', url: 'https://www.flipkart.com/', title: 'Flipkart', folder: 'Social & Shopping', createdAt: 1700000000003 },
+  { id: 'bm_amazon', url: 'https://www.amazon.in/', title: 'Amazon', folder: 'Social & Shopping', createdAt: 1700000000004 },
+  { id: 'bm_tt', url: 'https://www.tiktok.com/', title: 'TikTok', folder: 'Social & Shopping', createdAt: 1700000000005 },
+  { id: 'bm_wiki', url: 'https://en.wikipedia.org/wiki/Main_Page', title: 'Wikipedia', folder: 'General', createdAt: 1700000000006 },
+  { id: 'bm_arch', url: 'https://archive.org', title: 'Archive.org', folder: 'General', createdAt: 1700000000007 },
 ];
 
 const DISCOVER_TOPICS = [
@@ -484,6 +609,16 @@ const DISCOVER_TOPICS = [
 
 function makeUid(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function getFaviconForUrl(urlStr: string): string {
+  try {
+    const parsed = new URL(urlStr);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    return `https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(parsed.hostname)}`;
+  } catch {
+    return '';
+  }
 }
 
 function isSafeHttpUrl(urlStr: string): boolean {
@@ -648,20 +783,23 @@ function createTab(
   const defaultTitle =
     kind === 'player'
       ? 'My Videos & Player'
-      : kind === 'history'
-        ? 'History'
-        : kind === 'bookmarks'
-          ? 'Bookmarks'
-          : kind === 'discover'
-            ? 'News & Discover'
-            : kind === 'search'
-              ? title || 'Web Search'
-              : title || 'New Tab';
+      : kind === 'maps'
+        ? 'Google Maps'
+        : kind === 'history'
+          ? 'History'
+          : kind === 'bookmarks'
+            ? 'Bookmarks'
+            : kind === 'discover'
+              ? 'News & Discover'
+              : kind === 'search'
+                ? title || 'Web Search'
+                : title || 'New Tab';
   return {
     id: makeUid('tab'),
     title: defaultTitle,
     kind,
     url,
+    faviconUrl: url ? getFaviconForUrl(url) : '',
     searchQuery: '',
     searchEngine: engine,
     searchAiMode: false,
@@ -725,6 +863,16 @@ function renderEngineWordmark(engine: SearchEngineId, isLightBg: boolean) {
           }`}
         >
           Microsoft <span className="text-sky-400">Bing</span>
+        </span>
+      );
+    case 'duckduckgo':
+      return (
+        <span
+          className={`text-4xl sm:text-6xl font-bold tracking-tight select-none ${
+            isLightBg ? 'text-orange-600' : 'text-white'
+          }`}
+        >
+          Duck<span className="text-orange-500">Duck</span>Go
         </span>
       );
     case 'baidu':
@@ -803,6 +951,26 @@ export function WebBrowserWorkspace({
   const [downloadsDrawerOpen, setDownloadsDrawerOpen] = useState(false);
   const [mobileWebToolsOpen, setMobileWebToolsOpen] = useState(false);
   const [dismissedHelperTabs, setDismissedHelperTabs] = useState<Record<string, boolean>>({});
+  const [splitRatio, setSplitRatio] = useState<SplitRatioPreset>('50-50');
+  const [voiceLang, setVoiceLang] = useState<'en-US' | 'hi-IN'>('en-US');
+  const [adBlockEnabled, setAdBlockEnabled] = useState(true);
+  const [blockedTrackerCount, setBlockedTrackerCount] = useState(0);
+  const [syncHistoryEnabled, setSyncHistoryEnabled] = useState(false);
+  const [permissions, setPermissions] = useState<SitePermissionsState>({
+    camera: false,
+    microphone: true,
+    location: true,
+    notifications: false,
+    popups: true,
+  });
+  const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const [bookmarksModalOpen, setBookmarksModalOpen] = useState(false);
+  const [permissionsModalOpen, setPermissionsModalOpen] = useState(false);
+  const [architectureModalOpen, setArchitectureModalOpen] = useState(false);
+  const [omniboxSuggestions, setOmniboxSuggestions] = useState<string[]>([]);
+  const [omniboxFocusedWinId, setOmniboxFocusedWinId] = useState<string | null>(null);
+  const [homeSuggestions, setHomeSuggestions] = useState<string[]>([]);
+  const [homeFocusedTabId, setHomeFocusedTabId] = useState<string | null>(null);
 
   const handleM2mGoogleSignIn = async () => {
     setGoogleAuthError(null);
@@ -879,15 +1047,15 @@ export function WebBrowserWorkspace({
       if (!raw) return DEFAULT_BOOKMARKS;
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_BOOKMARKS;
-      const merged: BrowserBookmarkItem[] = parsed.map((bm: BrowserBookmarkItem) =>
-        bm.id === 'bm_fb' && bm.url === 'https://m.facebook.com/'
-          ? { ...bm, url: 'https://www.facebook.com/login/' }
-          : bm
-      );
-      for (const reqId of ['bm_flipkart', 'bm_amazon']) {
+      const merged: BrowserBookmarkItem[] = parsed.map((bm: BrowserBookmarkItem) => ({
+        ...bm,
+        folder: bm.folder || 'Saved Websites',
+        url: bm.id === 'bm_fb' && bm.url === 'https://m.facebook.com/' ? 'https://www.facebook.com/login/' : bm.url,
+      }));
+      for (const reqId of ['bm_copilot', 'bm_m365', 'bm_maps', 'bm_flipkart', 'bm_amazon']) {
         if (!merged.some((bm) => bm.id === reqId)) {
           const defItem = DEFAULT_BOOKMARKS.find((d) => d.id === reqId);
-          if (defItem) merged.push(defItem);
+          if (defItem) merged.unshift(defItem);
         }
       }
       return merged;
@@ -906,10 +1074,10 @@ export function WebBrowserWorkspace({
           ? { ...sc, url: 'https://www.facebook.com/login/' }
           : sc
       );
-      for (const reqId of ['sc_flipkart', 'sc_amazon']) {
+      for (const reqId of ['sc_copilot', 'sc_maps', 'sc_m365', 'sc_flipkart', 'sc_amazon']) {
         if (!merged.some((sc) => sc.id === reqId)) {
           const defItem = DEFAULT_SHORTCUTS.find((d) => d.id === reqId);
-          if (defItem) merged.push(defItem);
+          if (defItem) merged.unshift(defItem);
         }
       }
       return merged;
@@ -929,6 +1097,7 @@ export function WebBrowserWorkspace({
   const [listeningMic, setListeningMic] = useState(false);
   const [expandedOverviewTabs, setExpandedOverviewTabs] = useState<Record<string, boolean>>({});
   const [speakingOverviewTabId, setSpeakingOverviewTabId] = useState<string | null>(null);
+  const prefsHydratedUidRef = useRef<string | null>(null);
 
   const handleToggleSpeakOverview = useCallback((tabId: string, textToRead: string) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -1055,6 +1224,98 @@ export function WebBrowserWorkspace({
       // Ignore storage quota issues
     }
   }, [downloadsList]);
+
+  useEffect(() => {
+    const uid = firebaseUser?.uid;
+    if (!uid) {
+      prefsHydratedUidRef.current = null;
+      return;
+    }
+    if (prefsHydratedUidRef.current === uid) return;
+    prefsHydratedUidRef.current = uid;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [prefs, cloudBookmarks] = await Promise.all([
+          fetchBrowserPreferences(uid),
+          fetchBrowserBookmarks(uid),
+        ]);
+        if (cancelled) return;
+
+        if (prefs) {
+          setTheme(prefs.theme);
+          setSelectedEngine(prefs.defaultEngine);
+          setAdBlockEnabled(prefs.adBlockEnabled);
+          setSafeBrowsing(prefs.safeBrowsingEnabled);
+          setSyncHistoryEnabled(prefs.syncHistoryEnabled);
+          if (prefs.syncHistoryEnabled) {
+            const cloudHistory = await fetchBrowserHistory(uid).catch(() => []);
+            if (!cancelled && cloudHistory.length > 0) {
+              setBrowsingHistory((prev) => {
+                const existingUrls = new Set(prev.map((h) => h.url));
+                const merged = [...prev];
+                for (const item of cloudHistory) {
+                  if (!existingUrls.has(item.url)) {
+                    merged.push({
+                      id: item.id,
+                      url: item.url,
+                      title: item.title,
+                      visitedAt: item.visitedAt?.toMillis() || Date.now(),
+                    });
+                  }
+                }
+                return merged.slice(0, 120);
+              });
+            }
+          }
+        }
+
+        if (cloudBookmarks.length > 0) {
+          setBookmarks((prev) => {
+            const byUrl = new Map<string, BrowserBookmarkItem>();
+            for (const bm of prev) {
+              byUrl.set(bm.url, bm);
+            }
+            for (const cbm of cloudBookmarks) {
+              byUrl.set(cbm.url, {
+                id: cbm.id,
+                url: cbm.url,
+                title: cbm.title,
+                folder: cbm.folder || 'Saved Websites',
+                faviconUrl: cbm.faviconUrl || getFaviconForUrl(cbm.url),
+                pinned: cbm.pinned,
+                createdAt: cbm.createdAt?.toMillis() || Date.now(),
+              });
+            }
+            return Array.from(byUrl.values()).slice(0, 120);
+          });
+        }
+      } catch {
+        // Offline / rules fallback keeps local state functional
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseUser?.uid]);
+
+  useEffect(() => {
+    const uid = firebaseUser?.uid;
+    if (!uid || prefsHydratedUidRef.current !== uid) return;
+    const timer = window.setTimeout(() => {
+      void saveBrowserPreferences({
+        userId: uid,
+        theme,
+        defaultEngine: selectedEngine,
+        adBlockEnabled,
+        syncHistoryEnabled,
+        safeBrowsingEnabled: safeBrowsing,
+      }).catch(() => {});
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [firebaseUser?.uid, theme, selectedEngine, adBlockEnabled, syncHistoryEnabled, safeBrowsing]);
 
   useEffect(() => {
     return () => {
@@ -1484,12 +1745,67 @@ export function WebBrowserWorkspace({
     ) => {
       const trimmed = rawInput.trim();
       if (!trimmed) return;
+      setOmniboxFocusedWinId(null);
+      setHomeFocusedTabId(null);
+
+      // Handle integrated interactive Google Maps internal route (`m2m://maps`)
+      if (trimmed.toLowerCase() === MAPS_INTERNAL_URL) {
+        const targetWinMaps = windows.find((w) => w.id === windowId);
+        const isIncognitoMaps = Boolean(targetWinMaps?.isIncognito);
+        setAddressDrafts((prev) => ({ ...prev, [windowId]: MAPS_INTERNAL_URL }));
+        updateTabInWindow(windowId, tabId, (t) => {
+          const nextStack =
+            options?.pushHistory === false
+              ? t.historyStack
+              : [...t.historyStack.slice(0, t.historyIndex + 1), MAPS_INTERNAL_URL];
+          const nextIdx =
+            typeof options?.targetHistoryIndex === 'number'
+              ? options.targetHistoryIndex
+              : nextStack.length - 1;
+          return {
+            ...t,
+            kind: 'maps',
+            url: MAPS_INTERNAL_URL,
+            title: 'Google Maps',
+            faviconUrl: '',
+            historyStack: nextStack,
+            historyIndex: nextIdx,
+            loading: false,
+            error: null,
+            playerMediaId: null,
+            ytState: { ...t.ytState, activeVideo: null },
+          };
+        });
+        if (!isIncognitoMaps) {
+          setBrowsingHistory((prev) => {
+            const entry: BrowserHistoryEntry = {
+              id: makeUid('hist'),
+              url: MAPS_INTERNAL_URL,
+              title: 'Google Maps',
+              visitedAt: Date.now(),
+            };
+            const deduped = prev.filter(
+              (item) => !(item.url === entry.url && Date.now() - item.visitedAt < 60_000)
+            );
+            return [entry, ...deduped].slice(0, 120);
+          });
+          if (syncHistoryEnabled && firebaseUser?.uid) {
+            void recordBrowserHistoryEntry({
+              userId: firebaseUser.uid,
+              title: 'Google Maps',
+              url: MAPS_INTERNAL_URL,
+              engine: selectedEngine,
+            }).catch(() => {});
+          }
+        }
+        return;
+      }
 
       // Reject dangerous non-http protocols explicitly
       if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !/^https?:\/\//i.test(trimmed)) {
         updateTabInWindow(windowId, tabId, (t) => ({
           ...t,
-          error: 'Only valid http:// or https:// web addresses and search terms are supported.',
+          error: 'Only valid http://, https://, m2m://maps, and search terms are supported.',
         }));
         return;
       }
@@ -1538,6 +1854,7 @@ export function WebBrowserWorkspace({
                 kind: 'youtube',
                 url: directUrl,
                 title: ytTitle,
+                faviconUrl: getFaviconForUrl(directUrl),
                 historyStack: nextStack,
                 historyIndex: nextIdx,
                 loading: false,
@@ -1559,6 +1876,14 @@ export function WebBrowserWorkspace({
                 );
                 return [nextEntry, ...deduped].slice(0, 120);
               });
+              if (syncHistoryEnabled && firebaseUser?.uid) {
+                void recordBrowserHistoryEntry({
+                  userId: firebaseUser.uid,
+                  title: ytTitle,
+                  url: directUrl,
+                  engine: selectedEngine,
+                }).catch(() => {});
+              }
             }
 
             if (resolvedYtEmbed?.platform === 'youtube') {
@@ -1603,6 +1928,7 @@ export function WebBrowserWorkspace({
           kind: 'web',
           url: directUrl,
           title: safeHost,
+          faviconUrl: getFaviconForUrl(directUrl),
           viewMode: currentMode,
           historyStack: nextStack,
           historyIndex: nextIdx,
@@ -1642,6 +1968,14 @@ export function WebBrowserWorkspace({
           );
           return [nextEntry, ...deduped].slice(0, 120);
         });
+        if (syncHistoryEnabled && firebaseUser?.uid) {
+          void recordBrowserHistoryEntry({
+            userId: firebaseUser.uid,
+            title: safeHost,
+            url: directUrl,
+            engine: selectedEngine,
+          }).catch(() => {});
+        }
       }
 
       if (currentMode === 'reader') {
@@ -1651,6 +1985,9 @@ export function WebBrowserWorkspace({
     [
       windows,
       textModeOnly,
+      syncHistoryEnabled,
+      firebaseUser?.uid,
+      selectedEngine,
       updateTabInWindow,
       runSearchInTab,
       openYouTubeVideoInBrowser,
@@ -2156,6 +2493,9 @@ export function WebBrowserWorkspace({
           throw new Error(data.error || 'Unable to inspect site data.');
         }
         setSiteDataPayload(data);
+        if (typeof data.blockedTrackerCount === 'number') {
+          setBlockedTrackerCount(data.blockedTrackerCount);
+        }
       } catch (err) {
         setSiteDataError(err instanceof Error ? err.message : 'Unable to load cookies and site data.');
       } finally {
@@ -2190,13 +2530,113 @@ export function WebBrowserWorkspace({
     }
   };
 
+  const handleSaveBookmarkWithFolder = useCallback(
+    (entry: { url: string; title: string; folder?: string; pinned?: boolean }) => {
+      const cleanUrl = entry.url.trim();
+      if (!isSafeHttpUrl(cleanUrl) && cleanUrl !== MAPS_INTERNAL_URL) return;
+      const folder = entry.folder?.trim() || 'Saved Websites';
+      const title = entry.title.trim() || cleanUrl;
+      const faviconUrl = getFaviconForUrl(cleanUrl);
+      const id = makeUid('bm');
+      setBookmarks((prev) => [
+        {
+          id,
+          url: cleanUrl,
+          title,
+          folder,
+          faviconUrl,
+          pinned: entry.pinned,
+          createdAt: Date.now(),
+        },
+        ...prev.filter((b) => b.url !== cleanUrl),
+      ]);
+      if (firebaseUser?.uid) {
+        void saveBrowserBookmark({
+          userId: firebaseUser.uid,
+          title,
+          url: cleanUrl,
+          folder,
+          faviconUrl,
+          pinned: entry.pinned,
+        }).catch(() => {});
+      }
+    },
+    [firebaseUser?.uid]
+  );
+
+  const handleDeleteBookmarkById = useCallback(
+    (bookmarkId: string) => {
+      setBookmarks((prev) => prev.filter((b) => b.id !== bookmarkId));
+      if (firebaseUser?.uid) {
+        void deleteBrowserBookmark(firebaseUser.uid, bookmarkId).catch(() => {});
+      }
+    },
+    [firebaseUser?.uid]
+  );
+
   const toggleBookmark = (url: string, title: string) => {
-    if (!isSafeHttpUrl(url)) return;
-    setBookmarks((prev) => {
-      const exists = prev.some((b) => b.url === url);
-      if (exists) return prev.filter((b) => b.url !== url);
-      return [{ id: makeUid('bm'), url, title: title || url, createdAt: Date.now() }, ...prev];
-    });
+    if (!isSafeHttpUrl(url) && url !== MAPS_INTERNAL_URL) return;
+    const existing = bookmarks.find((b) => b.url === url);
+    if (existing) {
+      handleDeleteBookmarkById(existing.id);
+    } else {
+      handleSaveBookmarkWithFolder({ url, title: title || url, folder: 'Saved Websites' });
+    }
+  };
+
+  const handleSwapSplitWindows = () => {
+    if (!primaryWin || !splitWin) return;
+    setPrimaryWindowId(splitWin.id);
+    setSplitWindowId(primaryWin.id);
+  };
+
+  const handleApplySplitPreset = (preset: 'browser_video' | 'copilot_maps') => {
+    const leftWin = primaryWin || windows[0];
+    if (!leftWin) return;
+    let rightWin = windows.find((w) => w.id !== leftWin.id) || null;
+    if (!rightWin) {
+      const nextWin = createWindow(
+        false,
+        windows.filter((w) => !w.isIncognito).length + 1,
+        leftWin.preferredEngine
+      );
+      setWindows((prev) => [...prev, nextWin]);
+      rightWin = nextWin;
+    }
+
+    setPrimaryWindowId(leftWin.id);
+    setSplitWindowId(rightWin.id);
+    setFocusedWindowId(leftWin.id);
+
+    if (preset === 'browser_video') {
+      const playerTab = createTab('player', '', 'Video Player', rightWin.preferredEngine);
+      setWindows((prev) =>
+        prev.map((w) =>
+          w.id === rightWin.id
+            ? { ...w, tabs: [...w.tabs, playerTab], activeTabId: playerTab.id }
+            : w
+        )
+      );
+    } else {
+      const leftActive = leftWin.tabs.find((t) => t.id === leftWin.activeTabId) || leftWin.tabs[0];
+      const rightMapTab = createTab('maps', MAPS_INTERNAL_URL, 'Google Maps', rightWin.preferredEngine);
+      setWindows((prev) =>
+        prev.map((w) =>
+          w.id === rightWin.id
+            ? { ...w, tabs: [...w.tabs, rightMapTab], activeTabId: rightMapTab.id }
+            : w
+        )
+      );
+      setAddressDrafts((prev) => ({
+        ...prev,
+        [rightWin.id]: MAPS_INTERNAL_URL,
+      }));
+      if (leftActive) {
+        setTimeout(() => {
+          void navigateTabToUrl(leftWin.id, leftActive.id, COPILOT_URL);
+        }, 0);
+      }
+    }
   };
 
   const handleVoiceSearch = (onTranscript: (text: string) => void) => {
@@ -2214,7 +2654,7 @@ export function WebBrowserWorkspace({
         onerror: () => void;
         start: () => void;
       };
-      rec.lang = 'en-US';
+      rec.lang = voiceLang;
       rec.interimResults = false;
       setListeningMic(true);
       rec.onresult = (ev) => {
@@ -2229,6 +2669,47 @@ export function WebBrowserWorkspace({
     }
   };
 
+  // Debounced live Search Suggestions for active Omnibox / NewTab Search
+  useEffect(() => {
+    const activeOmniboxQuery = omniboxFocusedWinId ? (addressDrafts[omniboxFocusedWinId] || '').trim() : '';
+    const activeHomeQuery = homeFocusedTabId ? (homeSearchDrafts[homeFocusedTabId] || '').trim() : '';
+    const q = activeOmniboxQuery || activeHomeQuery;
+    if (!q || q.length < 2 || /^https?:\/\//i.test(q) || /^m2m:\/\//i.test(q)) {
+      if (omniboxSuggestions.length > 0) setOmniboxSuggestions([]);
+      if (homeSuggestions.length > 0) setHomeSuggestions([]);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const resp = await fetch(`/api/browser/suggestions?q=${encodeURIComponent(q)}`);
+          if (!resp.ok || cancelled) return;
+          const data = (await resp.json()) as { suggestions?: string[] };
+          if (cancelled) return;
+          const items = Array.isArray(data.suggestions) ? data.suggestions.slice(0, 6) : [];
+          if (activeOmniboxQuery) setOmniboxSuggestions(items);
+          if (activeHomeQuery) setHomeSuggestions(items);
+        } catch {
+          // ignore network errors on live suggestions
+        }
+      })();
+    }, 220);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    omniboxFocusedWinId,
+    homeFocusedTabId,
+    addressDrafts,
+    homeSearchDrafts,
+    omniboxSuggestions.length,
+    homeSuggestions.length,
+  ]);
+
   const primaryWin =
     windows.find((w) => w.id === resolvedPrimaryWindowId) || windows[0];
   const splitWin =
@@ -2237,6 +2718,70 @@ export function WebBrowserWorkspace({
       : null;
   const focusedWin =
     windows.find((w) => w.id === resolvedFocusedWindowId) || primaryWin;
+
+  // Browser Keyboard Shortcuts (New Tab, Close Tab, Split Toggle, History Back/Fwd, Fullscreen, Incognito)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!focusedWin) return;
+      const activeTab =
+        focusedWin.tabs.find((t) => t.id === focusedWin.activeTabId) || focusedWin.tabs[0];
+      if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+        const key = e.key.toLowerCase();
+        if (key === 't' && !e.shiftKey) {
+          e.preventDefault();
+          handleOpenNewTab(focusedWin.id, 'newtab');
+          return;
+        }
+        if (key === 'w' && !e.shiftKey && activeTab) {
+          e.preventDefault();
+          handleCloseTab(focusedWin.id, activeTab.id);
+          return;
+        }
+        if (key === 'n' && e.shiftKey) {
+          e.preventDefault();
+          handleCreateWindow(true);
+          return;
+        }
+        if (key === '\\') {
+          e.preventDefault();
+          handleToggleSplitView(focusedWin.id);
+          return;
+        }
+      }
+      if (e.altKey && activeTab) {
+        if (e.key === 'ArrowLeft' && activeTab.historyIndex > 0) {
+          e.preventDefault();
+          const prevIdx = activeTab.historyIndex - 1;
+          const prevUrl = activeTab.historyStack[prevIdx];
+          if (prevUrl) {
+            void navigateTabToUrl(focusedWin.id, activeTab.id, prevUrl, {
+              pushHistory: false,
+              targetHistoryIndex: prevIdx,
+            });
+          }
+          return;
+        }
+        if (e.key === 'ArrowRight' && activeTab.historyIndex < activeTab.historyStack.length - 1) {
+          e.preventDefault();
+          const nextIdx = activeTab.historyIndex + 1;
+          const nextUrl = activeTab.historyStack[nextIdx];
+          if (nextUrl) {
+            void navigateTabToUrl(focusedWin.id, activeTab.id, nextUrl, {
+              pushHistory: false,
+              targetHistoryIndex: nextIdx,
+            });
+          }
+          return;
+        }
+      }
+      if (e.key === 'F11') {
+        e.preventDefault();
+        void toggleFullscreen();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   // Theme tokens (no inline CSS)
   const isLightTheme = theme === 'light';
@@ -3234,15 +3779,16 @@ export function WebBrowserWorkspace({
               </div>
             </div>
 
-            {/* Centered White Pill Search Box */}
+            {/* Centered White Pill Search Box + Suggestions + EN/HI Voice */}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!homeDraft.trim()) return;
                 void navigateTabToUrl(win.id, tab.id, homeDraft);
                 setHomeSearchDrafts((prev) => ({ ...prev, [tab.id]: '' }));
+                setHomeFocusedTabId(null);
               }}
-              className="w-full"
+              className="w-full relative"
             >
               <div className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-white text-slate-900 shadow-xl border border-slate-200">
                 <button
@@ -3256,12 +3802,27 @@ export function WebBrowserWorkspace({
                 <input
                   type="text"
                   value={homeDraft}
-                  onChange={(e) =>
-                    setHomeSearchDrafts((prev) => ({ ...prev, [tab.id]: e.target.value }))
-                  }
-                  placeholder={`Ask ${winEngineMeta.name} or enter URL (instagram.com...)`}
+                  onFocus={() => setHomeFocusedTabId(tab.id)}
+                  onBlur={() => {
+                    window.setTimeout(() => {
+                      setHomeFocusedTabId((cur) => (cur === tab.id ? null : cur));
+                    }, 180);
+                  }}
+                  onChange={(e) => {
+                    setHomeFocusedTabId(tab.id);
+                    setHomeSearchDrafts((prev) => ({ ...prev, [tab.id]: e.target.value }));
+                  }}
+                  placeholder={`Ask ${winEngineMeta.name} or enter URL (copilot.microsoft.com, m2m://maps...)`}
                   className="flex-1 min-w-0 bg-transparent text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none px-1"
                 />
+                <button
+                  type="button"
+                  onClick={() => setVoiceLang((l) => (l === 'en-US' ? 'hi-IN' : 'en-US'))}
+                  title="Switch Voice Language (English / Hindi)"
+                  className="px-2 py-0.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold shrink-0"
+                >
+                  {voiceLang === 'hi-IN' ? 'HI' : 'EN'}
+                </button>
                 <button
                   type="button"
                   onClick={() =>
@@ -3270,7 +3831,7 @@ export function WebBrowserWorkspace({
                       void navigateTabToUrl(win.id, tab.id, spoken);
                     })
                   }
-                  title="Voice Search"
+                  title={`Voice Search (${voiceLang === 'hi-IN' ? 'Hindi' : 'English'})`}
                   className={`p-1.5 rounded-full hover:bg-slate-100 shrink-0 ${
                     listeningMic ? 'text-red-600 animate-pulse' : 'text-slate-600'
                   }`}
@@ -3304,6 +3865,27 @@ export function WebBrowserWorkspace({
                   <span>AI Mode</span>
                 </button>
               </div>
+
+              {homeFocusedTabId === tab.id && homeSuggestions.length > 0 && (
+                <div className="absolute left-2 right-2 top-13 z-40 rounded-2xl border border-slate-700 bg-[#151822] text-slate-100 shadow-2xl overflow-hidden divide-y divide-slate-800">
+                  {homeSuggestions.map((sug) => (
+                    <button
+                      key={sug}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        setHomeSearchDrafts((prev) => ({ ...prev, [tab.id]: '' }));
+                        setHomeFocusedTabId(null);
+                        void navigateTabToUrl(win.id, tab.id, sug);
+                      }}
+                      className="w-full px-4 py-2.5 text-left text-xs flex items-center gap-2.5 hover:bg-slate-800/80"
+                    >
+                      <Search className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                      <span className="truncate">{sug}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </form>
 
             {/* Two Purple Action Cards */}
@@ -3430,14 +4012,101 @@ export function WebBrowserWorkspace({
                 </span>
               </button>
             </div>
+
+            {/* Microsoft Copilot, Microsoft Apps & Google Maps Hub */}
+            <div className="w-full max-w-2xl rounded-2xl border border-white/15 bg-white/10 backdrop-blur-md p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Bot className="w-4 h-4 text-sky-400" />
+                  <h4 className="text-xs font-bold tracking-tight">
+                    Microsoft Copilot, Microsoft Apps &amp; Google Maps
+                  </h4>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleApplySplitPreset('copilot_maps')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sky-600/80 hover:bg-sky-500 text-white text-[11px] font-semibold"
+                >
+                  <Columns2 className="w-3 h-3" />
+                  <span>Split: Copilot + Maps</span>
+                </button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {MICROSOFT_SUITE_APPS.map((app) => (
+                  <div
+                    key={app.id}
+                    className="rounded-xl border border-white/15 bg-black/25 hover:bg-black/40 p-2.5 flex items-center justify-between gap-2 transition-colors"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => void navigateTabToUrl(win.id, tab.id, app.url)}
+                      className="flex-1 min-w-0 flex items-center gap-2 text-left"
+                    >
+                      <span
+                        className={`w-8 h-8 rounded-lg flex items-center justify-center text-[11px] font-extrabold shrink-0 ${app.badgeClass}`}
+                      >
+                        {app.badge}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold truncate">{app.name}</p>
+                        <p className="text-[10px] opacity-75 truncate">{app.subtitle}</p>
+                      </div>
+                    </button>
+                    {app.url.startsWith('http') && (
+                      <a
+                        href={app.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={`Open ${app.name} in New Tab`}
+                        className="p-1.5 rounded-lg hover:bg-white/15 opacity-75 hover:opacity-100 shrink-0"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Recently Visited Websites Strip (Never shown in Incognito) */}
+            {!win.isIncognito && browsingHistory.length > 0 && (
+              <div className="w-full max-w-2xl space-y-2">
+                <div className="flex items-center justify-between text-[11px] opacity-80 px-1">
+                  <span className="font-semibold flex items-center gap-1.5">
+                    <History className="w-3.5 h-3.5" />
+                    <span>Recently Visited Websites</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenNewTab(win.id, 'history')}
+                    className="hover:underline"
+                  >
+                    View all
+                  </button>
+                </div>
+                <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                  {browsingHistory.slice(0, 8).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => void navigateTabToUrl(win.id, tab.id, item.url)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-white/15 bg-white/10 hover:bg-white/20 text-[11px] font-medium max-w-[180px] shrink-0"
+                    >
+                      <Globe className="w-3 h-3 text-blue-400 shrink-0" />
+                      <span className="truncate">{item.title}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Bottom Customize / Theme Switcher Button */}
           <div className="relative z-10 px-4 pb-3 flex items-center justify-between text-[11px] opacity-80">
             <span>
               {win.isIncognito
-                ? 'Private session active — cookies & history cleared on close'
-                : `Active Engine: ${winEngineMeta.name} · In-App Web Rendering`}
+                ? 'Private session active — cookies & history never synced or saved'
+                : `Active Engine: ${winEngineMeta.name} · Ad Shield: ${adBlockEnabled ? 'ON' : 'OFF'}`}
             </span>
             <button
               type="button"
@@ -3454,6 +4123,10 @@ export function WebBrowserWorkspace({
           </div>
         </div>
       );
+    }
+
+    if (tab.kind === 'maps') {
+      return <BrowserMapTab isDark={!isLightTheme || win.isIncognito} />;
     }
 
     if (tab.kind === 'search' || tab.kind === 'discover') {
@@ -4232,6 +4905,18 @@ export function WebBrowserWorkspace({
                 <ExternalLink className="w-3 h-3" />
               </a>
             )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setFocusedWindowId(win.id);
+                setAiDrawerOpen(true);
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-gradient-to-r from-violet-600 to-indigo-600 text-white text-[11px] font-semibold whitespace-nowrap"
+            >
+              <Sparkles className="w-3 h-3" />
+              <span>Page AI</span>
+            </button>
           </div>
         </div>
 
@@ -4251,18 +4936,20 @@ export function WebBrowserWorkspace({
           </div>
         )}
 
-        {/* Slim Dismissible Quick Actions for Login / Shopping / Social sites */}
+        {/* Slim Dismissible Quick Actions for Microsoft, Google Login, Shopping & Social sites */}
         {tab.url &&
           !dismissedHelperTabs[tab.id] &&
-          /(?:instagram\.com|facebook\.com|fb\.com|tiktok\.com|flipkart\.com|amazon\.|accounts\.google\.com|mail\.google\.com|gmail\.com)/i.test(
+          /(?:microsoft\.com|microsoft365\.com|outlook\.live\.com|onedrive\.live\.com|microsoftonline\.com|instagram\.com|facebook\.com|fb\.com|tiktok\.com|flipkart\.com|amazon\.|accounts\.google\.com|mail\.google\.com|gmail\.com)/i.test(
             tab.url
           ) && (
             <div className="shrink-0 px-2.5 py-1 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/90 text-[11px] text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0">
                 <span className="font-semibold shrink-0 hidden sm:inline">
-                  {/(?:accounts\.google\.com|mail\.google\.com|gmail\.com)/i.test(tab.url)
-                    ? 'Google Sign-In:'
-                    : 'Login & View Helpers:'}
+                  {/(?:microsoft|outlook\.live\.com|onedrive\.live\.com)/i.test(tab.url)
+                    ? 'Microsoft Security Notice: Use Open in New Tab if login blocks embedding →'
+                    : /(?:accounts\.google\.com|mail\.google\.com|gmail\.com)/i.test(tab.url)
+                      ? 'Google Sign-In:'
+                      : 'Login & View Helpers:'}
                 </span>
                 {/(?:accounts\.google\.com|mail\.google\.com|gmail\.com)/i.test(tab.url) && (
                   <>
@@ -4615,6 +5302,14 @@ export function WebBrowserWorkspace({
                     <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-blue-400" />
                   ) : isPlaying ? (
                     <Volume2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                  ) : tab.kind === 'maps' ? (
+                    <MapPin className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                  ) : tab.faviconUrl ? (
+                    <img
+                      src={tab.faviconUrl}
+                      alt=""
+                      className="w-3.5 h-3.5 rounded-sm object-contain shrink-0"
+                    />
                   ) : tab.kind === 'player' ? (
                     <Film className="w-3.5 h-3.5 shrink-0 text-blue-400" />
                   ) : tab.kind === 'youtube' ? (
@@ -4649,18 +5344,30 @@ export function WebBrowserWorkspace({
             <Plus className="w-4 h-4" />
           </button>
 
-          {/* Right Chrome Window Controls: Ask M2M AI, + Window, Split View, Full Screen */}
+          {/* Right Chrome Window Controls: Page AI, Google Maps, + Window, Split View, Full Screen */}
           <div className="ml-auto flex items-center gap-1.5 pb-1 shrink-0">
-            {onOpenTool && !isSecondarySplit && (
-              <button
-                type="button"
-                onClick={() => onOpenTool('chat')}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-indigo-600/80 to-violet-600/80 hover:from-indigo-500 hover:to-violet-500 text-white text-[11px] font-semibold whitespace-nowrap border border-violet-400/30 shrink-0"
-              >
-                <Sparkles className="w-3 h-3" />
-                <span>Ask AI</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                setFocusedWindowId(win.id);
+                setAiDrawerOpen(true);
+              }}
+              title="M2M Browser AI (Summarize, Explain, Translate, Q&A)"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-gradient-to-r from-indigo-600/85 to-violet-600/85 hover:from-indigo-500 hover:to-violet-500 text-white text-[11px] font-semibold whitespace-nowrap border border-violet-400/30 shrink-0"
+            >
+              <Sparkles className="w-3 h-3" />
+              <span>Page AI</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void navigateTabToUrl(win.id, activeTab.id, MAPS_INTERNAL_URL)}
+              title="Open Interactive Google Maps"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/35 text-[11px] font-semibold whitespace-nowrap shrink-0"
+            >
+              <MapPin className="w-3 h-3" />
+              <span>Maps</span>
+            </button>
 
             <button
               type="button"
@@ -4923,13 +5630,40 @@ export function WebBrowserWorkspace({
               <input
                 type="text"
                 value={addressValue}
-                onChange={(e) =>
-                  setAddressDrafts((prev) => ({ ...prev, [win.id]: e.target.value }))
-                }
+                onFocus={() => setOmniboxFocusedWinId(win.id)}
+                onBlur={() => {
+                  window.setTimeout(() => {
+                    setOmniboxFocusedWinId((cur) => (cur === win.id ? null : cur));
+                  }, 180);
+                }}
+                onChange={(e) => {
+                  setOmniboxFocusedWinId(win.id);
+                  setAddressDrafts((prev) => ({ ...prev, [win.id]: e.target.value }));
+                }}
                 placeholder={winEngineMeta.placeholder}
                 aria-label="Search or enter website URL"
                 className="flex-1 min-w-0 bg-transparent px-2 text-xs sm:text-sm focus:outline-none"
               />
+
+              {omniboxFocusedWinId === win.id && omniboxSuggestions.length > 0 && (
+                <div className="absolute left-2 right-2 top-10 z-40 rounded-2xl border border-slate-700 bg-[#151822] text-slate-100 shadow-2xl overflow-hidden divide-y divide-slate-800">
+                  {omniboxSuggestions.map((sug) => (
+                    <button
+                      key={sug}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        setOmniboxFocusedWinId(null);
+                        void navigateTabToUrl(win.id, activeTab.id, sug);
+                      }}
+                      className="w-full px-3.5 py-2 text-left text-xs flex items-center gap-2 hover:bg-slate-800/80"
+                    >
+                      <Search className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                      <span className="truncate">{sug}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {/* Reload button inside Omnibox on mobile */}
               {activeTab.kind !== 'newtab' && (
@@ -4976,7 +5710,15 @@ export function WebBrowserWorkspace({
                 </button>
               )}
 
-              {/* Voice Mic */}
+              {/* Voice Language Toggle + Mic */}
+              <button
+                type="button"
+                onClick={() => setVoiceLang((l) => (l === 'en-US' ? 'hi-IN' : 'en-US'))}
+                title="Voice Language: English or Hindi"
+                className="hidden md:inline-flex px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] font-bold shrink-0"
+              >
+                {voiceLang === 'hi-IN' ? 'HI' : 'EN'}
+              </button>
               <button
                 type="button"
                 onClick={() =>
@@ -4985,7 +5727,7 @@ export function WebBrowserWorkspace({
                     void navigateTabToUrl(win.id, activeTab.id, spoken);
                   })
                 }
-                title="Voice Search"
+                title={`Voice Search (${voiceLang === 'hi-IN' ? 'Hindi' : 'English'})`}
                 aria-label="Voice Search"
                 className={`p-1.5 rounded-full hover:bg-white/10 shrink-0 ${
                   listeningMic ? 'text-red-400 animate-pulse' : 'opacity-80'
@@ -5034,8 +5776,25 @@ export function WebBrowserWorkspace({
             </div>
           </form>
 
-          {/* Right Chrome Icons (Incognito, Tab Counter Grid [N], Video Player, Fullscreen, 3-Dot Menu) */}
+          {/* Right Chrome Icons (Incognito, Tab Counter Grid [N], Shield, Downloads, Cookies, Video Player, 3-Dot Menu) */}
           <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setFocusedWindowId(win.id);
+                setPermissionsModalOpen(true);
+                void loadSiteDataForSession(win.isIncognito);
+              }}
+              title={`Privacy, Website Permissions & Ad Shield (${blockedTrackerCount} blocked)`}
+              aria-label="Permissions and Ad Shield"
+              className={`hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-bold hover:bg-white/10 ${
+                adBlockEnabled ? 'text-emerald-400' : 'text-slate-400'
+              }`}
+            >
+              <Shield className="w-3.5 h-3.5" />
+              {blockedTrackerCount > 0 && <span>{blockedTrackerCount}</span>}
+            </button>
+
             <button
               type="button"
               onClick={() => handleCreateWindow(true)}
@@ -5150,6 +5909,11 @@ export function WebBrowserWorkspace({
           </div>
         </div>
         )}
+        {(activeTab.loading || (activeTab.kind === 'youtube' && activeTab.ytState.loading)) && (
+          <div className="h-0.5 w-full bg-slate-800/80 overflow-hidden shrink-0">
+            <div className="h-full w-2/3 bg-gradient-to-r from-sky-400 via-blue-500 to-violet-500 animate-pulse" />
+          </div>
+        )}
 
         {/* MOBILE BACKGROUND PLAYING / QUICK TAB BAR (only shown on < md when not split and >1 tab open) */}
         {!isFullHalfScreen && !splitWin && win.tabs.length > 1 && (
@@ -5219,19 +5983,27 @@ export function WebBrowserWorkspace({
             </button>
             <button
               type="button"
+              onClick={() => void navigateTabToUrl(win.id, activeTab.id, COPILOT_URL)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded hover:bg-white/10 whitespace-nowrap shrink-0"
+            >
+              <Bot className="w-3 h-3 text-sky-400" />
+              <span>Copilot</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void navigateTabToUrl(win.id, activeTab.id, MAPS_INTERNAL_URL)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded hover:bg-white/10 whitespace-nowrap shrink-0"
+            >
+              <MapPin className="w-3 h-3 text-emerald-400" />
+              <span>Google Maps</span>
+            </button>
+            <button
+              type="button"
               onClick={() => void navigateTabToUrl(win.id, activeTab.id, GMAIL_INBOX_URL)}
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded hover:bg-white/10 whitespace-nowrap shrink-0"
             >
               <Mail className="w-3 h-3 text-red-400" />
               <span>Gmail</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void navigateTabToUrl(win.id, activeTab.id, GMAIL_SIGNUP_URL)}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded hover:bg-white/10 whitespace-nowrap shrink-0"
-            >
-              <UserPlus className="w-3 h-3 text-emerald-400" />
-              <span>Create Gmail</span>
             </button>
             <button
               type="button"
@@ -5249,7 +6021,7 @@ export function WebBrowserWorkspace({
               <Film className="w-3 h-3 text-rose-400" />
               <span>Video Player</span>
             </button>
-            {bookmarks.slice(0, 8).map((bm) => (
+            {bookmarks.slice(0, 7).map((bm) => (
               <button
                 key={bm.id}
                 type="button"
@@ -5277,10 +6049,14 @@ export function WebBrowserWorkspace({
             )}
             <button
               type="button"
-              onClick={() => handleOpenNewTab(win.id, 'bookmarks')}
-              className={`${backgroundPlayingTabs.length > 0 ? '' : 'ml-auto'} text-[11px] opacity-80 hover:underline whitespace-nowrap shrink-0`}
+              onClick={() => {
+                setFocusedWindowId(win.id);
+                setBookmarksModalOpen(true);
+              }}
+              className={`${backgroundPlayingTabs.length > 0 ? '' : 'ml-auto'} inline-flex items-center gap-1 text-[11px] opacity-85 hover:underline whitespace-nowrap shrink-0`}
             >
-              All Bookmarks
+              <Folder className="w-3 h-3" />
+              <span>Bookmark Folders</span>
             </button>
           </div>
         )}
@@ -5448,11 +6224,78 @@ export function WebBrowserWorkspace({
           : 'flex-1 min-h-0 w-full flex flex-col bg-[#0b0d14] overflow-hidden relative'
       }
     >
-      {/* Active Window(s): Always Side-by-Side 50% | 50% in Split Mode */}
+      {/* Split-Screen Windows Quick Control Bar */}
+      {splitWin && (
+        <div className="shrink-0 px-3 py-1.5 border-b border-slate-800 bg-[#121622] text-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 font-bold text-blue-400">
+              <Columns2 className="w-3.5 h-3.5" />
+              <span>Split Windows</span>
+            </span>
+            {(
+              [
+                { id: '50-50', label: '50 / 50' },
+                { id: '65-35', label: '65 / 35' },
+                { id: '35-65', label: '35 / 65' },
+              ] as const
+            ).map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => setSplitRatio(r.id)}
+                className={`px-2 py-0.5 rounded font-semibold ${
+                  splitRatio === r.id ? 'bg-blue-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                }`}
+              >
+                {r.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={handleSwapSplitWindows}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium"
+            >
+              <ArrowLeftRight className="w-3 h-3" />
+              <span>Swap</span>
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => handleApplySplitPreset('browser_video')}
+              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold"
+            >
+              <Film className="w-3 h-3 text-rose-400" />
+              <span>Browser + Video</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleApplySplitPreset('copilot_maps')}
+              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-sky-700/80 hover:bg-sky-600 text-white font-semibold"
+            >
+              <Bot className="w-3 h-3" />
+              <span>Copilot + Maps</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSplitWindowId(null)}
+              className="px-2 py-0.5 rounded border border-slate-700 hover:bg-slate-800 text-slate-300"
+            >
+              Close Split
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Active Window(s): Powerful Resizable Split-Screen Windows */}
       <div
         className={
           splitWin
-            ? 'flex-1 min-h-0 grid grid-cols-2 overflow-hidden'
+            ? splitRatio === '65-35'
+              ? 'flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[1.85fr_1fr] overflow-hidden'
+              : splitRatio === '35-65'
+                ? 'flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[1fr_1.85fr] overflow-hidden'
+                : 'flex-1 min-h-0 grid grid-cols-1 md:grid-cols-2 overflow-hidden'
             : 'flex-1 min-h-0 flex flex-col overflow-hidden'
         }
       >
@@ -5572,6 +6415,70 @@ export function WebBrowserWorkspace({
 
               <button
                 type="button"
+                onClick={() => {
+                  const activeTab =
+                    focusedWin.tabs.find((t) => t.id === focusedWin.activeTabId) ||
+                    focusedWin.tabs[0];
+                  setMenuDrawerOpen(false);
+                  if (activeTab) void navigateTabToUrl(focusedWin.id, activeTab.id, COPILOT_URL);
+                }}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
+              >
+                <Bot className="w-4 h-4 text-sky-400" />
+                <span>Microsoft Copilot</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const activeTab =
+                    focusedWin.tabs.find((t) => t.id === focusedWin.activeTabId) ||
+                    focusedWin.tabs[0];
+                  setMenuDrawerOpen(false);
+                  if (activeTab) void navigateTabToUrl(focusedWin.id, activeTab.id, MAPS_INTERNAL_URL);
+                }}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
+              >
+                <MapPin className="w-4 h-4 text-emerald-400" />
+                <span>Google Maps</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  handleApplySplitPreset('browser_video');
+                  setMenuDrawerOpen(false);
+                }}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
+              >
+                <Film className="w-4 h-4 text-rose-400" />
+                <span>Split: Browser + Video Player</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  handleApplySplitPreset('copilot_maps');
+                  setMenuDrawerOpen(false);
+                }}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
+              >
+                <Columns2 className="w-4 h-4 text-sky-400" />
+                <span>Split: Copilot + Google Maps</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuDrawerOpen(false);
+                  setAiDrawerOpen(true);
+                }}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
+              >
+                <Sparkles className="w-4 h-4 text-violet-400" />
+                <span>M2M Browser AI (Summarize / Translate)</span>
+              </button>
+
+              <div className="my-1 border-t border-slate-800" />
+
+              <button
+                type="button"
                 onClick={() => handleOpenNewTab(focusedWin.id, 'history')}
                 className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
               >
@@ -5580,11 +6487,14 @@ export function WebBrowserWorkspace({
               </button>
               <button
                 type="button"
-                onClick={() => handleOpenNewTab(focusedWin.id, 'bookmarks')}
+                onClick={() => {
+                  setMenuDrawerOpen(false);
+                  setBookmarksModalOpen(true);
+                }}
                 className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
               >
-                <Bookmark className="w-4 h-4 text-slate-400" />
-                <span>Bookmarks</span>
+                <Folder className="w-4 h-4 text-blue-400" />
+                <span>Bookmark Folders &amp; Saved Sites</span>
               </button>
               <button
                 type="button"
@@ -5603,6 +6513,34 @@ export function WebBrowserWorkspace({
                     {downloadsList.length}
                   </span>
                 )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuDrawerOpen(false);
+                  setPermissionsModalOpen(true);
+                  void loadSiteDataForSession(focusedWin.isIncognito);
+                }}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
+              >
+                <span className="flex items-center gap-3">
+                  <Shield className="w-4 h-4 text-emerald-400" />
+                  <span>Permissions, Ad Shield &amp; Sync</span>
+                </span>
+                {blockedTrackerCount > 0 && (
+                  <span className="text-[11px] font-mono text-emerald-400">{blockedTrackerCount}</span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuDrawerOpen(false);
+                  setArchitectureModalOpen(true);
+                }}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
+              >
+                <Cpu className="w-4 h-4 text-sky-400" />
+                <span>Browser Engine &amp; Native Architecture</span>
               </button>
               <button
                 type="button"
@@ -6524,6 +7462,105 @@ export function WebBrowserWorkspace({
           </div>
         </div>
       )}
+
+      {/* M2M BROWSER AI SIDE DRAWER */}
+      {focusedWin && (
+        <BrowserAiDrawer
+          isOpen={aiDrawerOpen}
+          onClose={() => setAiDrawerOpen(false)}
+          pageTitle={
+            (focusedWin.tabs.find((t) => t.id === focusedWin.activeTabId) || focusedWin.tabs[0])
+              ?.title || 'M2M Browser'
+          }
+          pageUrl={
+            (focusedWin.tabs.find((t) => t.id === focusedWin.activeTabId) || focusedWin.tabs[0])
+              ?.url || ''
+          }
+          pageText={(() => {
+            const tab =
+              focusedWin.tabs.find((t) => t.id === focusedWin.activeTabId) ||
+              focusedWin.tabs[0];
+            if (!tab) return '';
+            if (tab.inspected) {
+              return [tab.inspected.description, ...tab.inspected.paragraphs].join('\n\n');
+            }
+            if (tab.searchData?.aiOverview?.summary) {
+              return tab.searchData.aiOverview.summary;
+            }
+            return '';
+          })()}
+          onOpenAuth={onOpenAuth}
+        />
+      )}
+
+      {/* BOOKMARK FOLDERS & SAVED WEBSITES MODAL */}
+      {focusedWin && (
+        <BrowserBookmarksModal
+          isOpen={bookmarksModalOpen}
+          onClose={() => setBookmarksModalOpen(false)}
+          bookmarks={bookmarks.map((b) => ({
+            ...b,
+            folder: b.folder || 'Saved Websites',
+          }))}
+          cloudSynced={Boolean(firebaseUser)}
+          activeTabUrl={
+            (focusedWin.tabs.find((t) => t.id === focusedWin.activeTabId) || focusedWin.tabs[0])
+              ?.url || ''
+          }
+          activeTabTitle={
+            (focusedWin.tabs.find((t) => t.id === focusedWin.activeTabId) || focusedWin.tabs[0])
+              ?.title || ''
+          }
+          onOpenBookmark={(url) => {
+            const tab =
+              focusedWin.tabs.find((t) => t.id === focusedWin.activeTabId) ||
+              focusedWin.tabs[0];
+            if (tab) void navigateTabToUrl(focusedWin.id, tab.id, url);
+          }}
+          onSaveBookmark={(entry) => handleSaveBookmarkWithFolder(entry)}
+          onDeleteBookmark={(id) => handleDeleteBookmarkById(id)}
+        />
+      )}
+
+      {/* WEBSITE PERMISSIONS, AD SHIELD & CLOUD SYNC MODAL */}
+      {focusedWin && (
+        <BrowserPermissionsModal
+          isOpen={permissionsModalOpen}
+          onClose={() => setPermissionsModalOpen(false)}
+          permissions={permissions}
+          onTogglePermission={(key) =>
+            setPermissions((prev) => ({ ...prev, [key]: !prev[key] }))
+          }
+          locationPermState={locationPermState}
+          onRequestBrowserLocation={() => void handleOpenBrowserLocation()}
+          adBlockEnabled={adBlockEnabled}
+          onToggleAdBlock={() => {
+            setAdBlockEnabled((prev) => !prev);
+            void handleToggleSafeBrowsing();
+          }}
+          blockedTrackerCount={blockedTrackerCount}
+          syncHistoryEnabled={syncHistoryEnabled}
+          onToggleSyncHistory={() => setSyncHistoryEnabled((prev) => !prev)}
+          isSignedIn={Boolean(firebaseUser)}
+          isIncognitoFocused={focusedWin.isIncognito}
+          onClearLocalHistory={() => setBrowsingHistory([])}
+          onClearCloudHistory={() => {
+            if (firebaseUser?.uid) {
+              void clearCloudBrowserHistory(firebaseUser.uid).catch(() => {});
+            }
+          }}
+          onClearCookiesAndStorage={() => {
+            void clearSiteDataEntry({ clearCookies: true, clearStorage: true });
+          }}
+          onClearDownloads={() => setDownloadsList([])}
+        />
+      )}
+
+      {/* BROWSER ENGINE & NATIVE ARCHITECTURE MODAL */}
+      <BrowserArchitectureModal
+        isOpen={architectureModalOpen}
+        onClose={() => setArchitectureModalOpen(false)}
+      />
     </div>
   );
 }

@@ -43,7 +43,7 @@ service cloud.firestore {
       return toolId in [
         'chat', 'writing', 'image', 'video', 'music',
         'business', 'excel', 'study', 'translation', 'social', 'voice', 'ultron', 'browser',
-        'pdf', 'm2mtube'
+        'pdf', 'm2mtube', 'studio'
       ];
     }
 
@@ -127,6 +127,125 @@ service cloud.firestore {
       && data.lastPositionSeconds is int && data.lastPositionSeconds >= 0 && data.lastPositionSeconds <= 86400
       && data.watchCount is int && data.watchCount >= 1 && data.watchCount <= 100000
       && data.watchedAt is timestamp
+      && data.createdAt is timestamp;
+    }
+
+    function isValidBrowserUrl(url) {
+      return url is string && url.size() >= 1 && url.size() <= 1000 && url.matches('^(https?://|m2m://).*$');
+    }
+
+    function isValidBrowserBookmark(data, bookmarkId, userId) {
+      return data.keys().hasAll([
+        'id', 'userId', 'title', 'url', 'folder', 'faviconUrl', 'pinned', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'userId', 'title', 'url', 'folder', 'faviconUrl', 'pinned', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id)
+      && data.id == bookmarkId
+      && isValidId(data.userId)
+      && data.userId == userId
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+      && isValidBrowserUrl(data.url)
+      && data.folder is string && data.folder.size() >= 1 && data.folder.size() <= 60
+      && data.faviconUrl is string && data.faviconUrl.size() <= 400
+      && data.pinned is bool
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidBrowserHistoryItem(data, entryId, userId) {
+      return data.keys().hasAll([
+        'id', 'userId', 'title', 'url', 'engine', 'visitedAt', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'userId', 'title', 'url', 'engine', 'visitedAt', 'createdAt'
+      ])
+      && isValidId(data.id)
+      && data.id == entryId
+      && isValidId(data.userId)
+      && data.userId == userId
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+      && isValidBrowserUrl(data.url)
+      && data.engine is string && data.engine.size() <= 40
+      && data.visitedAt is timestamp
+      && data.createdAt is timestamp;
+    }
+
+    function isValidBrowserPreferences(data, prefId, userId) {
+      return data.keys().hasAll([
+        'id', 'userId', 'theme', 'defaultEngine', 'adBlockEnabled',
+        'syncHistoryEnabled', 'safeBrowsingEnabled', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'userId', 'theme', 'defaultEngine', 'adBlockEnabled',
+        'syncHistoryEnabled', 'safeBrowsingEnabled', 'updatedAt'
+      ])
+      && data.id is string && data.id.size() >= 1 && data.id.size() <= 32 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.id == prefId
+      && prefId == 'default'
+      && isValidId(data.userId)
+      && data.userId == userId
+      && data.theme in ['cosmic', 'midnight', 'light']
+      && data.defaultEngine in ['google', 'bing', 'duckduckgo', 'baidu', 'yahoo', 'yandex', 'naver']
+      && data.adBlockEnabled is bool
+      && data.syncHistoryEnabled is bool
+      && data.safeBrowsingEnabled is bool
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidStudioWorkspace(ws) {
+      return ws in [
+        'photo_editor', 'video_editor', 'ai_photo_editor', 'ai_video_creator',
+        'color_grading', 'thumbnail_maker', 'logo_designer', 'social_design',
+        'audio_studio', 'render_export', 'my_projects', 'marketplace'
+      ];
+    }
+
+    function isValidStudioProject(data, projectId, userId) {
+      return data.keys().hasAll([
+        'id', 'userId', 'name', 'activeWorkspace', 'aspectRatio',
+        'canvasWidth', 'canvasHeight', 'durationSec', 'layerCount',
+        'clipCount', 'schemaVersion', 'snapshotJson', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'userId', 'name', 'activeWorkspace', 'aspectRatio',
+        'canvasWidth', 'canvasHeight', 'durationSec', 'layerCount',
+        'clipCount', 'schemaVersion', 'snapshotJson', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id)
+      && data.id == projectId
+      && isValidId(data.userId)
+      && data.userId == userId
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+      && isValidStudioWorkspace(data.activeWorkspace)
+      && data.aspectRatio is string && data.aspectRatio.size() >= 1 && data.aspectRatio.size() <= 20
+      && data.canvasWidth is int && data.canvasWidth >= 64 && data.canvasWidth <= 7680
+      && data.canvasHeight is int && data.canvasHeight >= 64 && data.canvasHeight <= 7680
+      && data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 36000
+      && data.layerCount is int && data.layerCount >= 0 && data.layerCount <= 500
+      && data.clipCount is int && data.clipCount >= 0 && data.clipCount <= 1000
+      && data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 20
+      && data.snapshotJson is string && data.snapshotJson.size() >= 2 && data.snapshotJson.size() <= 180000
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidStudioProjectVersion(data, versionId, projectId, userId) {
+      return data.keys().hasAll([
+        'id', 'projectId', 'userId', 'label', 'snapshotJson', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'projectId', 'userId', 'label', 'snapshotJson', 'createdAt'
+      ])
+      && isValidId(data.id)
+      && data.id == versionId
+      && isValidId(data.projectId)
+      && data.projectId == projectId
+      && isValidId(data.userId)
+      && data.userId == userId
+      && data.label is string && data.label.size() >= 1 && data.label.size() <= 120
+      && data.snapshotJson is string && data.snapshotJson.size() >= 2 && data.snapshotJson.size() <= 180000
       && data.createdAt is timestamp;
     }
 
@@ -445,6 +564,124 @@ service cloud.firestore {
             'durationText', 'lastPositionSeconds', 'watchCount', 'watchedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(videoId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /browserBookmarks/{bookmarkId} {
+        allow get: if isValidId(userId) && isValidId(bookmarkId) && (isOwner(userId) || isAdmin());
+        allow list: if isAdmin() || (isOwner(userId) && existing().userId == request.auth.uid);
+        allow create: if isValidId(userId)
+          && isValidId(bookmarkId)
+          && isOwner(userId)
+          && isValidBrowserBookmark(incoming(), bookmarkId, userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId)
+          && isValidId(bookmarkId)
+          && isOwner(userId)
+          && isValidBrowserBookmark(incoming(), bookmarkId, userId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'url', 'folder', 'faviconUrl', 'pinned', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(bookmarkId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /browserHistory/{entryId} {
+        allow get: if isValidId(userId) && isValidId(entryId) && (isOwner(userId) || isAdmin());
+        allow list: if isAdmin() || (isOwner(userId) && existing().userId == request.auth.uid);
+        allow create: if isValidId(userId)
+          && isValidId(entryId)
+          && isOwner(userId)
+          && isValidBrowserHistoryItem(incoming(), entryId, userId)
+          && incoming().createdAt == request.time
+          && incoming().visitedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId)
+          && isValidId(entryId)
+          && isOwner(userId)
+          && isValidBrowserHistoryItem(incoming(), entryId, userId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().visitedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'url', 'engine', 'visitedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(entryId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /browserPrefs/{prefId} {
+        allow get: if isValidId(userId) && isValidId(prefId) && prefId == 'default' && (isOwner(userId) || isAdmin());
+        allow list: if isAdmin() || (isOwner(userId) && existing().userId == request.auth.uid);
+        allow create: if isValidId(userId)
+          && isValidId(prefId)
+          && prefId == 'default'
+          && isOwner(userId)
+          && isValidBrowserPreferences(incoming(), prefId, userId)
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId)
+          && isValidId(prefId)
+          && prefId == 'default'
+          && isOwner(userId)
+          && isValidBrowserPreferences(incoming(), prefId, userId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'theme', 'defaultEngine', 'adBlockEnabled', 'syncHistoryEnabled', 'safeBrowsingEnabled', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(prefId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /studioProjects/{projectId} {
+        allow get: if isValidId(userId) && isValidId(projectId) && (isOwner(userId) || isAdmin());
+        allow list: if isAdmin() || (isOwner(userId) && existing().userId == request.auth.uid);
+        allow create: if isValidId(userId)
+          && isValidId(projectId)
+          && isOwner(userId)
+          && isValidStudioProject(incoming(), projectId, userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId)
+          && isValidId(projectId)
+          && isOwner(userId)
+          && isValidStudioProject(incoming(), projectId, userId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'activeWorkspace', 'aspectRatio', 'canvasWidth', 'canvasHeight',
+            'durationSec', 'layerCount', 'clipCount', 'schemaVersion', 'snapshotJson', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(projectId) && (isOwner(userId) || isAdmin());
+
+        match /versions/{versionId} {
+          allow get: if isValidId(userId) && isValidId(projectId) && isValidId(versionId) && (
+            isAdmin() ||
+            (isOwner(userId) && get(/databases/$(database)/documents/users/$(userId)/studioProjects/$(projectId)).data.userId == request.auth.uid)
+          );
+          allow list: if isAdmin() || (isOwner(userId) && existing().userId == request.auth.uid);
+          allow create: if isValidId(userId)
+            && isValidId(projectId)
+            && isValidId(versionId)
+            && isOwner(userId)
+            && isValidStudioProjectVersion(incoming(), versionId, projectId, userId)
+            && incoming().createdAt == request.time
+            && exists(/databases/$(database)/documents/users/$(userId)/studioProjects/$(projectId))
+            && get(/databases/$(database)/documents/users/$(userId)/studioProjects/$(projectId)).data.userId == request.auth.uid;
+          allow update: if false;
+          allow delete: if isValidId(userId) && isValidId(projectId) && isValidId(versionId) && (
+            isAdmin() ||
+            (isOwner(userId) && get(/databases/$(database)/documents/users/$(userId)/studioProjects/$(projectId)).data.userId == request.auth.uid)
+          );
+        }
       }
     }
 

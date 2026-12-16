@@ -22,7 +22,10 @@ export interface AiToolDefinition {
     | 'ultron'
     | 'browser'
     | 'pdf'
-    | 'm2mtube';
+    | 'm2mtube'
+    | 'studio'
+    | 'fashion'
+    | 'architecture';
   index: string;
   name: string;
   shortName: string;
@@ -508,15 +511,15 @@ export const AI_TOOLS: AiToolDefinition[] = [
   {
     id: 'browser',
     index: '13',
-    name: 'Web Browser & Video Player',
-    shortName: 'Browser',
+    name: 'M2M Browser · Split-Screen & Player',
+    shortName: 'M2M Browser',
     category: 'creative',
-    categoryLabel: 'Browser & Media',
+    categoryLabel: 'Browser, Maps & Media',
     engineStatus: 'active',
-    engineLabel: 'Tabs, Windows, Incognito & Player Active',
+    engineLabel: 'Chrome-Style Tabs, Maps, Copilot & Split Windows',
     description:
-      'Multi-window, multi-tab web browser with Incognito mode, browsing history, bookmarks, social embeds (Instagram, Facebook, TikTok, YouTube), and an integrated HTML5 video player.',
-    placeholder: 'Enter website URL (instagram.com, facebook.com, tiktok.com) or video link...',
+      'Chrome-inspired multi-window split-screen browser with Incognito mode, Google/Bing/DuckDuckGo search, Microsoft Copilot & 365 apps, interactive Google Maps, AI Page Assistant (Hindi & English), ad-tracker shield, Firebase cloud sync, and an integrated HTML5 video player.',
+    placeholder: 'Search Google, Bing, DuckDuckGo or enter URL (copilot.microsoft.com, maps...)...',
     starterPrompts: [],
     options: [],
   },
@@ -547,6 +550,51 @@ export const AI_TOOLS: AiToolDefinition[] = [
     description:
       'Stream and save YouTube, music, and public media links for offline playback with built-in audio equalizer, background queue, and format selector.',
     placeholder: 'Search YouTube or paste any public video/audio URL...',
+    starterPrompts: [],
+    options: [],
+  },
+  {
+    id: 'studio',
+    index: '16',
+    name: 'M2M Studio · Photo, Video & Design',
+    shortName: 'M2M Studio',
+    category: 'creative',
+    categoryLabel: 'Photo, Video & AI Multimedia',
+    engineStatus: 'active',
+    engineLabel: '12 Workspaces · Konva, NLE & FFmpeg Worker',
+    description:
+      'Complete multimedia creative workstation: multi-layer Photo Editor, multitrack NLE Video Editor, AI Photo/Video tools, 3D LUT Color Grading, Thumbnail & Logo Designer, Audio Studio, 17-category Effects Marketplace & local FFmpeg.wasm Export.',
+    placeholder: 'Open M2M Studio...',
+    starterPrompts: [],
+    options: [],
+  },
+  {
+    id: 'fashion',
+    index: '17',
+    name: 'M2M Fashion Studio',
+    shortName: 'Fashion Studio',
+    category: 'creative',
+    categoryLabel: 'Apparel, Patterns & Atelier',
+    engineStatus: 'active',
+    engineLabel: 'AI Designer · 2D Konva · 3D Turntable · Patterns · EN/HI Academy',
+    description:
+      'Original AI-powered fashion designing suite: Men’s, Women’s & Accessory concepts, 2D Konva studio with trims & fabrics, 360° mannequin inspection, cm/inch Pattern Maker, 13-fabric library & bilingual Fashion Academy.',
+    placeholder: 'Open M2M Fashion Studio...',
+    starterPrompts: [],
+    options: [],
+  },
+  {
+    id: 'architecture',
+    index: '18',
+    name: 'M2M Architecture & Design Studio',
+    shortName: 'Architecture Studio',
+    category: 'creative',
+    categoryLabel: 'Interior, Exterior & Floor Plans',
+    engineStatus: 'active',
+    engineLabel: 'AI Interior/Exterior · Room Redesign · 2D Floor Planner · Materials',
+    description:
+      'Complete architectural visualization & planning suite: AI Interior & Exterior generators, existing room photo redesign with Before/After slider, AI Architect assistant, multi-unit 2D Floor Planner, Furniture & Materials libraries.',
+    placeholder: 'Open M2M Architecture & Design Studio...',
     starterPrompts: [],
     options: [],
   },

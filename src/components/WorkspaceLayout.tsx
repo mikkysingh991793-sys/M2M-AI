@@ -14,10 +14,20 @@ import {
   Search,
   Shield,
   Smartphone,
+  Sparkles,
+  Star,
   Sun,
   X,
 } from 'lucide-react';
-import { AI_TOOLS } from '../data/tools';
+import { AI_TOOLS, type AiToolDefinition } from '../data/tools';
+import {
+  ECOSYSTEM_CATEGORIES,
+  PRODUCT_THEMES,
+  getFavoriteToolIds,
+  getProductTheme,
+  toggleFavoriteToolId,
+  type EcosystemCategoryId,
+} from '../data/designSystem';
 import { useAuth } from '../context/AuthContext';
 import { useBackgroundPlayer } from '../context/BackgroundPlayerContext';
 import { useUltron } from '../context/UltronContext';
@@ -37,6 +47,7 @@ interface WorkspaceLayoutProps {
   pageTitle: string;
   onNavigate: (route: AppRoute) => void;
   onOpenAuth: (mode: 'login' | 'signup') => void;
+  onOpenSearch?: () => void;
   children: React.ReactNode;
 }
 
@@ -45,6 +56,7 @@ export function WorkspaceLayout({
   pageTitle,
   onNavigate,
   onOpenAuth,
+  onOpenSearch,
   children,
 }: WorkspaceLayoutProps) {
   const { firebaseUser, userProfile, isAdmin, isVerified, signOut } = useAuth();
@@ -55,6 +67,10 @@ export function WorkspaceLayout({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [toolFilter, setToolFilter] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | EcosystemCategoryId>('all');
+  const [favoriteIds, setFavoriteIds] = useState<AiToolDefinition['id'][]>(() =>
+    getFavoriteToolIds()
+  );
   const [locationState, setLocationState] = useState<LocationPermissionState>('prompt');
   const [locationBusy, setLocationBusy] = useState(false);
   const [locationNotice, setLocationNotice] = useState<string | null>(null);
@@ -87,7 +103,7 @@ export function WorkspaceLayout({
   useEffect(() => {
     const onFsChange = () => {
       if (!document.fullscreenElement && isFullscreen) {
-        // Keep layout fullscreen even if user pressed browser ESC or leave user toggle intact
+        // Keep user fullscreen layout state intact if browser ESC exited native fullscreen
       }
     };
     document.addEventListener('fullscreenchange', onFsChange);
@@ -109,25 +125,128 @@ export function WorkspaceLayout({
     }
   };
 
-  const filteredTools = useMemo(() => {
+  const handleToggleFavorite = (
+    e: React.MouseEvent,
+    toolId: AiToolDefinition['id']
+  ) => {
+    e.stopPropagation();
+    setFavoriteIds(toggleFavoriteToolId(toolId));
+  };
+
+  const groupedTools = useMemo(() => {
     const q = toolFilter.trim().toLowerCase();
-    if (!q) return AI_TOOLS;
-    return AI_TOOLS.filter(
-      (t) =>
-        t.name.toLowerCase().includes(q) ||
-        t.categoryLabel.toLowerCase().includes(q)
-    );
-  }, [toolFilter]);
+    return ECOSYSTEM_CATEGORIES.filter(
+      (cat) => categoryFilter === 'all' || cat.id === categoryFilter
+    )
+      .map((cat) => {
+        const tools = cat.toolIds
+          .map((id) => AI_TOOLS.find((t) => t.id === id))
+          .filter((t): t is AiToolDefinition => Boolean(t))
+          .filter((t) => {
+            if (!q) return true;
+            return (
+              t.name.toLowerCase().includes(q) ||
+              t.shortName.toLowerCase().includes(q) ||
+              t.categoryLabel.toLowerCase().includes(q)
+            );
+          });
+        return { category: cat, tools };
+      })
+      .filter((group) => group.tools.length > 0);
+  }, [toolFilter, categoryFilter]);
+
+  const favoriteTools = useMemo(
+    () =>
+      favoriteIds
+        .map((id) => AI_TOOLS.find((t) => t.id === id))
+        .filter((t): t is AiToolDefinition => Boolean(t)),
+    [favoriteIds]
+  );
 
   const activeToolId = currentRoute.view === 'tool' ? currentRoute.toolId : null;
+  const activeToolTheme =
+    activeToolId && activeToolId in PRODUCT_THEMES
+      ? getProductTheme(activeToolId as AiToolDefinition['id'])
+      : null;
 
   const quotaPct = userProfile
     ? Math.min(100, Math.round((userProfile.requestsToday / Math.max(1, userProfile.dailyLimit)) * 100))
     : 0;
 
+  const renderToolRow = (tool: AiToolDefinition) => {
+    const active = activeToolId === tool.id;
+    const pTheme = getProductTheme(tool.id);
+    const isFav = favoriteIds.includes(tool.id);
+    const status = toolStatuses[tool.id];
+    const isPlayingBg = tool.id === 'video' && hasPlayableVideo;
+    const isUltronBg = tool.id === 'ultron' && (ultronListening || ultronSpeaking);
+    const statusLabel = isPlayingBg
+      ? 'Playing'
+      : isUltronBg
+        ? ultronSpeaking
+          ? 'Speaking'
+          : 'Listening'
+        : status?.isGenerating
+          ? 'Running'
+          : status?.hasAudio
+            ? 'Audio'
+            : null;
+
+    return (
+      <div
+        key={tool.id}
+        className={`group flex items-center gap-1 rounded-xl transition-colors ${
+          active
+            ? 'bg-[#8055F7]/12 dark:bg-[#8055F7]/20 border border-[#8055F7]/30'
+            : 'hover:bg-[#E8ECF5]/70 dark:hover:bg-[#202B42]/70 border border-transparent'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            setSidebarOpen(false);
+            onNavigate({ view: 'tool', toolId: tool.id });
+          }}
+          className={`flex-1 min-w-0 flex items-center justify-between gap-2 px-2.5 py-2 text-xs font-medium text-left ${
+            active
+              ? 'text-[#6A3EE8] dark:text-white font-semibold'
+              : 'text-[#525E7A] dark:text-[#A4ADC2] group-hover:text-[#101629] dark:group-hover:text-white'
+          }`}
+        >
+          <span className="flex items-center gap-2.5 min-w-0">
+            <span
+              className={`w-6 h-6 rounded-lg ${pTheme.iconBgClass} ${pTheme.iconTextClass} flex items-center justify-center shrink-0`}
+            >
+              <ToolIcon toolId={tool.id} className="w-3.5 h-3.5" />
+            </span>
+            <span className="truncate">{tool.shortName}</span>
+          </span>
+          {statusLabel ? (
+            <span className="text-[10px] font-semibold text-[#8055F7] dark:text-[#16C7DF] shrink-0">
+              {statusLabel}
+            </span>
+          ) : null}
+        </button>
+
+        <button
+          type="button"
+          onClick={(e) => handleToggleFavorite(e, tool.id)}
+          aria-label={isFav ? `Remove ${tool.shortName} from favorites` : `Pin ${tool.shortName} to favorites`}
+          className={`p-1.5 mr-1 rounded-lg transition-opacity shrink-0 ${
+            isFav
+              ? 'text-amber-500 opacity-100'
+              : 'text-[#525E7A] dark:text-[#A4ADC2] opacity-0 group-hover:opacity-100 hover:text-amber-500'
+          }`}
+        >
+          <Star className={`w-3 h-3 ${isFav ? 'fill-amber-500' : ''}`} />
+        </button>
+      </div>
+    );
+  };
+
   const sidebarContent = (
-    <div className="h-full flex flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
-      <div className="h-14 px-4 flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
+    <div className="h-full flex flex-col bg-white dark:bg-[#172038] border-r border-[#101629]/10 dark:border-white/10">
+      <div className="h-14 px-4 flex items-center justify-between border-b border-[#101629]/10 dark:border-white/10">
         <button
           type="button"
           onClick={() => {
@@ -141,33 +260,67 @@ export function WorkspaceLayout({
         <button
           type="button"
           onClick={() => setSidebarOpen(false)}
-          className="lg:hidden p-1.5 rounded-md text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+          className="lg:hidden p-1.5 rounded-lg text-[#525E7A] dark:text-[#A4ADC2] hover:bg-[#E8ECF5] dark:hover:bg-[#202B42]"
           aria-label="Close sidebar"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      {/* Quick Search */}
-      <div className="p-3 border-b border-slate-200 dark:border-slate-800">
+      {/* Search + Category Pills */}
+      <div className="p-3 border-b border-[#101629]/10 dark:border-white/10 space-y-2.5">
         <div className="relative">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-3.5 h-3.5 text-[#525E7A] dark:text-[#A4ADC2] absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={toolFilter}
             onChange={(e) => setToolFilter(e.target.value)}
-            placeholder="Filter AI tools..."
+            placeholder="Filter 18 tools..."
             aria-label="Filter AI tools"
-            className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+            className="w-full pl-8 pr-7 py-1.5 text-xs rounded-xl border border-[#101629]/12 dark:border-white/12 bg-[#F6F8FC] dark:bg-[#101629] text-[#101629] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#8055F7]"
           />
+          {toolFilter && (
+            <button
+              type="button"
+              onClick={() => setToolFilter('')}
+              aria-label="Clear tool filter"
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-[#525E7A] dark:text-[#A4ADC2]"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#F6F8FC] dark:bg-[#101629] border border-[#101629]/8 dark:border-white/8">
+          {(
+            [
+              { id: 'all', label: 'All' },
+              { id: 'intelligence', label: 'AI' },
+              { id: 'media', label: 'Media' },
+              { id: 'design', label: 'Design' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setCategoryFilter(tab.id)}
+              className={`py-1 text-[10px] font-semibold rounded-md transition-colors ${
+                categoryFilter === tab.id
+                  ? 'm2m-gradient-primary text-white'
+                  : 'text-[#525E7A] dark:text-[#A4ADC2] hover:text-[#101629] dark:hover:text-white'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
       </div>
 
       {/* Navigation */}
       <div className="flex-1 overflow-y-auto px-3 py-3 space-y-5">
         <div>
-          <p className="px-2 mb-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            Workspace
+          <p className="px-2 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#525E7A] dark:text-[#A4ADC2]">
+            Platform
           </p>
           <div className="space-y-0.5">
             <button
@@ -176,10 +329,10 @@ export function WorkspaceLayout({
                 setSidebarOpen(false);
                 onNavigate({ view: 'home' });
               }}
-              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-[#525E7A] dark:text-[#A4ADC2] hover:text-[#101629] dark:hover:text-white hover:bg-[#E8ECF5]/70 dark:hover:bg-[#202B42]/70 transition-colors"
             >
               <Home className="w-4 h-4 shrink-0" />
-              <span className="truncate">Home Overview</span>
+              <span className="truncate">Home Ecosystem</span>
             </button>
             <button
               type="button"
@@ -187,10 +340,10 @@ export function WorkspaceLayout({
                 setSidebarOpen(false);
                 onNavigate({ view: 'dashboard' });
               }}
-              className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors ${
+              className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium transition-colors ${
                 currentRoute.view === 'dashboard'
-                  ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold'
-                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  ? 'bg-[#8055F7]/12 dark:bg-[#8055F7]/20 text-[#6A3EE8] dark:text-white font-semibold'
+                  : 'text-[#525E7A] dark:text-[#A4ADC2] hover:text-[#101629] dark:hover:text-white hover:bg-[#E8ECF5]/70 dark:hover:bg-[#202B42]/70'
               }`}
             >
               <LayoutDashboard className="w-4 h-4 shrink-0" />
@@ -202,10 +355,10 @@ export function WorkspaceLayout({
                 setSidebarOpen(false);
                 onNavigate({ view: 'workspace' });
               }}
-              className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors ${
+              className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium transition-colors ${
                 currentRoute.view === 'workspace'
-                  ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold'
-                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  ? 'bg-[#8055F7]/12 dark:bg-[#8055F7]/20 text-[#6A3EE8] dark:text-white font-semibold'
+                  : 'text-[#525E7A] dark:text-[#A4ADC2] hover:text-[#101629] dark:hover:text-white hover:bg-[#E8ECF5]/70 dark:hover:bg-[#202B42]/70'
               }`}
             >
               <Layers className="w-4 h-4 shrink-0" />
@@ -217,14 +370,14 @@ export function WorkspaceLayout({
                 setSidebarOpen(false);
                 onNavigate({ view: 'billing' });
               }}
-              className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors ${
+              className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium transition-colors ${
                 currentRoute.view === 'billing'
-                  ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold'
-                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  ? 'bg-[#8055F7]/12 dark:bg-[#8055F7]/20 text-[#6A3EE8] dark:text-white font-semibold'
+                  : 'text-[#525E7A] dark:text-[#A4ADC2] hover:text-[#101629] dark:hover:text-white hover:bg-[#E8ECF5]/70 dark:hover:bg-[#202B42]/70'
               }`}
             >
               <CreditCard className="w-4 h-4 shrink-0" />
-              <span className="truncate">Plans & Billing</span>
+              <span className="truncate">Plans &amp; Billing</span>
             </button>
             <button
               type="button"
@@ -232,7 +385,7 @@ export function WorkspaceLayout({
                 setSidebarOpen(false);
                 setShareModalOpen(true);
               }}
-              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition-colors"
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-[#0B8294] dark:text-[#16C7DF] hover:bg-[#16C7DF]/10 transition-colors"
             >
               <Smartphone className="w-4 h-4 shrink-0" />
               <span className="truncate">Phone App, APK &amp; Share</span>
@@ -244,10 +397,10 @@ export function WorkspaceLayout({
                   setSidebarOpen(false);
                   onNavigate({ view: 'admin' });
                 }}
-                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors ${
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium transition-colors ${
                   currentRoute.view === 'admin'
-                    ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold'
-                    : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    ? 'bg-[#8055F7]/12 dark:bg-[#8055F7]/20 text-[#6A3EE8] dark:text-white font-semibold'
+                    : 'text-[#525E7A] dark:text-[#A4ADC2] hover:text-[#101629] dark:hover:text-white hover:bg-[#E8ECF5]/70 dark:hover:bg-[#202B42]/70'
                 }`}
               >
                 <Shield className="w-4 h-4 shrink-0" />
@@ -257,75 +410,40 @@ export function WorkspaceLayout({
           </div>
         </div>
 
-        <div>
-          <p className="px-2 mb-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            All {AI_TOOLS.length} AI Tools
-          </p>
-          <div className="space-y-0.5">
-            {filteredTools.map((tool) => {
-              const active = activeToolId === tool.id;
-              const status = toolStatuses[tool.id];
-              const isPlayingBg = tool.id === 'video' && hasPlayableVideo;
-              const isUltronBg = tool.id === 'ultron' && (ultronListening || ultronSpeaking);
-              const statusLabel = isPlayingBg
-                ? 'Playing'
-                : isUltronBg
-                  ? ultronSpeaking
-                    ? 'Speaking'
-                    : 'Listening'
-                  : status?.isGenerating
-                    ? 'Running'
-                    : status?.hasAudio
-                      ? 'Audio'
-                      : null;
-
-              return (
-                <button
-                  key={tool.id}
-                  type="button"
-                  onClick={() => {
-                    setSidebarOpen(false);
-                    onNavigate({ view: 'tool', toolId: tool.id });
-                  }}
-                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors ${
-                    active
-                      ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold'
-                      : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <ToolIcon toolId={tool.id} className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{tool.name}</span>
-                  </span>
-                  {statusLabel ? (
-                    <span className="text-[10px] font-semibold text-blue-700 dark:text-blue-400 shrink-0">
-                      {statusLabel}
-                    </span>
-                  ) : tool.engineStatus === 'integration_pending' ? (
-                    <span className="text-[10px] text-amber-700 dark:text-amber-400 shrink-0">
-                      Setup
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
+        {/* Pinned Favorites when unfiltered */}
+        {!toolFilter && categoryFilter === 'all' && favoriteTools.length > 0 && (
+          <div>
+            <p className="px-2 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+              Pinned Favorites
+            </p>
+            <div className="space-y-0.5">{favoriteTools.map(renderToolRow)}</div>
           </div>
-        </div>
+        )}
+
+        {/* Categorized Ecosystem Tools */}
+        {groupedTools.map(({ category, tools }) => (
+          <div key={category.id}>
+            <p className="px-2 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#525E7A] dark:text-[#A4ADC2]">
+              {category.name}
+            </p>
+            <div className="space-y-0.5">{tools.map(renderToolRow)}</div>
+          </div>
+        ))}
       </div>
 
       {/* Quota + Account Footer */}
-      <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+      <div className="p-3 border-t border-[#101629]/10 dark:border-white/10 space-y-3">
         {userProfile && (
-          <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-            <div className="flex items-center justify-between text-[11px] font-medium text-slate-700 dark:text-slate-300">
+          <div className="p-2.5 rounded-xl bg-[#F6F8FC] dark:bg-[#101629] border border-[#101629]/10 dark:border-white/10">
+            <div className="flex items-center justify-between text-[11px] font-medium text-[#101629] dark:text-white">
               <span className="capitalize">{userProfile.plan} Plan</span>
-              <span className="font-mono tabular-nums">
+              <span className="font-mono tabular-nums text-[#525E7A] dark:text-[#A4ADC2]">
                 {userProfile.requestsToday}/{userProfile.dailyLimit}
               </span>
             </div>
-            <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+            <div className="mt-1.5 h-1.5 w-full rounded-full bg-[#E8ECF5] dark:bg-[#202B42] overflow-hidden">
               <div
-                className="h-full bg-blue-700 dark:bg-blue-500 transition-all"
+                className="h-full m2m-gradient-primary transition-all"
                 style={{ width: `${quotaPct}%` }}
               />
             </div>
@@ -336,7 +454,7 @@ export function WorkspaceLayout({
           <button
             type="button"
             onClick={toggleTheme}
-            className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-[#525E7A] dark:text-[#A4ADC2] hover:bg-[#E8ECF5] dark:hover:bg-[#202B42] hover:text-[#101629] dark:hover:text-white transition-colors"
           >
             {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
             <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
@@ -346,7 +464,7 @@ export function WorkspaceLayout({
             <button
               type="button"
               onClick={() => signOut()}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-red-600 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-[#525E7A] dark:text-[#A4ADC2] hover:text-red-600 dark:hover:text-red-400 hover:bg-[#E8ECF5] dark:hover:bg-[#202B42] transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>Sign out</span>
@@ -355,7 +473,7 @@ export function WorkspaceLayout({
             <button
               type="button"
               onClick={() => onOpenAuth('login')}
-              className="px-3 py-1.5 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 transition-colors"
+              className="px-3 py-1.5 rounded-lg m2m-gradient-primary text-white text-xs font-semibold hover:opacity-95 transition-opacity"
             >
               Sign In
             </button>
@@ -367,10 +485,10 @@ export function WorkspaceLayout({
 
   return (
     <>
-      <div className="h-[100dvh] w-full overflow-hidden flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      <div className="h-[100dvh] w-full overflow-hidden flex bg-[#F6F8FC] dark:bg-[#101629] text-[#101629] dark:text-white">
         {/* Desktop Sidebar (collapses when Full Screen active) */}
         {!isFullscreen && (
-          <aside className="hidden lg:block w-[256px] shrink-0 h-full">
+          <aside className="hidden lg:block w-[264px] shrink-0 h-full">
             {sidebarContent}
           </aside>
         )}
@@ -379,10 +497,10 @@ export function WorkspaceLayout({
         {sidebarOpen && (
           <div className="fixed inset-0 z-50 flex">
             <div
-              className="fixed inset-0 bg-slate-950/50"
+              className="fixed inset-0 bg-[#101629]/60 backdrop-blur-xs"
               onClick={() => setSidebarOpen(false)}
             />
-            <aside className="relative w-72 max-w-[85vw] h-full z-10">
+            <aside className="relative w-72 max-w-[85vw] h-full z-10 shadow-2xl">
               {sidebarContent}
             </aside>
           </div>
@@ -392,10 +510,14 @@ export function WorkspaceLayout({
         <div className="flex-1 min-w-0 min-h-0 flex flex-col">
           {/* Workspace Top Breadcrumb Header */}
           <header
-            className={`shrink-0 z-30 ${
+            className={`relative shrink-0 z-30 ${
               isFullscreen ? 'h-11 px-3 sm:px-4' : 'h-13 px-3 sm:px-5'
-            } border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md flex items-center justify-between gap-3`}
+            } border-b border-[#101629]/10 dark:border-white/10 bg-white/92 dark:bg-[#101629]/92 backdrop-blur-xl flex items-center justify-between gap-3`}
           >
+            {activeToolTheme && (
+              <div className={`absolute inset-x-0 top-0 h-0.5 ${activeToolTheme.accentBarClass}`} />
+            )}
+
             <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
@@ -403,7 +525,7 @@ export function WorkspaceLayout({
                 aria-label="Open workspace navigation"
                 className={`${
                   isFullscreen ? '' : 'lg:hidden '
-                }p-1.5 -ml-1 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800`}
+                }p-1.5 -ml-1 rounded-lg text-[#101629] dark:text-white hover:bg-[#E8ECF5] dark:hover:bg-[#202B42]`}
               >
                 <Menu className="w-5 h-5" />
               </button>
@@ -411,18 +533,31 @@ export function WorkspaceLayout({
                 <button
                   type="button"
                   onClick={() => onNavigate({ view: 'home' })}
-                  className="text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white whitespace-nowrap shrink-0"
+                  className="text-[#525E7A] dark:text-[#A4ADC2] hover:text-[#101629] dark:hover:text-white whitespace-nowrap shrink-0 font-medium"
                 >
                   M2M AI
                 </button>
-                <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                <ChevronRight className="w-3.5 h-3.5 text-[#525E7A] dark:text-[#A4ADC2] shrink-0" />
+                <span className="font-semibold text-[#101629] dark:text-white truncate">
                   {pageTitle}
                 </span>
               </div>
             </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {onOpenSearch && (
+                <button
+                  type="button"
+                  onClick={onOpenSearch}
+                  title="Quick Switch Workspace (Ctrl / Cmd + K)"
+                  aria-label="Quick Switch Workspace"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#101629]/12 dark:border-white/12 bg-white dark:bg-[#172038] text-[#525E7A] dark:text-[#E8ECF5] hover:bg-[#E8ECF5] dark:hover:bg-[#202B42] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Search className="w-3.5 h-3.5 shrink-0 text-[#8055F7] dark:text-[#16C7DF]" />
+                  <span className="hidden xl:inline">Switch Tool</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 disabled={locationBusy}
@@ -439,7 +574,7 @@ export function WorkspaceLayout({
                     ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
                     : locationState === 'denied'
                       ? 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
-                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      : 'border-[#101629]/12 dark:border-white/12 bg-white dark:bg-[#172038] text-[#525E7A] dark:text-[#E8ECF5] hover:bg-[#E8ECF5] dark:hover:bg-[#202B42]'
                 }`}
               >
                 <MapPin className="w-3.5 h-3.5 shrink-0" />
@@ -459,8 +594,8 @@ export function WorkspaceLayout({
                 aria-label={isFullscreen ? 'Exit Full Screen' : 'Expand Full Screen'}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   isFullscreen
-                    ? 'border-blue-600 bg-blue-700 text-white'
-                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    ? 'border-[#8055F7] m2m-gradient-primary text-white'
+                    : 'border-[#101629]/12 dark:border-white/12 bg-white dark:bg-[#172038] text-[#525E7A] dark:text-[#E8ECF5] hover:bg-[#E8ECF5] dark:hover:bg-[#202B42]'
                 }`}
               >
                 {isFullscreen ? (
@@ -477,7 +612,7 @@ export function WorkspaceLayout({
                 type="button"
                 onClick={() => setShareModalOpen(true)}
                 title="Download Phone App, Android APK & Share Publicly"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#16C7DF]/35 bg-[#16C7DF]/10 text-[#0B8294] dark:text-[#7CE8F7] hover:bg-[#16C7DF]/18 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
               >
                 <Smartphone className="w-3.5 h-3.5" />
                 <span className="hidden md:inline">Phone App / APK</span>
@@ -491,7 +626,7 @@ export function WorkspaceLayout({
                 <button
                   type="button"
                   onClick={() => onNavigate({ view: 'dashboard' })}
-                  className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors max-w-[130px] truncate"
+                  className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#101629]/12 dark:border-white/12 bg-white dark:bg-[#172038] hover:bg-[#E8ECF5] dark:hover:bg-[#202B42] transition-colors max-w-[130px] truncate"
                 >
                   {userProfile?.displayName || firebaseUser.email}
                 </button>
@@ -499,7 +634,7 @@ export function WorkspaceLayout({
                 <button
                   type="button"
                   onClick={() => onOpenAuth('login')}
-                  className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
+                  className="px-3 py-1.5 text-xs font-semibold rounded-lg m2m-gradient-primary text-white hover:opacity-95 transition-opacity whitespace-nowrap shrink-0"
                 >
                   Sign In
                 </button>
@@ -509,11 +644,68 @@ export function WorkspaceLayout({
 
           <main
             className={`flex-1 min-w-0 min-h-0 flex flex-col ${
-              isToolRoute ? 'overflow-hidden' : 'overflow-y-auto'
+              isToolRoute ? 'overflow-hidden' : 'overflow-y-auto pb-16 lg:pb-0'
             }`}
           >
             {children}
           </main>
+
+          {/* Compact Mobile Bottom Navigation on Workspace Dashboard / Billing / Admin Routes */}
+          {!isFullscreen && !isToolRoute && (
+            <nav
+              aria-label="Mobile workspace navigation"
+              className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-14 border-t border-[#101629]/10 dark:border-white/10 bg-white/95 dark:bg-[#101629]/95 backdrop-blur-xl grid grid-cols-5 px-1"
+            >
+              <button
+                type="button"
+                onClick={() => onNavigate({ view: 'home' })}
+                className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-[#525E7A] dark:text-[#A4ADC2]"
+              >
+                <Home className="w-4 h-4" />
+                <span>Home</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(true)}
+                className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-[#525E7A] dark:text-[#A4ADC2]"
+              >
+                <Layers className="w-4 h-4" />
+                <span>18 Tools</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate({ view: 'tool', toolId: 'chat' })}
+                className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold text-[#8055F7] dark:text-[#16C7DF]"
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>AI Chat</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate({ view: 'billing' })}
+                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
+                  currentRoute.view === 'billing'
+                    ? 'text-[#8055F7] dark:text-[#16C7DF] font-semibold'
+                    : 'text-[#525E7A] dark:text-[#A4ADC2]'
+                }`}
+              >
+                <CreditCard className="w-4 h-4" />
+                <span>Plans</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate({ view: 'dashboard' })}
+                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
+                  currentRoute.view === 'dashboard'
+                    ? 'text-[#8055F7] dark:text-[#16C7DF] font-semibold'
+                    : 'text-[#525E7A] dark:text-[#A4ADC2]'
+                }`}
+              >
+                <LayoutDashboard className="w-4 h-4" />
+                <span>Dashboard</span>
+              </button>
+            </nav>
+          )}
         </div>
       </div>
 

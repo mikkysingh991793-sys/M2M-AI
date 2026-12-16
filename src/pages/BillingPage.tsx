@@ -1101,12 +1101,15 @@ export function BillingPage({
       {/* Header + Country/Currency + Billing Cycle Controls */}
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
+          <p className="text-xs font-semibold uppercase tracking-wider text-[#8055F7] dark:text-[#16C7DF]">
+            Ecosystem Subscriptions
+          </p>
+          <h1 className="mt-1 text-2xl font-bold text-[#101629] dark:text-white">
             Plans, Global Currencies &amp; Payments
           </h1>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+          <p className="mt-1 text-sm text-[#525E7A] dark:text-[#A4ADC2]">
             Current active plan:{' '}
-            <span className="font-semibold text-slate-900 dark:text-white capitalize">
+            <span className="font-semibold text-[#101629] dark:text-white capitalize">
               {userProfile?.plan || 'Free'}
             </span>{' '}
             <span className="font-mono tabular-nums">
@@ -1116,8 +1119,8 @@ export function BillingPage({
         </div>
 
         <div className="flex flex-wrap items-center gap-3 self-start">
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
-            <Globe className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0" />
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[#101629]/12 dark:border-white/12 bg-white dark:bg-[#172038]">
+            <Globe className="w-4 h-4 text-[#8055F7] dark:text-[#16C7DF] shrink-0" />
             <label htmlFor="billing-country-select" className="sr-only">
               Select Country and Currency
             </label>
@@ -1125,13 +1128,13 @@ export function BillingPage({
               id="billing-country-select"
               value={countryCode}
               onChange={(e) => handleCountryChange(e.target.value)}
-              className="bg-transparent text-xs font-semibold text-slate-900 dark:text-slate-100 focus:outline-none"
+              className="bg-transparent text-xs font-semibold text-[#101629] dark:text-white focus:outline-none"
             >
               {COUNTRY_CURRENCIES.map((c) => (
                 <option
                   key={c.countryCode}
                   value={c.countryCode}
-                  className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                  className="bg-white dark:bg-[#172038] text-[#101629] dark:text-white"
                 >
                   {c.countryName} ({c.currency} {c.symbol.trim()})
                 </option>
@@ -1139,14 +1142,14 @@ export function BillingPage({
             </select>
           </div>
 
-          <div className="flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg">
+          <div className="flex items-center gap-1 p-1 bg-[#E8ECF5] dark:bg-[#172038] border border-[#101629]/10 dark:border-white/10 rounded-xl">
             <button
               type="button"
               onClick={() => setBillingCycle('monthly')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                 billingCycle === 'monthly'
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400'
+                  ? 'm2m-gradient-primary text-white shadow-xs'
+                  : 'text-[#525E7A] dark:text-[#A4ADC2]'
               }`}
             >
               Monthly
@@ -1154,10 +1157,10 @@ export function BillingPage({
             <button
               type="button"
               onClick={() => setBillingCycle('annual')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                 billingCycle === 'annual'
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400'
+                  ? 'm2m-gradient-primary text-white shadow-xs'
+                  : 'text-[#525E7A] dark:text-[#A4ADC2]'
               }`}
             >
               Annual (20% Off)
@@ -1256,16 +1259,16 @@ export function BillingPage({
           return (
             <div
               key={plan.id}
-              className={`p-6 rounded-xl border bg-white dark:bg-slate-900 flex flex-col justify-between transition-colors ${
+              className={`p-6 rounded-2xl border bg-white dark:bg-[#172038] flex flex-col justify-between transition-colors ${
                 isSelectedForUpgrade
-                  ? 'border-blue-600 dark:border-blue-500 ring-1 ring-blue-600/30'
+                  ? 'border-[#8055F7] dark:border-[#8055F7] ring-1 ring-[#8055F7]/30 m2m-glow-subtle'
                   : isCurrent
                     ? 'border-emerald-600/60 dark:border-emerald-500/60'
-                    : 'border-slate-200 dark:border-slate-800'
+                    : 'border-[#101629]/10 dark:border-white/10'
               }`}
             >
               <div>
-                <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <div className="flex items-center justify-between gap-2 text-xs text-[#525E7A] dark:text-[#A4ADC2]">
                   <span>{plan.audience}</span>
                   {isCurrent && (
                     <span className="font-semibold text-emerald-700 dark:text-emerald-400">
@@ -1273,21 +1276,21 @@ export function BillingPage({
                     </span>
                   )}
                 </div>
-                <h2 className="mt-1 text-lg font-bold text-slate-900 dark:text-white">
+                <h2 className="mt-1 text-lg font-bold text-[#101629] dark:text-white">
                   {plan.name}
                 </h2>
                 <div className="mt-3 flex items-baseline gap-1.5">
-                  <span className="font-mono text-3xl font-bold tabular-nums text-slate-900 dark:text-white">
+                  <span className="font-mono text-3xl font-bold tabular-nums text-[#101629] dark:text-white">
                     {formattedMonthly}
                   </span>
-                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                  <span className="text-xs text-[#525E7A] dark:text-[#A4ADC2]">
                     {activeCountry.currency} / month
                   </span>
                 </div>
                 {plan.id !== 'free' && billingCycle === 'annual' && (
                   <div className="mt-1 space-y-0.5">
-                    <p className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                      <span className="line-through mr-1.5 text-slate-400">
+                    <p className="text-xs font-mono tabular-nums text-[#525E7A] dark:text-[#A4ADC2]">
+                      <span className="line-through mr-1.5 opacity-70">
                         {formatCurrencyAmount(pricing.regularAnnualTotal, countryCode)}
                       </span>
                       <span>
@@ -1302,13 +1305,13 @@ export function BillingPage({
                   </div>
                 )}
 
-                <ul className="mt-5 space-y-2 border-t border-slate-100 dark:border-slate-800 pt-4">
+                <ul className="mt-5 space-y-2 border-t border-[#101629]/8 dark:border-white/8 pt-4">
                   {plan.specs.map((spec) => (
                     <li
                       key={spec}
-                      className="flex items-start gap-2 text-xs sm:text-sm text-slate-600 dark:text-slate-300"
+                      className="flex items-start gap-2 text-xs sm:text-sm text-[#101629]/85 dark:text-[#E8ECF5]"
                     >
-                      <Check className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0 mt-0.5" />
+                      <Check className="w-4 h-4 text-[#8055F7] dark:text-[#16C7DF] shrink-0 mt-0.5" />
                       <span>{spec}</span>
                     </li>
                   ))}

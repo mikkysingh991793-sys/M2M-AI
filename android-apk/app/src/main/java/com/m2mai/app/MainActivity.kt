@@ -35,7 +35,7 @@ class MainActivity : Activity() {
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private val runtimePermissionCode = 4001
     private val fileChooserCode = 4002
-    private val liveAppUrl = "https://ais-pre-7zzocm5h26lfsvbgkjri6x-808479319165.asia-southeast1.run.app"
+    private val liveAppUrl = "https://m2m-ai.ai.studio"
 
     private fun requiredAndroidPermissions(): Array<String> {
         val perms = mutableListOf(

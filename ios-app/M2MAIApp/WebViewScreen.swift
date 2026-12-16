@@ -2,7 +2,7 @@ import SwiftUI
 import WebKit
 
 private let m2mLiveAppURL = URL(
-    string: "https://ais-pre-7zzocm5h26lfsvbgkjri6x-808479319165.asia-southeast1.run.app"
+    string: "https://m2m-ai.ai.studio"
 )!
 
 struct ContentView: View {

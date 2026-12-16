@@ -1,5 +1,8 @@
+import { useId } from 'react';
 import {
   Briefcase,
+  Building2,
+  Clapperboard,
   Cpu,
   FileSpreadsheet,
   FileText,
@@ -14,38 +17,65 @@ import {
   PenTool,
   PlaySquare,
   Share2,
+  Shirt,
 } from 'lucide-react';
 import type { AiToolDefinition } from '../data/tools';
 
-export function BrandMark({ compact = false }: { compact?: boolean }) {
+export function BrandMark({
+  compact = false,
+  showTagline = false,
+}: {
+  compact?: boolean;
+  showTagline?: boolean;
+}) {
+  const gradId = useId();
+
   return (
     <span className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0">
       <svg
-        width="28"
-        height="28"
-        viewBox="0 0 28 28"
+        width="30"
+        height="30"
+        viewBox="0 0 32 32"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
         aria-hidden="true"
         className="shrink-0"
       >
+        <defs>
+          <linearGradient id={gradId} x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#101629" />
+            <stop offset="55%" stopColor="#8055F7" />
+            <stop offset="100%" stopColor="#16C7DF" />
+          </linearGradient>
+        </defs>
+        <rect width="32" height="32" rx="8" fill={`url(#${gradId})`} />
         <rect
-          width="28"
-          height="28"
-          rx="7"
-          className="fill-slate-900 dark:fill-blue-600"
+          x="0.75"
+          y="0.75"
+          width="30.5"
+          height="30.5"
+          rx="7.25"
+          stroke="rgba(255,255,255,0.22)"
+          strokeWidth="1.5"
         />
         <path
-          d="M7 19.5V8.5L11.5 14L14 10.8L16.5 14L21 8.5V19.5"
-          stroke="white"
-          strokeWidth="2.1"
+          d="M8.5 21.5V10.5L13.25 16.5L16 12.75L18.75 16.5L23.5 10.5V21.5"
+          stroke="#FFFFFF"
+          strokeWidth="2.2"
           strokeLinecap="round"
           strokeLinejoin="round"
         />
       </svg>
       {!compact && (
-        <span className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100">
-          M2M AI
+        <span className="inline-flex flex-col leading-none">
+          <span className="font-display text-lg font-bold tracking-tight text-[#101629] dark:text-white">
+            M2M <span className="m2m-gradient-text">AI</span>
+          </span>
+          {showTagline && (
+            <span className="text-[10px] font-medium tracking-wide text-[#525E7A] dark:text-[#A4ADC2] mt-0.5">
+              Everything in One Platform.
+            </span>
+          )}
         </span>
       )}
     </span>
@@ -90,5 +120,11 @@ export function ToolIcon({
       return <FileText className={className} />;
     case 'm2mtube':
       return <PlaySquare className={className} />;
+    case 'studio':
+      return <Clapperboard className={className} />;
+    case 'fashion':
+      return <Shirt className={className} />;
+    case 'architecture':
+      return <Building2 className={className} />;
   }
 }

@@ -1,12 +1,12 @@
 # M2M AI — Standalone iOS App Project (iPhone & iPad)
 
 - **Bundle ID**: `com.m2mai.app`
-- **Live Cloud URL**: `https://ais-pre-7zzocm5h26lfsvbgkjri6x-808479319165.asia-southeast1.run.app`
+- **Live Cloud URL**: `https://m2m-ai.ai.studio`
 
 This folder is placed directly in the **Code** section (`ios-app/`) so you can build or download the standalone Swift/SwiftUI iOS wrapper cleanly.
 
 ## Option 1: Instant iPhone / iPad Testing (Zero Build Required)
-1. Open `https://ais-pre-7zzocm5h26lfsvbgkjri6x-808479319165.asia-southeast1.run.app` in **Safari** on your iPhone or iPad.
+1. Open `https://m2m-ai.ai.studio` in **Safari** on your iPhone or iPad.
 2. Tap the **Share** button (square with arrow pointing up) -> **Add to Home Screen**.
 3. Open **M2M AI** from your Home Screen — it runs full-screen without Safari toolbars.
 

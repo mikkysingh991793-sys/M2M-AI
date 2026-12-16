@@ -23,6 +23,7 @@ interface BrowserProxySession {
   cookies: Map<string, StoredCookie>;
   originStorage: Map<string, Record<string, string>>;
   sessionStorageMap: Map<string, Record<string, string>>;
+  blockedTrackerCount: number;
   createdAt: number;
   lastUsedAt: number;
 }
@@ -97,6 +98,7 @@ export function createBrowserProxySession(
     cookies: new Map(),
     originStorage: new Map(),
     sessionStorageMap: new Map(),
+    blockedTrackerCount: 0,
     createdAt: now,
     lastUsedAt: now,
   });
@@ -162,6 +164,7 @@ export function getBrowserProxySessionData(
   isIncognito: boolean;
   uaMode: BrowserUserAgentMode;
   safeMode: boolean;
+  blockedTrackerCount: number;
   cookies: SessionCookieSummary[];
   storage: SessionStorageOriginSummary[];
 } | null {
@@ -216,6 +219,7 @@ export function getBrowserProxySessionData(
     isIncognito: sess.isIncognito,
     uaMode: sess.uaMode,
     safeMode: sess.safeMode,
+    blockedTrackerCount: sess.blockedTrackerCount,
     cookies,
     storage,
   };
@@ -1622,6 +1626,14 @@ const SAFE_BROWSING_TRACKER_PATTERNS = [
   'amazon-adsystem.com',
   'pubmatic.com',
   'rubiconproject.com',
+  'ads.twitter.com',
+  'analytics.tiktok.com',
+  'doubleverify.com',
+  'moatads.com',
+  'quantserve.com',
+  'adnxs.com',
+  'chartbeat.com',
+  'newrelic.com',
 ];
 
 function isTrackerUrlForSafeMode(rawUrl: string): boolean {
@@ -1639,6 +1651,7 @@ function rewriteHtmlDocument(params: {
   localStorageData: Record<string, string>;
   sessionStorageData: Record<string, string>;
   sessionRefreshed?: { sessionId: string; sig: string } | null;
+  onTrackerBlocked?: (count: number) => void;
 }): string {
   const {
     finalUrl,
@@ -1649,21 +1662,49 @@ function rewriteHtmlDocument(params: {
     localStorageData,
     sessionStorageData,
     sessionRefreshed,
+    onTrackerBlocked,
   } = params;
   let out = params.html;
 
-  // Fast & Safe Browsing: strip known ad/tracker external scripts to speed up loading and protect privacy
+  // Fast & Safe Browsing: strip known ad/tracker external scripts, iframes, and beacons
   if (safeMode) {
+    let blockedHere = 0;
     out = out.replace(
       /<script\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>[\s\S]*?<\/script>/gi,
       (full, dq, sq, bare) => {
         const src = dq ?? sq ?? bare ?? '';
         if (src && isTrackerUrlForSafeMode(src)) {
+          blockedHere += 1;
           return '';
         }
         return full;
       }
     );
+    out = out.replace(
+      /<iframe\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>[\s\S]*?<\/iframe>/gi,
+      (full, dq, sq, bare) => {
+        const src = dq ?? sq ?? bare ?? '';
+        if (src && isTrackerUrlForSafeMode(src)) {
+          blockedHere += 1;
+          return '';
+        }
+        return full;
+      }
+    );
+    out = out.replace(
+      /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>/gi,
+      (full, dq, sq, bare) => {
+        const src = dq ?? sq ?? bare ?? '';
+        if (src && isTrackerUrlForSafeMode(src)) {
+          blockedHere += 1;
+          return '';
+        }
+        return full;
+      }
+    );
+    if (blockedHere > 0 && onTrackerBlocked) {
+      onTrackerBlocked(blockedHere);
+    }
   }
 
   // Remove frame-blocking meta tags, existing <base> tags, and blocking crossorigin/integrity attrs on proxied scripts/links
@@ -2231,7 +2272,11 @@ export async function handleBrowserProxyRequest(req: Request, res: Response): Pr
       localStorageData,
       sessionStorageData,
       sessionRefreshed: autoRecoveredSession,
+      onTrackerBlocked: (count) => {
+        sess.blockedTrackerCount += count;
+      },
     });
+    res.setHeader('X-M2M-Blocked-Count', String(sess.blockedTrackerCount));
     res.status(upstreamRes.status).send(rewrittenHtml);
     return;
   }

@@ -21,6 +21,7 @@ export const VALID_TOOL_IDS = [
   'browser',
   'pdf',
   'm2mtube',
+  'studio',
 ] as const;
 
 export type ToolId = (typeof VALID_TOOL_IDS)[number];
@@ -465,4 +466,179 @@ export function validateTranscribeRequest(body: unknown):
     mode,
   };
 }
+
+export const STUDIO_AI_ACTIONS = [
+  'photo_enhance',
+  'bg_remove',
+  'object_remove',
+  'image_gen',
+  'image_edit',
+  'thumbnail',
+  'captions',
+  'subtitles',
+  'translate_subtitles',
+  'script',
+  'editing_suggestions',
+  'voiceover_tts',
+  'transcribe_audio',
+  'ai_video',
+] as const;
+
+export type StudioAiAction = (typeof STUDIO_AI_ACTIONS)[number];
+
+export interface ValidatedStudioAiRequest {
+  action: StudioAiAction;
+  prompt: string;
+  aspectRatio: string;
+  style: string;
+  targetLanguage: string;
+  voiceName: VoiceName;
+  videoEngine: 'auto' | 'free_motion' | 'gemini_omni';
+  videoDuration: string;
+  videoResolution: string;
+  imageBase64?: string;
+  imageMimeType?: string;
+  audioBase64?: string;
+  audioMimeType?: string;
+  maskHint?: string;
+  projectSummary?: string;
+}
+
+export function validateStudioAiRequest(
+  body: unknown
+): { ok: true; data: ValidatedStudioAiRequest } | { ok: false; error: string } {
+  if (!isPlainObject(body)) {
+    return { ok: false, error: 'Request body must be a JSON object.' };
+  }
+
+  const rawAction = typeof body.action === 'string' ? body.action.trim() : '';
+  if (!STUDIO_AI_ACTIONS.includes(rawAction as StudioAiAction)) {
+    return { ok: false, error: 'Unsupported M2M Studio AI action.' };
+  }
+  const action = rawAction as StudioAiAction;
+
+  const rawPrompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+  if (rawPrompt.length > 4000) {
+    return { ok: false, error: 'Prompt exceeds 4,000 characters.' };
+  }
+
+  let imageBase64: string | undefined;
+  let imageMimeType: string | undefined;
+  if (typeof body.imageBase64 === 'string' && body.imageBase64.trim().length > 0) {
+    const cleanImg = body.imageBase64.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+    if (cleanImg.length > 12_000_000 || !/^[A-Za-z0-9+/=]+$/.test(cleanImg)) {
+      return { ok: false, error: 'Image attachment exceeds 9 MB limit or has invalid encoding.' };
+    }
+    const rawMime =
+      typeof body.imageMimeType === 'string'
+        ? body.imageMimeType.trim().toLowerCase()
+        : 'image/png';
+    if (!['image/png', 'image/jpeg', 'image/jpg', 'image/webp'].includes(rawMime)) {
+      return { ok: false, error: `Unsupported studio image MIME type: ${rawMime}` };
+    }
+    imageBase64 = cleanImg;
+    imageMimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+  }
+
+  let audioBase64: string | undefined;
+  let audioMimeType: string | undefined;
+  if (typeof body.audioBase64 === 'string' && body.audioBase64.trim().length > 0) {
+    const cleanAud = body.audioBase64.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+    if (cleanAud.length > 20_000_000 || !/^[A-Za-z0-9+/=]+$/.test(cleanAud)) {
+      return { ok: false, error: 'Audio attachment exceeds 15 MB limit or has invalid encoding.' };
+    }
+    const rawMime =
+      typeof body.audioMimeType === 'string'
+        ? body.audioMimeType.split(';')[0].trim().toLowerCase()
+        : 'audio/webm';
+    const normalizedMime =
+      rawMime === 'audio/mpeg'
+        ? 'audio/mp3'
+        : rawMime === 'video/webm'
+          ? 'audio/webm'
+          : rawMime === 'audio/x-wav' || rawMime === 'audio/wave'
+            ? 'audio/wav'
+            : rawMime;
+    if (!ALLOWED_AUDIO_MIME_TYPES.has(normalizedMime)) {
+      return { ok: false, error: `Unsupported studio audio MIME type: ${normalizedMime}` };
+    }
+    audioBase64 = cleanAud;
+    audioMimeType = normalizedMime;
+  }
+
+  if (
+    !rawPrompt &&
+    !imageBase64 &&
+    !audioBase64 &&
+    action !== 'editing_suggestions'
+  ) {
+    return { ok: false, error: 'Please provide instructions or media input for this AI action.' };
+  }
+
+  const aspectRatio =
+    typeof body.aspectRatio === 'string' &&
+    ['16:9', '9:16', '1:1', '4:3', '3:4'].includes(body.aspectRatio.trim())
+      ? body.aspectRatio.trim()
+      : '16:9';
+
+  const style =
+    typeof body.style === 'string' && body.style.trim()
+      ? body.style.trim().slice(0, 80)
+      : 'Photorealistic Cinema';
+
+  const targetLanguage =
+    typeof body.targetLanguage === 'string' && body.targetLanguage.trim()
+      ? body.targetLanguage.trim().slice(0, 50)
+      : 'Hindi';
+
+  let voiceName: VoiceName = 'Kore';
+  if (typeof body.voiceName === 'string' && VALID_VOICE_NAMES.includes(body.voiceName as VoiceName)) {
+    voiceName = body.voiceName as VoiceName;
+  }
+
+  const videoEngine =
+    body.videoEngine === 'free_motion' || body.videoEngine === 'gemini_omni' || body.videoEngine === 'auto'
+      ? body.videoEngine
+      : 'auto';
+
+  const videoDuration =
+    typeof body.videoDuration === 'string' ? body.videoDuration.trim().slice(0, 12) : '10s';
+
+  const videoResolution =
+    body.videoResolution === '1080p' || body.videoResolution === '360p'
+      ? body.videoResolution
+      : '720p';
+
+  const maskHint =
+    typeof body.maskHint === 'string' && body.maskHint.trim()
+      ? body.maskHint.trim().slice(0, 500)
+      : undefined;
+
+  const projectSummary =
+    typeof body.projectSummary === 'string' && body.projectSummary.trim()
+      ? body.projectSummary.trim().slice(0, 1500)
+      : undefined;
+
+  return {
+    ok: true,
+    data: {
+      action,
+      prompt: rawPrompt || 'Enhance composition cleanly',
+      aspectRatio,
+      style,
+      targetLanguage,
+      voiceName,
+      videoEngine,
+      videoDuration,
+      videoResolution,
+      imageBase64,
+      imageMimeType,
+      audioBase64,
+      audioMimeType,
+      maskHint,
+      projectSummary,
+    },
+  };
+}
+
 

@@ -119,31 +119,31 @@ export function AuthModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#101629]/70 backdrop-blur-sm p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
     >
-      <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 sm:p-8 shadow-xl relative my-auto">
+      <div className="w-full max-w-md bg-white dark:bg-[#172038] border border-[#101629]/12 dark:border-white/14 rounded-2xl p-6 sm:p-8 shadow-2xl relative my-auto">
         <button
           type="button"
           onClick={onClose}
           aria-label="Close sign in dialog"
-          className="absolute top-4 right-4 p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          className="absolute top-4 right-4 p-2 rounded-lg text-[#525E7A] hover:text-[#101629] dark:text-[#A4ADC2] dark:hover:text-white hover:bg-[#E8ECF5] dark:hover:bg-[#202B42] transition-colors"
         >
           <X className="w-4 h-4" />
         </button>
 
         <div className="mb-6">
-          <BrandMark />
+          <BrandMark showTagline />
           <h2
             id="auth-modal-title"
-            className="mt-4 text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100"
+            className="mt-4 text-2xl font-bold tracking-tight text-[#101629] dark:text-white"
           >
             {mode === 'login' ? 'Sign in to M2M AI' : 'Create your M2M AI account'}
           </h2>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Save your conversation history, track usage, and unlock AI workspaces.
+          <p className="mt-1 text-sm text-[#525E7A] dark:text-[#A4ADC2]">
+            Save your conversation history, track usage, and unlock all 18 workspaces.
           </p>
         </div>
 
@@ -151,7 +151,7 @@ export function AuthModal({
           type="button"
           onClick={handleGoogle}
           disabled={loading}
-          className="w-full flex items-center justify-center gap-3 px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-700/70 transition-colors disabled:opacity-60"
+          className="w-full flex items-center justify-center gap-3 px-4 py-2.5 rounded-xl border border-[#101629]/15 dark:border-white/15 bg-[#F6F8FC] dark:bg-[#202B42] text-[#101629] dark:text-white text-sm font-semibold hover:bg-[#E8ECF5] dark:hover:bg-[#202B42]/80 transition-colors disabled:opacity-60"
         >
           <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
             <path
@@ -179,29 +179,29 @@ export function AuthModal({
             type="button"
             onClick={handleGoogleRedirect}
             disabled={loading}
-            className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-50"
+            className="text-[11px] font-medium text-[#8055F7] dark:text-[#16C7DF] hover:underline disabled:opacity-50"
           >
             Popup blocked on mobile or browser? Use Redirect Sign-In
           </button>
         </div>
 
         <div className="my-5 flex items-center gap-3">
-          <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
-          <span className="text-xs text-slate-500 dark:text-slate-400">or with email</span>
-          <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
+          <div className="h-px flex-1 bg-[#101629]/10 dark:bg-white/10" />
+          <span className="text-xs text-[#525E7A] dark:text-[#A4ADC2]">or with email</span>
+          <div className="h-px flex-1 bg-[#101629]/10 dark:bg-white/10" />
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg mb-4">
+        <div className="flex items-center gap-1 p-1 bg-[#E8ECF5] dark:bg-[#101629] rounded-xl mb-4">
           <button
             type="button"
             onClick={() => {
               setMode('login');
               setError(null);
             }}
-            className={`flex-1 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+            className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
               mode === 'login'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400'
+                ? 'bg-white dark:bg-[#202B42] text-[#101629] dark:text-white shadow-xs'
+                : 'text-[#525E7A] dark:text-[#A4ADC2]'
             }`}
           >
             Login
@@ -212,10 +212,10 @@ export function AuthModal({
               setMode('signup');
               setError(null);
             }}
-            className={`flex-1 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+            className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
               mode === 'signup'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400'
+                ? 'bg-white dark:bg-[#202B42] text-[#101629] dark:text-white shadow-xs'
+                : 'text-[#525E7A] dark:text-[#A4ADC2]'
             }`}
           >
             Sign Up
@@ -225,7 +225,7 @@ export function AuthModal({
         <form onSubmit={handleEmailSubmit} className="space-y-3.5">
           {mode === 'signup' && (
             <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              <label className="block text-xs font-medium text-[#525E7A] dark:text-[#A4ADC2] mb-1">
                 Full Name
               </label>
               <input
@@ -234,13 +234,13 @@ export function AuthModal({
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Rahul Sharma"
                 maxLength={120}
-                className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#101629]/12 dark:border-white/12 bg-[#F6F8FC] dark:bg-[#101629] text-[#101629] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#8055F7]"
               />
             </div>
           )}
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+            <label className="block text-xs font-medium text-[#525E7A] dark:text-[#A4ADC2] mb-1">
               Email Address
             </label>
             <input
@@ -250,12 +250,12 @@ export function AuthModal({
               placeholder="you@example.com"
               required
               maxLength={200}
-              className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#101629]/12 dark:border-white/12 bg-[#F6F8FC] dark:bg-[#101629] text-[#101629] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#8055F7]"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+            <label className="block text-xs font-medium text-[#525E7A] dark:text-[#A4ADC2] mb-1">
               Password
             </label>
             <input
@@ -265,19 +265,19 @@ export function AuthModal({
               placeholder="At least 8 characters"
               required
               minLength={6}
-              className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#101629]/12 dark:border-white/12 bg-[#F6F8FC] dark:bg-[#101629] text-[#101629] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#8055F7]"
             />
           </div>
 
           {error && (
-            <div className="flex items-start gap-2 p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+            <div className="flex items-start gap-2 p-3 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
           )}
 
           {notice && (
-            <div className="flex items-start gap-2 p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-700 dark:text-emerald-300">
+            <div className="flex items-start gap-2 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-700 dark:text-emerald-300">
               <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{notice}</span>
             </div>
@@ -286,7 +286,7 @@ export function AuthModal({
           <button
             type="submit"
             disabled={loading}
-            className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold transition-colors disabled:opacity-60"
+            className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl m2m-gradient-primary text-white text-sm font-semibold hover:opacity-95 transition-opacity disabled:opacity-60 shadow-sm"
           >
             {loading && <Loader2 className="w-4 h-4 animate-spin" />}
             <span>{mode === 'login' ? 'Sign In' : 'Create Account'}</span>

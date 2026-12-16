@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { AI_TOOLS, type AiToolDefinition } from '../data/tools';
+import { PRODUCT_THEMES, getProductTheme } from '../data/designSystem';
 import { useAuth } from '../context/AuthContext';
 import {
   appendMessageToConversation,
@@ -35,15 +36,6 @@ import {
 } from '../lib/firestoreService';
 import { MarkdownMessage } from '../components/MarkdownMessage';
 import { ToolIcon } from '../components/BrandMark';
-import { VoiceAssistantWorkspace } from '../components/VoiceAssistantWorkspace';
-import { MusicStudioWorkspace } from '../components/MusicStudioWorkspace';
-import { StudyVisualPanel } from '../components/StudyVisualPanel';
-import { YouTubeVideoPlayerPanel } from '../components/YouTubeVideoPlayerPanel';
-import { ImageStudioPanel } from '../components/ImageStudioPanel';
-import { UltronAssistantWorkspace } from '../components/UltronAssistantWorkspace';
-import { WebBrowserWorkspace } from '../components/WebBrowserWorkspace';
-import { AiPdfStudioWorkspace } from '../components/AiPdfStudioWorkspace';
-import { M2MtubeWorkspace } from '../components/M2MtubeWorkspace';
 import {
   AttachmentPreviewBar,
   MultimodalActionBar,
@@ -61,7 +53,55 @@ import {
   extractRateLimitWaitSeconds,
 } from '../lib/aiRetryHelper';
 import type { AppRoute } from '../components/Navbar';
-import { AiVideoGeneratorPanel } from '../components/AiVideoGeneratorPanel';
+
+const VoiceAssistantWorkspace = lazy(() =>
+  import('../components/VoiceAssistantWorkspace').then((m) => ({ default: m.VoiceAssistantWorkspace }))
+);
+const MusicStudioWorkspace = lazy(() =>
+  import('../components/MusicStudioWorkspace').then((m) => ({ default: m.MusicStudioWorkspace }))
+);
+const StudyVisualPanel = lazy(() =>
+  import('../components/StudyVisualPanel').then((m) => ({ default: m.StudyVisualPanel }))
+);
+const YouTubeVideoPlayerPanel = lazy(() =>
+  import('../components/YouTubeVideoPlayerPanel').then((m) => ({ default: m.YouTubeVideoPlayerPanel }))
+);
+const ImageStudioPanel = lazy(() =>
+  import('../components/ImageStudioPanel').then((m) => ({ default: m.ImageStudioPanel }))
+);
+const UltronAssistantWorkspace = lazy(() =>
+  import('../components/UltronAssistantWorkspace').then((m) => ({ default: m.UltronAssistantWorkspace }))
+);
+const WebBrowserWorkspace = lazy(() =>
+  import('../components/WebBrowserWorkspace').then((m) => ({ default: m.WebBrowserWorkspace }))
+);
+const AiPdfStudioWorkspace = lazy(() =>
+  import('../components/AiPdfStudioWorkspace').then((m) => ({ default: m.AiPdfStudioWorkspace }))
+);
+const M2MtubeWorkspace = lazy(() =>
+  import('../components/M2MtubeWorkspace').then((m) => ({ default: m.M2MtubeWorkspace }))
+);
+const M2MStudioWorkspace = lazy(() =>
+  import('../components/studio/M2MStudioWorkspace').then((m) => ({ default: m.M2MStudioWorkspace }))
+);
+const FashionStudioWorkspace = lazy(() =>
+  import('../components/fashion/FashionStudioWorkspace').then((m) => ({ default: m.FashionStudioWorkspace }))
+);
+const ArchitectureStudioWorkspace = lazy(() =>
+  import('../components/architecture/ArchitectureStudioWorkspace').then((m) => ({ default: m.ArchitectureStudioWorkspace }))
+);
+const AiVideoGeneratorPanel = lazy(() =>
+  import('../components/AiVideoGeneratorPanel').then((m) => ({ default: m.AiVideoGeneratorPanel }))
+);
+
+function StudioChunkFallback({ label }: { label: string }) {
+  return (
+    <div className="flex-1 min-h-[260px] flex flex-col items-center justify-center gap-3 p-8 text-slate-600 dark:text-[#A4ADC2]">
+      <Loader2 className="w-6 h-6 animate-spin text-[#8055F7] dark:text-[#16C7DF]" />
+      <p className="text-sm font-medium">Opening {label}...</p>
+    </div>
+  );
+}
 
 interface ToolWorkspacePageProps {
   toolId: string;
@@ -1347,7 +1387,10 @@ export function ToolWorkspacePage({
     tool.id !== 'video' &&
     tool.id !== 'music' &&
     tool.id !== 'pdf' &&
-    tool.id !== 'm2mtube'
+    tool.id !== 'm2mtube' &&
+    tool.id !== 'studio' &&
+    tool.id !== 'fashion' &&
+    tool.id !== 'architecture'
   ) {
     return (
       <div className="max-w-2xl mx-auto px-4 py-16">
@@ -1418,21 +1461,32 @@ export function ToolWorkspacePage({
     );
   }
 
+  const toolAccent =
+    tool.id in PRODUCT_THEMES
+      ? getProductTheme(tool.id as AiToolDefinition['id'])
+      : null;
+
   return (
     <div className="flex-1 h-full min-h-0 w-full flex flex-col lg:flex-row overflow-hidden">
       {/* Main Interactive Tool Column */}
       <div className="flex-1 min-w-0 min-h-0 flex flex-col">
         {/* Tool Header & Options Bar */}
-        <div className="px-3 sm:px-5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+        <div className="px-3 sm:px-5 py-2.5 border-b border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#172038] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0 flex-1 sm:flex-initial">
-            <span className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 flex items-center justify-center shrink-0">
+            <span
+              className={`w-8 h-8 rounded-xl ${
+                toolAccent
+                  ? `${toolAccent.iconBgClass} ${toolAccent.iconTextClass}`
+                  : 'bg-[#E8ECF5] dark:bg-[#202B42] text-[#101629] dark:text-white'
+              } flex items-center justify-center shrink-0`}
+            >
               <ToolIcon toolId={tool.id} className="w-4 h-4" />
             </span>
             <div className="min-w-0">
-              <h1 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
+              <h1 className="text-sm sm:text-base font-bold text-[#101629] dark:text-white truncate">
                 {tool.name}
               </h1>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              <p className="text-[11px] text-[#525E7A] dark:text-[#A4ADC2] truncate">
                 {tool.categoryLabel} · {tool.engineLabel}
               </p>
             </div>
@@ -1573,15 +1627,18 @@ export function ToolWorkspacePage({
                   tool.id !== 'browser' &&
                   tool.id !== 'music' &&
                   tool.id !== 'pdf' &&
-                  tool.id !== 'm2mtube' && (
-                  <div className="flex items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
+                  tool.id !== 'm2mtube' &&
+                  tool.id !== 'studio' &&
+                  tool.id !== 'fashion' &&
+                  tool.id !== 'architecture' && (
+                  <div className="flex items-center gap-0.5 p-0.5 bg-[#E8ECF5] dark:bg-[#101629] rounded-lg border border-[#101629]/10 dark:border-white/10">
                     <button
                       type="button"
                       onClick={() => setResearchMode('standard')}
                       className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
                         researchMode === 'standard'
-                          ? 'bg-blue-700 text-white shadow-xs'
-                          : 'text-slate-600 dark:text-slate-400'
+                          ? 'm2m-gradient-primary text-white shadow-xs'
+                          : 'text-[#525E7A] dark:text-[#A4ADC2]'
                       }`}
                     >
                       Fast
@@ -1591,8 +1648,8 @@ export function ToolWorkspacePage({
                       onClick={() => setResearchMode('deep_research')}
                       className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
                         researchMode === 'deep_research'
-                          ? 'bg-blue-700 text-white shadow-xs'
-                          : 'text-slate-600 dark:text-slate-400'
+                          ? 'm2m-gradient-primary text-white shadow-xs'
+                          : 'text-[#525E7A] dark:text-[#A4ADC2]'
                       }`}
                     >
                       Live Research
@@ -1621,8 +1678,8 @@ export function ToolWorkspacePage({
                       }
                       className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
                         researchMode === 'think_harder'
-                          ? 'bg-violet-600 text-white shadow-xs'
-                          : 'text-slate-600 dark:text-slate-400'
+                          ? 'bg-[#8055F7] text-white shadow-xs'
+                          : 'text-[#525E7A] dark:text-[#A4ADC2]'
                       }`}
                     >
                       {userProfile &&
@@ -1639,7 +1696,7 @@ export function ToolWorkspacePage({
                   <button
                     type="button"
                     onClick={() => onNavigate({ view: 'tool', toolId: 'voice' })}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16C7DF]/10 border border-[#16C7DF]/30 text-xs font-semibold text-[#0B8294] dark:text-[#7CE8F7] hover:bg-[#16C7DF]/18 transition-colors whitespace-nowrap"
                   >
                     <Mic className="w-3.5 h-3.5" />
                     <span>Talk Live</span>
@@ -1650,7 +1707,10 @@ export function ToolWorkspacePage({
                   tool.id !== 'browser' &&
                   tool.id !== 'music' &&
                   tool.id !== 'pdf' &&
-                  tool.id !== 'm2mtube' && (
+                  tool.id !== 'm2mtube' &&
+                  tool.id !== 'studio' &&
+                  tool.id !== 'fashion' &&
+                  tool.id !== 'architecture' && (
                   <>
                     <button
                       type="button"
@@ -1745,47 +1805,75 @@ export function ToolWorkspacePage({
 
         {/* Dedicated Live Voice, Free Image Studio & ULTRON Workspaces */}
         {tool.id === 'voice' ? (
-          <VoiceAssistantWorkspace
-            voiceName={selectedOptions.voiceName || 'Zephyr'}
-            activeConvId={activeConvId}
-            savedMessages={messages}
-            onConversationCreated={(id) => setActiveConvId(id)}
-          />
+          <Suspense fallback={<StudioChunkFallback label={tool.name} />}>
+            <VoiceAssistantWorkspace
+              voiceName={selectedOptions.voiceName || 'Zephyr'}
+              activeConvId={activeConvId}
+              savedMessages={messages}
+              onConversationCreated={(id) => setActiveConvId(id)}
+            />
+          </Suspense>
         ) : tool.id === 'image' ? (
-          <ImageStudioPanel
-            tool={tool}
-            selectedOptions={selectedOptions}
-            onOpenAuth={onOpenAuth}
-            onStartVoiceChat={() => onNavigate({ view: 'tool', toolId: 'voice' })}
-            onReportGenerating={(gen) =>
-              reportToolStatus('image', { isGenerating: gen, hasAudio: false })
-            }
-          />
+          <Suspense fallback={<StudioChunkFallback label={tool.name} />}>
+            <ImageStudioPanel
+              tool={tool}
+              selectedOptions={selectedOptions}
+              onOpenAuth={onOpenAuth}
+              onStartVoiceChat={() => onNavigate({ view: 'tool', toolId: 'voice' })}
+              onReportGenerating={(gen) =>
+                reportToolStatus('image', { isGenerating: gen, hasAudio: false })
+              }
+            />
+          </Suspense>
         ) : tool.id === 'music' ? (
-          <MusicStudioWorkspace
-            selectedOptions={selectedOptions}
-            onOpenAuth={onOpenAuth}
-            onReportStatus={(status) => reportToolStatus('music', status)}
-          />
+          <Suspense fallback={<StudioChunkFallback label={tool.name} />}>
+            <MusicStudioWorkspace
+              selectedOptions={selectedOptions}
+              onOpenAuth={onOpenAuth}
+              onReportStatus={(status) => reportToolStatus('music', status)}
+            />
+          </Suspense>
         ) : tool.id === 'ultron' ? (
-          <UltronAssistantWorkspace />
+          <Suspense fallback={<StudioChunkFallback label={tool.name} />}>
+            <UltronAssistantWorkspace />
+          </Suspense>
         ) : tool.id === 'video' && videoLayout === 'ai_gen' ? (
-          <AiVideoGeneratorPanel onOpenAuth={onOpenAuth} />
+          <Suspense fallback={<StudioChunkFallback label="AI Video Generator" />}>
+            <AiVideoGeneratorPanel onOpenAuth={onOpenAuth} />
+          </Suspense>
         ) : tool.id === 'browser' ? (
-          <WebBrowserWorkspace
-            userLabel={userProfile?.displayName || firebaseUser?.displayName || userProfile?.email || firebaseUser?.email || 'Guest'}
-            onOpenAuth={onOpenAuth}
-            onOpenTool={(targetToolId) =>
-              onNavigate({
-                view: 'tool',
-                toolId: targetToolId,
-              })
-            }
-          />
+          <Suspense fallback={<StudioChunkFallback label={tool.name} />}>
+            <WebBrowserWorkspace
+              userLabel={userProfile?.displayName || firebaseUser?.displayName || userProfile?.email || firebaseUser?.email || 'Guest'}
+              onOpenAuth={onOpenAuth}
+              onOpenTool={(targetToolId) =>
+                onNavigate({
+                  view: 'tool',
+                  toolId: targetToolId,
+                })
+              }
+            />
+          </Suspense>
         ) : tool.id === 'pdf' ? (
-          <AiPdfStudioWorkspace onOpenAuth={onOpenAuth} />
+          <Suspense fallback={<StudioChunkFallback label={tool.name} />}>
+            <AiPdfStudioWorkspace onOpenAuth={onOpenAuth} />
+          </Suspense>
         ) : tool.id === 'm2mtube' ? (
-          <M2MtubeWorkspace />
+          <Suspense fallback={<StudioChunkFallback label={tool.name} />}>
+            <M2MtubeWorkspace />
+          </Suspense>
+        ) : tool.id === 'studio' ? (
+          <Suspense fallback={<StudioChunkFallback label={tool.name} />}>
+            <M2MStudioWorkspace onOpenAuth={onOpenAuth} onNavigate={onNavigate} />
+          </Suspense>
+        ) : tool.id === 'fashion' ? (
+          <Suspense fallback={<StudioChunkFallback label={tool.name} />}>
+            <FashionStudioWorkspace onOpenAuth={onOpenAuth} onNavigate={onNavigate} />
+          </Suspense>
+        ) : tool.id === 'architecture' ? (
+          <Suspense fallback={<StudioChunkFallback label={tool.name} />}>
+            <ArchitectureStudioWorkspace onOpenAuth={onOpenAuth} onNavigate={onNavigate} />
+          </Suspense>
         ) : tool.engineStatus === 'integration_pending' ? (
           <div className="flex-1 overflow-y-auto p-4 sm:p-8">
             <div className="max-w-3xl mx-auto space-y-6">
@@ -2245,7 +2333,7 @@ export function ToolWorkspacePage({
             </div>
 
             {/* Composer */}
-            <div className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2.5 sm:px-6 py-2 sm:py-3.5 shrink-0">
+            <div className="border-t border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#172038] px-2.5 sm:px-6 py-2 sm:py-3.5 shrink-0">
               <div className="max-w-5xl mx-auto space-y-2">
                 {error && (
                   <div className="flex flex-wrap items-start justify-between gap-2 p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
@@ -2326,13 +2414,13 @@ export function ToolWorkspacePage({
                     placeholder={tool.placeholder}
                     maxLength={8000}
                     disabled={isGenerating}
-                    className="flex-1 min-h-[40px] sm:min-h-[54px] max-h-[110px] resize-none px-3 sm:px-4 py-2 sm:py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-60"
+                    className="flex-1 min-h-[40px] sm:min-h-[54px] max-h-[110px] resize-none px-3 sm:px-4 py-2 sm:py-2.5 text-sm rounded-xl border border-[#101629]/12 dark:border-white/12 bg-[#F6F8FC] dark:bg-[#101629] text-[#101629] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#8055F7] disabled:opacity-60"
                   />
                   <button
                     type="submit"
                     disabled={isGenerating || !prompt.trim()}
                     aria-label="Send prompt"
-                    className="h-10 sm:h-11 px-3.5 sm:px-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors disabled:opacity-50 shrink-0"
+                    className="h-10 sm:h-11 px-3.5 sm:px-4 rounded-xl m2m-gradient-primary text-white text-sm font-semibold inline-flex items-center gap-2 hover:opacity-95 transition-opacity disabled:opacity-50 shrink-0 shadow-sm"
                   >
                     {isGenerating ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
@@ -2386,32 +2474,34 @@ export function ToolWorkspacePage({
                     : 'flex-none min-h-[420px] sm:min-h-[480px] lg:h-auto lg:flex-none lg:w-[54%] lg:min-h-0 min-w-0'
                 }
               >
-                <StudyVisualPanel
-                  sourceMarkdown={latestStudyMarkdown}
-                  isGenerating={isGenerating}
-                  activeLanguage={activeStudyLanguage}
-                  activeStream={selectedOptions.stream || 'All Streams & Subjects'}
-                  activeLevel={selectedOptions.level || 'High School (Class 9-12)'}
-                  hasAssistantMessage={Boolean(latestAssistantMessage)}
-                  isSpeakingLatest={Boolean(
-                    latestAssistantMessage && speakingMsgId === latestAssistantMessage.id
-                  )}
-                  isLoadingAudio={Boolean(
-                    latestAssistantMessage && loadingAudioId === latestAssistantMessage.id
-                  )}
-                  onSpeakLatest={() => {
-                    if (!latestAssistantMessage) return;
-                    const text =
-                      localEditedOutputs[latestAssistantMessage.id] ??
-                      latestAssistantMessage.content;
-                    void handleSpeakMessage(latestAssistantMessage.id, text);
-                  }}
-                  onQuickStudyAction={(nextMode, nextPrompt) => {
-                    setSelectedOptions((prev) => ({ ...prev, mode: nextMode }));
-                    void executeTextPrompt(nextPrompt, undefined, { mode: nextMode });
-                  }}
-                  onOpenVoiceTutor={() => onNavigate({ view: 'tool', toolId: 'voice' })}
-                />
+                <Suspense fallback={<StudioChunkFallback label="Visual Study Board" />}>
+                  <StudyVisualPanel
+                    sourceMarkdown={latestStudyMarkdown}
+                    isGenerating={isGenerating}
+                    activeLanguage={activeStudyLanguage}
+                    activeStream={selectedOptions.stream || 'All Streams & Subjects'}
+                    activeLevel={selectedOptions.level || 'High School (Class 9-12)'}
+                    hasAssistantMessage={Boolean(latestAssistantMessage)}
+                    isSpeakingLatest={Boolean(
+                      latestAssistantMessage && speakingMsgId === latestAssistantMessage.id
+                    )}
+                    isLoadingAudio={Boolean(
+                      latestAssistantMessage && loadingAudioId === latestAssistantMessage.id
+                    )}
+                    onSpeakLatest={() => {
+                      if (!latestAssistantMessage) return;
+                      const text =
+                        localEditedOutputs[latestAssistantMessage.id] ??
+                        latestAssistantMessage.content;
+                      void handleSpeakMessage(latestAssistantMessage.id, text);
+                    }}
+                    onQuickStudyAction={(nextMode, nextPrompt) => {
+                      setSelectedOptions((prev) => ({ ...prev, mode: nextMode }));
+                      void executeTextPrompt(nextPrompt, undefined, { mode: nextMode });
+                    }}
+                    onOpenVoiceTutor={() => onNavigate({ view: 'tool', toolId: 'voice' })}
+                  />
+                </Suspense>
               </div>
             )}
 
@@ -2423,38 +2513,40 @@ export function ToolWorkspacePage({
                     : 'flex-none min-h-[420px] sm:min-h-[480px] lg:h-auto lg:flex-none lg:w-[54%] lg:min-h-0 min-w-0'
                 }
               >
-                <YouTubeVideoPlayerPanel
-                  isPanelVisible={isActive}
-                  latestAnalysisMarkdown={latestVideoMarkdown}
-                  allChatTextForLinks={allVideoChatText}
-                  activeLanguage={activeStudyLanguage}
-                  isGenerating={isGenerating}
-                  hasAssistantMessage={Boolean(latestAssistantMessage)}
-                  isSpeakingLatest={Boolean(
-                    latestAssistantMessage && speakingMsgId === latestAssistantMessage.id
-                  )}
-                  isLoadingAudio={Boolean(
-                    latestAssistantMessage && loadingAudioId === latestAssistantMessage.id
-                  )}
-                  onOpenAuth={onOpenAuth}
-                  onSpeakLatest={() => {
-                    if (!latestAssistantMessage) return;
-                    const text =
-                      localEditedOutputs[latestAssistantMessage.id] ??
-                      latestAssistantMessage.content;
-                    void handleSpeakMessage(latestAssistantMessage.id, text);
-                  }}
-                  onAnalyzeVideo={(nextMode, nextPrompt, explicitVideoUrl) => {
-                    if (explicitVideoUrl) {
-                      playYouTubeVideo(explicitVideoUrl, 0);
-                    }
-                    setSelectedOptions((prev) => ({ ...prev, mode: nextMode }));
-                    void executeTextPrompt(nextPrompt, undefined, {
-                      mode: nextMode,
-                      ...(explicitVideoUrl ? { youtubeUrl: explicitVideoUrl } : {}),
-                    });
-                  }}
-                />
+                <Suspense fallback={<StudioChunkFallback label="Video Player" />}>
+                  <YouTubeVideoPlayerPanel
+                    isPanelVisible={isActive}
+                    latestAnalysisMarkdown={latestVideoMarkdown}
+                    allChatTextForLinks={allVideoChatText}
+                    activeLanguage={activeStudyLanguage}
+                    isGenerating={isGenerating}
+                    hasAssistantMessage={Boolean(latestAssistantMessage)}
+                    isSpeakingLatest={Boolean(
+                      latestAssistantMessage && speakingMsgId === latestAssistantMessage.id
+                    )}
+                    isLoadingAudio={Boolean(
+                      latestAssistantMessage && loadingAudioId === latestAssistantMessage.id
+                    )}
+                    onOpenAuth={onOpenAuth}
+                    onSpeakLatest={() => {
+                      if (!latestAssistantMessage) return;
+                      const text =
+                        localEditedOutputs[latestAssistantMessage.id] ??
+                        latestAssistantMessage.content;
+                      void handleSpeakMessage(latestAssistantMessage.id, text);
+                    }}
+                    onAnalyzeVideo={(nextMode, nextPrompt, explicitVideoUrl) => {
+                      if (explicitVideoUrl) {
+                        playYouTubeVideo(explicitVideoUrl, 0);
+                      }
+                      setSelectedOptions((prev) => ({ ...prev, mode: nextMode }));
+                      void executeTextPrompt(nextPrompt, undefined, {
+                        mode: nextMode,
+                        ...(explicitVideoUrl ? { youtubeUrl: explicitVideoUrl } : {}),
+                      });
+                    }}
+                  />
+                </Suspense>
               </div>
             )}
           </div>
@@ -2468,7 +2560,10 @@ export function ToolWorkspacePage({
         tool.id !== 'browser' &&
         tool.id !== 'music' &&
         tool.id !== 'pdf' &&
-        tool.id !== 'm2mtube' && (
+        tool.id !== 'm2mtube' &&
+        tool.id !== 'studio' &&
+        tool.id !== 'fashion' &&
+        tool.id !== 'architecture' && (
         <aside
           className={`${
             historyOpen
@@ -2476,10 +2571,10 @@ export function ToolWorkspacePage({
               : hasSplitStudio
                 ? 'hidden'
                 : 'hidden xl:block xl:static xl:w-72'
-          } border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col shrink-0`}
+          } border-l border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#172038] flex flex-col shrink-0`}
         >
-          <div className="h-12 px-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+          <div className="h-12 px-4 border-b border-[#101629]/10 dark:border-white/10 flex items-center justify-between">
+            <span className="text-xs font-semibold text-[#101629] dark:text-white">
               {tool.shortName} History
             </span>
             <button
@@ -2487,7 +2582,7 @@ export function ToolWorkspacePage({
               onClick={() => setHistoryOpen(false)}
               className={`${
                 hasSplitStudio ? '' : 'xl:hidden '
-              }text-xs text-slate-500`}
+              }text-xs text-[#525E7A] dark:text-[#A4ADC2]`}
             >
               Close
             </button>
@@ -2495,7 +2590,7 @@ export function ToolWorkspacePage({
 
           <div className="flex-1 overflow-y-auto p-3 space-y-1">
             {conversations.length === 0 ? (
-              <p className="p-3 text-xs text-slate-500 dark:text-slate-400">
+              <p className="p-3 text-xs text-[#525E7A] dark:text-[#A4ADC2]">
                 No saved conversations for {tool.shortName} yet. Start a prompt to save automatically.
               </p>
             ) : (
@@ -2508,14 +2603,14 @@ export function ToolWorkspacePage({
                     setHistoryOpen(false);
                     setError(null);
                   }}
-                  className={`w-full text-left px-3 py-2.5 rounded-lg text-xs transition-colors ${
+                  className={`w-full text-left px-3 py-2.5 rounded-xl text-xs transition-colors ${
                     activeConvId === conv.id
-                      ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold'
-                      : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      ? 'bg-[#8055F7]/12 dark:bg-[#8055F7]/20 text-[#6A3EE8] dark:text-white font-semibold'
+                      : 'text-[#525E7A] dark:text-[#A4ADC2] hover:bg-[#E8ECF5]/70 dark:hover:bg-[#202B42]'
                   }`}
                 >
                   <p className="truncate">{conv.title}</p>
-                  <p className="mt-0.5 text-[11px] text-slate-400 font-mono tabular-nums">
+                  <p className="mt-0.5 text-[11px] opacity-75 font-mono tabular-nums">
                     {conv.messageCount} messages
                   </p>
                 </button>

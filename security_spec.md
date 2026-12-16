@@ -9,6 +9,8 @@
 6. **PII Isolation**: `/contactMessages` is write-only for visitors (with strict field/length validation) and readable only by verified admins.
 7. **Autopay Integrity**: Subscription owners may pause/resume Autopay (`autopayEnabled`, `autopayStatus` in `['active', 'paused']`) only on `'active'` paid subscriptions, and cannot modify `amount`, `plan`, or `status` outside cancelation.
 8. **PCI-Safe Receiving Card Metadata**: `/merchantSettings/public` may store only masked card settlement metadata (`receivingCardLast4` matching `^$|^[0-9]{4}$`, holder, bank, type, network, optional expiry, settlement alias) managed solely by verified admins; full card numbers (PAN) and CVV fields are forbidden.
+9. **Browser Cloud Sync Ownership & Scheme Guard**: `/users/{userId}/browserBookmarks`, `/users/{userId}/browserHistory`, and `/users/{userId}/browserPrefs` require verified user ownership (`isOwner(userId)` + parent `/users/{userId}` document existence), valid URL schemes (`https://`, `http://`, or `m2m://`), strict `hasOnly` field sets, and private Incognito sessions never write to Firestore.
+10. **Studio Project Ownership & Payload Bound**: `/users/{userId}/studioProjects/{projectId}` and immutable `/versions/{versionId}` snapshots require verified ownership (`isOwner(userId)` + parent `exists()`/`get()` Master Gate), strict `hasOnly` keys, `schemaVersion` & dimension bounds, and `snapshotJson <= 180,000` characters (forbidding raw media blobs in Firestore).
 
 ## 2. Adversarial Payloads Matrix
 1. **Self-Admin Registration**: `setDoc('/users/attacker1', { ..., role: 'admin', plan: 'enterprise' })` -> **DENIED**
@@ -25,4 +27,8 @@
 12. **Contact Inbox Scraping**: Non-admin authenticated user calls `getDocs('/contactMessages')` -> **DENIED**
 13. **Autopay Amount Tampering**: User updates `/subscriptions/sub1` changing `amount` or `plan` while toggling Autopay -> **DENIED**
 14. **Non-Admin Merchant Payout Hijack / Full Card Injection**: Non-admin writes `/merchantSettings/public` or payload includes PAN/CVV fields -> **DENIED**
-
+15. **Cross-User Bookmark / History Theft**: User A reads or writes `/users/userB/browserBookmarks/bm1` or `/users/userB/browserHistory/h1` -> **DENIED**
+16. **Dangerous Bookmark URL Scheme Injection**: User A creates bookmark with `url: "javascript:alert(1)"` -> **DENIED**
+17. **Cross-User Studio Project Theft**: User A reads, lists, or modifies `/users/userB/studioProjects/proj1` -> **DENIED**
+18. **Studio Snapshot Denial-of-Wallet Bloat**: User A saves `snapshotJson` > 180,000 characters -> **DENIED**
+19. **Orphan Studio Version Injection**: User A writes `/users/userA/studioProjects/nonexistent/versions/v1` -> **DENIED**

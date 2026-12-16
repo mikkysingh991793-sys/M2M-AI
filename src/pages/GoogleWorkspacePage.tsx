@@ -141,12 +141,15 @@ export function GoogleWorkspacePage() {
   return (
     <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-6">
       {/* Header Row */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-200 dark:border-slate-800">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-[#101629]/10 dark:border-white/10">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
+          <p className="text-xs font-semibold uppercase tracking-wider text-[#8055F7] dark:text-[#16C7DF]">
+            Connected Workspace Bridge
+          </p>
+          <h1 className="mt-1 text-2xl font-bold text-[#101629] dark:text-white">
             Google Workspace Hub
           </h1>
-          <p className="mt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-400">
+          <p className="mt-1 text-xs sm:text-sm text-[#525E7A] dark:text-[#A4ADC2]">
             Access Google Drive, Sheets, Slides, Tasks, Contacts, and Gmail directly inside M2M AI with explicit confirmation before every change.
           </p>
         </div>

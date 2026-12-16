@@ -596,6 +596,7 @@ const VALID_USAGE_TOOL_IDS = new Set([
   'browser',
   'pdf',
   'm2mtube',
+  'studio',
 ]);
 
 const VALID_USAGE_STATUSES = new Set([
@@ -1491,6 +1492,522 @@ export async function clearYoutubeWatchHistory(userId: string): Promise<void> {
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// --- M2M Browser Bookmarks, Opt-In History, & Preferences Sync ---
+
+export type BrowserThemePref = 'cosmic' | 'midnight' | 'light';
+export type BrowserEnginePref =
+  | 'google'
+  | 'bing'
+  | 'duckduckgo'
+  | 'baidu'
+  | 'yahoo'
+  | 'yandex'
+  | 'naver';
+
+export interface BrowserBookmarkRecord {
+  id: string;
+  userId: string;
+  title: string;
+  url: string;
+  folder: string;
+  faviconUrl: string;
+  pinned: boolean;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface BrowserHistoryRecord {
+  id: string;
+  userId: string;
+  title: string;
+  url: string;
+  engine: string;
+  visitedAt?: Timestamp;
+  createdAt?: Timestamp;
+}
+
+export interface BrowserPreferencesRecord {
+  id: string;
+  userId: string;
+  theme: BrowserThemePref;
+  defaultEngine: BrowserEnginePref;
+  adBlockEnabled: boolean;
+  syncHistoryEnabled: boolean;
+  safeBrowsingEnabled: boolean;
+  updatedAt?: Timestamp;
+}
+
+const VALID_BROWSER_THEMES = new Set<BrowserThemePref>(['cosmic', 'midnight', 'light']);
+const VALID_BROWSER_ENGINES = new Set<BrowserEnginePref>([
+  'google',
+  'bing',
+  'duckduckgo',
+  'baidu',
+  'yahoo',
+  'yandex',
+  'naver',
+]);
+
+function normalizeSyncBrowserUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim().slice(0, 1000);
+  if (/^(https?:\/\/|m2m:\/\/).+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return '';
+}
+
+function buildBrowserHashId(prefix: string, seed: string): string {
+  const normalized = seed.replace(/\s+/g, ' ').trim().toLowerCase();
+  let hash = 2166136261;
+  for (let i = 0; i < normalized.length; i++) {
+    hash ^= normalized.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const hexHash = (hash >>> 0).toString(36);
+  const slug = normalized
+    .replace(/^https?:\/\//i, '')
+    .replace(/^m2m:\/\//i, 'm2m_')
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+  return `${prefix}_${slug || 'site'}_${hexHash}`.slice(0, 96);
+}
+
+export async function fetchBrowserBookmarks(
+  userId: string
+): Promise<BrowserBookmarkRecord[]> {
+  if (!userId) return [];
+  const path = `users/${userId}/browserBookmarks`;
+  try {
+    const q = query(
+      collection(db, 'users', userId, 'browserBookmarks'),
+      where('userId', '==', userId),
+      limit(120)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as BrowserBookmarkRecord)
+      .sort((a, b) => (b.updatedAt?.toMillis() ?? 0) - (a.updatedAt?.toMillis() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveBrowserBookmark(params: {
+  userId: string;
+  id?: string;
+  title: string;
+  url: string;
+  folder?: string;
+  faviconUrl?: string;
+  pinned?: boolean;
+}): Promise<string | null> {
+  const safeUrl = normalizeSyncBrowserUrl(params.url);
+  if (!params.userId || !safeUrl) return null;
+
+  const bookmarkId =
+    params.id && /^[a-zA-Z0-9_-]{1,128}$/.test(params.id)
+      ? params.id
+      : buildBrowserHashId('bm', safeUrl);
+  const cleanTitle = params.title.replace(/\s+/g, ' ').trim().slice(0, 200) || safeUrl.slice(0, 200);
+  const cleanFolder = (params.folder || 'General').replace(/\s+/g, ' ').trim().slice(0, 60) || 'General';
+  const cleanFavicon = (params.faviconUrl || '').trim().slice(0, 400);
+  const isPinned = Boolean(params.pinned);
+
+  const path = `users/${params.userId}/browserBookmarks/${bookmarkId}`;
+  const ref = doc(db, 'users', params.userId, 'browserBookmarks', bookmarkId);
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        title: cleanTitle,
+        url: safeUrl,
+        folder: cleanFolder,
+        faviconUrl: cleanFavicon,
+        pinned: isPinned,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: bookmarkId,
+        userId: params.userId,
+        title: cleanTitle,
+        url: safeUrl,
+        folder: cleanFolder,
+        faviconUrl: cleanFavicon,
+        pinned: isPinned,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return bookmarkId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteBrowserBookmark(
+  userId: string,
+  bookmarkId: string
+): Promise<void> {
+  if (!userId || !/^[a-zA-Z0-9_-]{1,128}$/.test(bookmarkId)) return;
+  const path = `users/${userId}/browserBookmarks/${bookmarkId}`;
+  try {
+    await deleteDoc(doc(db, 'users', userId, 'browserBookmarks', bookmarkId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchBrowserHistory(
+  userId: string
+): Promise<BrowserHistoryRecord[]> {
+  if (!userId) return [];
+  const path = `users/${userId}/browserHistory`;
+  try {
+    const q = query(
+      collection(db, 'users', userId, 'browserHistory'),
+      where('userId', '==', userId),
+      limit(80)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as BrowserHistoryRecord)
+      .sort((a, b) => (b.visitedAt?.toMillis() ?? 0) - (a.visitedAt?.toMillis() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function recordBrowserHistoryEntry(params: {
+  userId: string;
+  title: string;
+  url: string;
+  engine?: string;
+}): Promise<void> {
+  const safeUrl = normalizeSyncBrowserUrl(params.url);
+  if (!params.userId || !safeUrl) return;
+
+  const entryId = buildBrowserHashId('bh', safeUrl);
+  const cleanTitle = params.title.replace(/\s+/g, ' ').trim().slice(0, 200) || safeUrl.slice(0, 200);
+  const cleanEngine = (params.engine || 'google').trim().slice(0, 40);
+  const path = `users/${params.userId}/browserHistory/${entryId}`;
+  const ref = doc(db, 'users', params.userId, 'browserHistory', entryId);
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        title: cleanTitle,
+        url: safeUrl,
+        engine: cleanEngine,
+        visitedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: entryId,
+        userId: params.userId,
+        title: cleanTitle,
+        url: safeUrl,
+        engine: cleanEngine,
+        visitedAt: serverTimestamp(),
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function clearCloudBrowserHistory(userId: string): Promise<void> {
+  if (!userId) return;
+  const path = `users/${userId}/browserHistory`;
+  try {
+    const q = query(
+      collection(db, 'users', userId, 'browserHistory'),
+      where('userId', '==', userId),
+      limit(120)
+    );
+    const snap = await getDocs(q);
+    if (snap.empty) return;
+    const batch = writeBatch(db);
+    snap.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchBrowserPreferences(
+  userId: string
+): Promise<BrowserPreferencesRecord | null> {
+  if (!userId) return null;
+  const path = `users/${userId}/browserPrefs/default`;
+  try {
+    const snap = await getDoc(doc(db, 'users', userId, 'browserPrefs', 'default'));
+    return snap.exists() ? (snap.data() as BrowserPreferencesRecord) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function saveBrowserPreferences(params: {
+  userId: string;
+  theme: BrowserThemePref;
+  defaultEngine: BrowserEnginePref;
+  adBlockEnabled: boolean;
+  syncHistoryEnabled: boolean;
+  safeBrowsingEnabled: boolean;
+}): Promise<void> {
+  if (!params.userId) return;
+  const safeTheme: BrowserThemePref = VALID_BROWSER_THEMES.has(params.theme) ? params.theme : 'cosmic';
+  const safeEngine: BrowserEnginePref = VALID_BROWSER_ENGINES.has(params.defaultEngine)
+    ? params.defaultEngine
+    : 'google';
+  const path = `users/${params.userId}/browserPrefs/default`;
+  const ref = doc(db, 'users', params.userId, 'browserPrefs', 'default');
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        theme: safeTheme,
+        defaultEngine: safeEngine,
+        adBlockEnabled: Boolean(params.adBlockEnabled),
+        syncHistoryEnabled: Boolean(params.syncHistoryEnabled),
+        safeBrowsingEnabled: Boolean(params.safeBrowsingEnabled),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: 'default',
+        userId: params.userId,
+        theme: safeTheme,
+        defaultEngine: safeEngine,
+        adBlockEnabled: Boolean(params.adBlockEnabled),
+        syncHistoryEnabled: Boolean(params.syncHistoryEnabled),
+        safeBrowsingEnabled: Boolean(params.safeBrowsingEnabled),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// --- M2M Studio Optional Cloud Project Sync & Version Snapshots ---
+
+export interface CloudStudioProjectRecord {
+  id: string;
+  userId: string;
+  name: string;
+  activeWorkspace: string;
+  aspectRatio: string;
+  canvasWidth: number;
+  canvasHeight: number;
+  durationSec: number;
+  layerCount: number;
+  clipCount: number;
+  schemaVersion: number;
+  snapshotJson: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface CloudStudioVersionRecord {
+  id: string;
+  projectId: string;
+  userId: string;
+  label: string;
+  snapshotJson: string;
+  createdAt?: Timestamp;
+}
+
+function sanitizeStudioId(raw: string, fallbackPrefix: string): string {
+  const clean = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+  return clean.length >= 1 ? clean : generateSafeId(fallbackPrefix);
+}
+
+const VALID_STUDIO_WORKSPACES_SET = new Set([
+  'photo_editor',
+  'video_editor',
+  'ai_photo_editor',
+  'ai_video_creator',
+  'color_grading',
+  'thumbnail_maker',
+  'logo_designer',
+  'social_design',
+  'audio_studio',
+  'render_export',
+  'my_projects',
+  'marketplace',
+]);
+
+export async function fetchCloudStudioProjects(
+  userId: string
+): Promise<CloudStudioProjectRecord[]> {
+  if (!userId) return [];
+  const path = `users/${userId}/studioProjects`;
+  try {
+    const q = query(
+      collection(db, 'users', userId, 'studioProjects'),
+      where('userId', '==', userId),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as CloudStudioProjectRecord)
+      .sort((a, b) => (b.updatedAt?.toMillis() ?? 0) - (a.updatedAt?.toMillis() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveCloudStudioProject(params: {
+  userId: string;
+  projectId: string;
+  name: string;
+  activeWorkspace: string;
+  aspectRatio: string;
+  canvasWidth: number;
+  canvasHeight: number;
+  durationSec: number;
+  layerCount: number;
+  clipCount: number;
+  schemaVersion: number;
+  snapshotJson: string;
+}): Promise<string> {
+  if (!params.userId) {
+    throw new Error('Sign in to sync M2M Studio projects to the cloud.');
+  }
+  const safeId = sanitizeStudioId(params.projectId, 'm2mst');
+  const safeSnapshot = params.snapshotJson.slice(0, 178000);
+  if (params.snapshotJson.length > 178000) {
+    throw new Error(
+      'Project metadata exceeds cloud sync limit (178 KB). Export full project as .m2mst file or keep local media in browser IndexedDB.'
+    );
+  }
+
+  const safeWorkspace = VALID_STUDIO_WORKSPACES_SET.has(params.activeWorkspace)
+    ? params.activeWorkspace
+    : 'photo_editor';
+  const payloadFields = {
+    name: params.name.trim().slice(0, 160) || 'Untitled M2M Studio Project',
+    activeWorkspace: safeWorkspace,
+    aspectRatio: (params.aspectRatio || '16:9').trim().slice(0, 20),
+    canvasWidth: Math.max(64, Math.min(7680, Math.trunc(params.canvasWidth || 1280))),
+    canvasHeight: Math.max(64, Math.min(7680, Math.trunc(params.canvasHeight || 720))),
+    durationSec: Math.max(0, Math.min(36000, Number(params.durationSec) || 0)),
+    layerCount: Math.max(0, Math.min(500, Math.trunc(params.layerCount || 0))),
+    clipCount: Math.max(0, Math.min(1000, Math.trunc(params.clipCount || 0))),
+    schemaVersion: Math.max(1, Math.min(20, Math.trunc(params.schemaVersion || 1))),
+    snapshotJson: safeSnapshot,
+  };
+
+  const path = `users/${params.userId}/studioProjects/${safeId}`;
+  const ref = doc(db, 'users', params.userId, 'studioProjects', safeId);
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        ...payloadFields,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: safeId,
+        userId: params.userId,
+        ...payloadFields,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return safeId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteCloudStudioProject(
+  userId: string,
+  projectId: string
+): Promise<void> {
+  if (!userId || !/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)) return;
+  const path = `users/${userId}/studioProjects/${projectId}`;
+  try {
+    const versionsSnap = await getDocs(
+      query(
+        collection(db, 'users', userId, 'studioProjects', projectId, 'versions'),
+        where('userId', '==', userId),
+        limit(50)
+      )
+    );
+    if (!versionsSnap.empty) {
+      const batch = writeBatch(db);
+      versionsSnap.docs.forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+    }
+    await deleteDoc(doc(db, 'users', userId, 'studioProjects', projectId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function createCloudStudioVersion(params: {
+  userId: string;
+  projectId: string;
+  label: string;
+  snapshotJson: string;
+}): Promise<string> {
+  if (!params.userId || !/^[a-zA-Z0-9_-]{1,128}$/.test(params.projectId)) {
+    throw new Error('Invalid project identifier.');
+  }
+  if (params.snapshotJson.length > 178000) {
+    throw new Error('Version snapshot exceeds 178 KB limit.');
+  }
+  const versionId = generateSafeId('ver');
+  const path = `users/${params.userId}/studioProjects/${params.projectId}/versions/${versionId}`;
+  try {
+    await setDoc(
+      doc(db, 'users', params.userId, 'studioProjects', params.projectId, 'versions', versionId),
+      {
+        id: versionId,
+        projectId: params.projectId,
+        userId: params.userId,
+        label: params.label.trim().slice(0, 120) || 'Snapshot',
+        snapshotJson: params.snapshotJson,
+        createdAt: serverTimestamp(),
+      }
+    );
+    return versionId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchCloudStudioVersions(
+  userId: string,
+  projectId: string
+): Promise<CloudStudioVersionRecord[]> {
+  if (!userId || !/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)) return [];
+  const path = `users/${userId}/studioProjects/${projectId}/versions`;
+  try {
+    const q = query(
+      collection(db, 'users', userId, 'studioProjects', projectId, 'versions'),
+      where('userId', '==', userId),
+      limit(25)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as CloudStudioVersionRecord)
+      .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 

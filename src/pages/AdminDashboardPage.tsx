@@ -395,10 +395,13 @@ export function AdminDashboardPage() {
     <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
+          <p className="text-xs font-semibold uppercase tracking-wider text-[#8055F7] dark:text-[#16C7DF]">
+            Platform Operations
+          </p>
+          <h1 className="mt-1 text-2xl font-bold text-[#101629] dark:text-white">
             M2M AI Admin Console
           </h1>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+          <p className="mt-1 text-sm text-[#525E7A] dark:text-[#A4ADC2]">
             Manage users, subscription quotas, usage audit logs, and contact inquiries.
           </p>
         </div>
@@ -407,7 +410,7 @@ export function AdminDashboardPage() {
           type="button"
           onClick={() => void loadAll()}
           disabled={loading}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#101629]/12 dark:border-white/12 bg-white dark:bg-[#172038] text-xs font-semibold hover:bg-[#E8ECF5] dark:hover:bg-[#202B42] transition-colors"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           <span>Refresh Data</span>
@@ -416,26 +419,26 @@ export function AdminDashboardPage() {
 
       {/* Summary Counts */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-          <p className="text-xs text-slate-500">Registered Users</p>
+        <div className="p-4 rounded-2xl border border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#172038]">
+          <p className="text-xs text-[#525E7A] dark:text-[#A4ADC2]">Registered Users</p>
           <p className="mt-1 font-mono text-2xl font-bold tabular-nums">{users.length}</p>
         </div>
-        <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-          <p className="text-xs text-slate-500">Recent AI Calls</p>
+        <div className="p-4 rounded-2xl border border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#172038]">
+          <p className="text-xs text-[#525E7A] dark:text-[#A4ADC2]">Recent AI Calls</p>
           <p className="mt-1 font-mono text-2xl font-bold tabular-nums">{logs.length}</p>
         </div>
-        <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-          <p className="text-xs text-slate-500">Subscriptions</p>
+        <div className="p-4 rounded-2xl border border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#172038]">
+          <p className="text-xs text-[#525E7A] dark:text-[#A4ADC2]">Subscriptions</p>
           <p className="mt-1 font-mono text-2xl font-bold tabular-nums">{subs.length}</p>
         </div>
-        <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-          <p className="text-xs text-slate-500">Contact Inquiries</p>
+        <div className="p-4 rounded-2xl border border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#172038]">
+          <p className="text-xs text-[#525E7A] dark:text-[#A4ADC2]">Contact Inquiries</p>
           <p className="mt-1 font-mono text-2xl font-bold tabular-nums">{messages.length}</p>
         </div>
       </div>
 
       {/* Tabs */}
-      <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg w-fit">
+      <div className="flex flex-wrap items-center gap-1 p-1.5 bg-[#E8ECF5] dark:bg-[#172038] border border-[#101629]/10 dark:border-white/10 rounded-xl w-fit">
         {(
           [
             { id: 'users', label: 'Users & Plans' },
@@ -450,10 +453,10 @@ export function AdminDashboardPage() {
             key={t.id}
             type="button"
             onClick={() => setTab(t.id)}
-            className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+            className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
               tab === t.id
-                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-400'
+                ? 'm2m-gradient-primary text-white shadow-xs'
+                : 'text-[#525E7A] dark:text-[#A4ADC2] hover:text-[#101629] dark:hover:text-white'
             }`}
           >
             {t.label}

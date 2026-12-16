@@ -7,7 +7,14 @@ import {
 import { fetchTopicVisualMedia } from './mediaSearchService.ts';
 import { shouldUseCloudAi } from './m2mSelfEngine.ts';
 
-export type SearchEngineId = 'google' | 'bing' | 'baidu' | 'yahoo' | 'yandex' | 'naver';
+export type SearchEngineId =
+  | 'google'
+  | 'bing'
+  | 'duckduckgo'
+  | 'baidu'
+  | 'yahoo'
+  | 'yandex'
+  | 'naver';
 
 export interface SearchWebResultItem {
   title: string;
@@ -93,6 +100,10 @@ const ENGINE_META: Record<
     name: 'Microsoft Bing',
     buildUrl: (q) => `https://www.bing.com/search?q=${encodeURIComponent(q)}`,
   },
+  duckduckgo: {
+    name: 'DuckDuckGo',
+    buildUrl: (q) => `https://duckduckgo.com/?q=${encodeURIComponent(q)}`,
+  },
   baidu: {
     name: 'Baidu',
     buildUrl: (q) => `https://www.baidu.com/s?wd=${encodeURIComponent(q)}`,
@@ -116,6 +127,7 @@ export function normalizeSearchEngineId(raw: string): SearchEngineId {
   if (
     lower === 'google' ||
     lower === 'bing' ||
+    lower === 'duckduckgo' ||
     lower === 'baidu' ||
     lower === 'yahoo' ||
     lower === 'yandex' ||
@@ -982,4 +994,59 @@ export async function runAdvancedBrowserSearch(params: {
     videos: visualMedia.videos || [],
     fetchedAt: new Date().toISOString(),
   };
+}
+
+export async function fetchBrowserSearchSuggestions(rawQuery: string): Promise<string[]> {
+  const query = rawQuery.trim().slice(0, 120);
+  if (!query) return [];
+
+  const merged: string[] = [];
+  const seen = new Set<string>();
+  const addSuggestion = (item: unknown) => {
+    if (typeof item !== 'string') return;
+    const cleaned = item.trim();
+    if (!cleaned || cleaned.length > 120) return;
+    const key = cleaned.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      merged.push(cleaned);
+    }
+  };
+
+  const [ddgResult, wikiResult] = await Promise.all([
+    fetch(`https://duckduckgo.com/ac/?q=${encodeURIComponent(query)}&type=list`, {
+      signal: AbortSignal.timeout(1800),
+      headers: {
+        'User-Agent': 'M2MAI-Browser/1.0',
+        Accept: 'application/json',
+      },
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null),
+    fetch(
+      `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(query)}&limit=5&namespace=0&format=json`,
+      {
+        signal: AbortSignal.timeout(1800),
+        headers: {
+          'User-Agent': 'M2MAI-Browser/1.0',
+          Accept: 'application/json',
+        },
+      }
+    )
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null),
+  ]);
+
+  if (Array.isArray(ddgResult) && Array.isArray(ddgResult[1])) {
+    for (const s of ddgResult[1]) {
+      addSuggestion(s);
+    }
+  }
+  if (Array.isArray(wikiResult) && Array.isArray(wikiResult[1])) {
+    for (const s of wikiResult[1]) {
+      addSuggestion(s);
+    }
+  }
+
+  return merged.slice(0, 8);
 }

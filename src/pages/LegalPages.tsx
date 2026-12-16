@@ -12,20 +12,20 @@ export function LegalPage({ page, onNavigate }: LegalPageProps) {
       <button
         type="button"
         onClick={() => onNavigate({ view: 'home' })}
-        className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline"
+        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#8055F7] dark:text-[#16C7DF] hover:underline"
       >
         <ArrowLeft className="w-3.5 h-3.5" />
         <span>Back to Home</span>
       </button>
 
       {page === 'privacy' && (
-        <article className="space-y-5 text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
-          <h1 className="text-3xl font-bold text-slate-900 dark:text-white">
+        <article className="space-y-5 text-sm text-[#525E7A] dark:text-[#A4ADC2] leading-relaxed">
+          <h1 className="text-3xl font-bold text-[#101629] dark:text-white">
             M2M AI Privacy Policy
           </h1>
-          <p className="text-xs text-slate-500">Effective Date: December 4, 2026</p>
+          <p className="text-xs text-[#525E7A] dark:text-[#A4ADC2]">Effective Date: December 4, 2026</p>
           <section className="space-y-2">
-            <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+            <h2 className="text-lg font-bold text-[#101629] dark:text-white">
               1. Information We Store
             </h2>
             <p>

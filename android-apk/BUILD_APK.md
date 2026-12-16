@@ -1,7 +1,7 @@
 # M2M AI — Standalone Android APK Project
 
 - **Package ID**: `com.m2mai.app`
-- **Live Cloud URL**: `https://ais-pre-7zzocm5h26lfsvbgkjri6x-808479319165.asia-southeast1.run.app`
+- **Live Cloud URL**: `https://m2m-ai.ai.studio`
 
 This folder is placed directly in the **Code** section (`android-apk/`) so you can download or compile your standalone Android APK cleanly.
 
@@ -21,4 +21,8 @@ This folder is placed directly in the **Code** section (`android-apk/`) so you c
    `app/build/outputs/apk/debug/app-debug.apk`
 
 ## Option 3: Instant Zero-Compile Phone App (No Chrome Bars)
-Open `https://ais-pre-7zzocm5h26lfsvbgkjri6x-808479319165.asia-southeast1.run.app` in Chrome on any Android phone, tap **⋮ Menu -> Install app**, and M2M AI installs directly to the home screen like YouTube or WhatsApp in standalone full-screen mode.
+Open `https://m2m-ai.ai.studio` in Chrome on any Android phone, tap **⋮ Menu -> Install app**, and M2M AI installs directly to the home screen like YouTube or WhatsApp in standalone full-screen mode.
+
+## M2M Studio Support
+This APK includes `CAMERA`, `RECORD_AUDIO`, `READ_MEDIA_*` permissions, hardware acceleration, and `.m2mst` project MIME handling (`application/vnd.m2m.studio+json`) so projects created in Web or Windows (`desktop-tauri/`) open smoothly in **M2M Studio** on Android.
+

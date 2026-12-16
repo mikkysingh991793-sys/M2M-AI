@@ -123,7 +123,8 @@
             "ultron",
             "browser",
             "pdf",
-            "m2mtube"
+            "m2mtube",
+            "studio"
           ]
         },
         "title": {
@@ -226,7 +227,8 @@
             "ultron",
             "browser",
             "pdf",
-            "m2mtube"
+            "m2mtube",
+            "studio"
           ]
         },
         "model": {
@@ -673,6 +675,308 @@
         "watchedAt",
         "createdAt"
       ]
+    },
+    "BrowserBookmark": {
+      "title": "BrowserBookmark",
+      "description": "User-synced M2M Browser bookmark or saved website inside a folder.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "folder": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "faviconUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 400
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "title",
+        "url",
+        "folder",
+        "faviconUrl",
+        "pinned",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BrowserHistoryItem": {
+      "title": "BrowserHistoryItem",
+      "description": "Opt-in synced M2M Browser non-private browsing history entry.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "engine": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "visitedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "title",
+        "url",
+        "engine",
+        "visitedAt",
+        "createdAt"
+      ]
+    },
+    "BrowserPreferences": {
+      "title": "BrowserPreferences",
+      "description": "User M2M Browser preferences synced across devices.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["cosmic", "midnight", "light"]
+        },
+        "defaultEngine": {
+          "type": "string",
+          "enum": ["google", "bing", "duckduckgo", "baidu", "yahoo", "yandex", "naver"]
+        },
+        "adBlockEnabled": {
+          "type": "boolean"
+        },
+        "syncHistoryEnabled": {
+          "type": "boolean"
+        },
+        "safeBrowsingEnabled": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "theme",
+        "defaultEngine",
+        "adBlockEnabled",
+        "syncHistoryEnabled",
+        "safeBrowsingEnabled",
+        "updatedAt"
+      ]
+    },
+    "StudioProject": {
+      "title": "StudioProject",
+      "description": "Optional cloud-synced M2M Studio project metadata and compact .m2mst JSON snapshot (without raw media blobs).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "activeWorkspace": {
+          "type": "string",
+          "enum": [
+            "photo_editor",
+            "video_editor",
+            "ai_photo_editor",
+            "ai_video_creator",
+            "color_grading",
+            "thumbnail_maker",
+            "logo_designer",
+            "social_design",
+            "audio_studio",
+            "render_export",
+            "my_projects",
+            "marketplace"
+          ]
+        },
+        "aspectRatio": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "canvasWidth": {
+          "type": "integer"
+        },
+        "canvasHeight": {
+          "type": "integer"
+        },
+        "durationSec": {
+          "type": "number"
+        },
+        "layerCount": {
+          "type": "integer"
+        },
+        "clipCount": {
+          "type": "integer"
+        },
+        "schemaVersion": {
+          "type": "integer"
+        },
+        "snapshotJson": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 180000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "name",
+        "activeWorkspace",
+        "aspectRatio",
+        "canvasWidth",
+        "canvasHeight",
+        "durationSec",
+        "layerCount",
+        "clipCount",
+        "schemaVersion",
+        "snapshotJson",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudioProjectVersion": {
+      "title": "StudioProjectVersion",
+      "description": "Immutable point-in-time M2M Studio project version snapshot.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "snapshotJson": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 180000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "userId",
+        "label",
+        "snapshotJson",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -687,6 +991,26 @@
     "/users/{userId}/youtubeWatchHistory/{videoId}": {
       "schema": { "$ref": "#/entities/YoutubeWatchHistoryItem" },
       "description": "Private user-owned YouTube watch history entries keyed by videoId."
+    },
+    "/users/{userId}/browserBookmarks/{bookmarkId}": {
+      "schema": { "$ref": "#/entities/BrowserBookmark" },
+      "description": "Private user-owned M2M Browser bookmarks and folders."
+    },
+    "/users/{userId}/browserHistory/{entryId}": {
+      "schema": { "$ref": "#/entities/BrowserHistoryItem" },
+      "description": "Opt-in synced non-private M2M Browser browsing history."
+    },
+    "/users/{userId}/browserPrefs/{prefId}": {
+      "schema": { "$ref": "#/entities/BrowserPreferences" },
+      "description": "User M2M Browser preferences document."
+    },
+    "/users/{userId}/studioProjects/{projectId}": {
+      "schema": { "$ref": "#/entities/StudioProject" },
+      "description": "Optional user-owned M2M Studio projects."
+    },
+    "/users/{userId}/studioProjects/{projectId}/versions/{versionId}": {
+      "schema": { "$ref": "#/entities/StudioProjectVersion" },
+      "description": "Immutable version snapshots belonging to a parent Studio project."
     },
     "/conversations/{conversationId}": {
       "schema": { "$ref": "#/entities/Conversation" },

@@ -3,15 +3,26 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  Clock,
   Globe,
+  Layers,
   Loader2,
   Moon,
   Search,
   Send,
   Smartphone,
+  Sparkles,
   Sun,
+  X,
 } from 'lucide-react';
-import { AI_TOOLS, SUBSCRIPTION_PLANS, type ToolCategory } from '../data/tools';
+import { AI_TOOLS, SUBSCRIPTION_PLANS, type AiToolDefinition } from '../data/tools';
+import {
+  ECOSYSTEM_CATEGORIES,
+  getProductTheme,
+  getRecentToolIds,
+  recordRecentTool,
+  type EcosystemCategoryId,
+} from '../data/designSystem';
 import {
   COUNTRY_CURRENCIES,
   formatCurrencyAmount,
@@ -31,13 +42,23 @@ interface HomePageProps {
   onOpenAuth: (mode: 'login' | 'signup') => void;
 }
 
+const FEATURED_TOOL_IDS: AiToolDefinition['id'][] = [
+  'chat',
+  'ultron',
+  'browser',
+  'studio',
+  'fashion',
+  'architecture',
+];
+
 export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
   const { firebaseUser, isVerified } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const [searchQuery, setSearchQuery] = useState('');
   const [shareOpen, setShareOpen] = useState(false);
-  const [selectedCategory, setSelectedCategory] = useState<'all' | ToolCategory>('all');
+  const [selectedCategory, setSelectedCategory] = useState<'all' | EcosystemCategoryId>('all');
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('monthly');
+  const [recentToolIds] = useState<AiToolDefinition['id'][]>(() => getRecentToolIds());
   const [countryCode, setCountryCode] = useState<string>(() => {
     try {
       return localStorage.getItem('m2m_country_code') || 'IN';
@@ -64,19 +85,55 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
   const [contactSuccess, setContactSuccess] = useState(false);
   const [contactError, setContactError] = useState<string | null>(null);
 
-  const filteredTools = useMemo(() => {
+  const openTool = (toolId: AiToolDefinition['id']) => {
+    recordRecentTool(toolId);
+    onNavigate({ view: 'tool', toolId });
+  };
+
+  const featuredTools = useMemo(
+    () =>
+      FEATURED_TOOL_IDS.map((id) => AI_TOOLS.find((t) => t.id === id)).filter(
+        (t): t is AiToolDefinition => Boolean(t)
+      ),
+    []
+  );
+
+  const recentTools = useMemo(
+    () =>
+      recentToolIds
+        .map((id) => AI_TOOLS.find((t) => t.id === id))
+        .filter((t): t is AiToolDefinition => Boolean(t)),
+    [recentToolIds]
+  );
+
+  const visibleCategories = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return AI_TOOLS.filter((tool) => {
-      const matchesCategory =
-        selectedCategory === 'all' || tool.category === selectedCategory;
-      const matchesSearch =
-        !q ||
-        tool.name.toLowerCase().includes(q) ||
-        tool.description.toLowerCase().includes(q) ||
-        tool.categoryLabel.toLowerCase().includes(q);
-      return matchesCategory && matchesSearch;
-    });
+    return ECOSYSTEM_CATEGORIES.filter(
+      (cat) => selectedCategory === 'all' || cat.id === selectedCategory
+    )
+      .map((cat) => {
+        const tools = cat.toolIds
+          .map((id) => AI_TOOLS.find((t) => t.id === id))
+          .filter((t): t is AiToolDefinition => Boolean(t))
+          .filter((tool) => {
+            if (!q) return true;
+            return (
+              tool.name.toLowerCase().includes(q) ||
+              tool.shortName.toLowerCase().includes(q) ||
+              tool.description.toLowerCase().includes(q) ||
+              tool.categoryLabel.toLowerCase().includes(q) ||
+              cat.name.toLowerCase().includes(q)
+            );
+          });
+        return { category: cat, tools };
+      })
+      .filter((group) => group.tools.length > 0);
   }, [searchQuery, selectedCategory]);
+
+  const totalMatchedTools = useMemo(
+    () => visibleCategories.reduce((acc, g) => acc + g.tools.length, 0),
+    [visibleCategories]
+  );
 
   const handlePlanSelect = (planId: 'free' | 'basic' | 'pro' | 'enterprise') => {
     if (!firebaseUser || !isVerified) {
@@ -84,7 +141,7 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
       return;
     }
     if (planId === 'free') {
-      onNavigate({ view: 'tool', toolId: 'chat' });
+      openTool('chat');
     } else {
       onNavigate({
         view: 'billing',
@@ -99,8 +156,15 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
     setContactError(null);
     setContactSuccess(false);
 
-    if (!contactName.trim() || !contactEmail.includes('@') || !contactSubject.trim() || contactMessage.trim().length < 5) {
-      setContactError('Please fill out all fields with a valid email and at least 5 characters in your message.');
+    if (
+      !contactName.trim() ||
+      !contactEmail.includes('@') ||
+      !contactSubject.trim() ||
+      contactMessage.trim().length < 5
+    ) {
+      setContactError(
+        'Please fill out all fields with a valid email and at least 5 characters in your message.'
+      );
       return;
     }
 
@@ -127,200 +191,352 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
   };
 
   return (
-    <div className="bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="bg-[#F6F8FC] dark:bg-[#101629] text-[#101629] dark:text-white transition-colors">
       {/* Hero Section */}
-      <section className="max-w-[1200px] mx-auto px-4 sm:px-6 pt-12 pb-16 lg:pt-16 lg:pb-20">
-        <div className="grid lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
-          <div className="lg:col-span-6 flex flex-col justify-center">
-            <p className="text-xs font-semibold text-blue-700 dark:text-blue-400 tracking-wide">
-              M2M AI Worldwide Workspace
-            </p>
-            <h1
-              className="mt-3 font-display font-extrabold tracking-tight text-slate-900 dark:text-white leading-[1.08]"
-              style={{ fontSize: 'clamp(2.25rem, 4vw, 3.75rem)', textWrap: 'balance' }}
-            >
-              One Platform. Every AI Tool.
-            </h1>
-            <p className="mt-5 text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
-              Chat, write, produce music &amp; beats, analyze spreadsheets, translate across languages, and plan business strategy inside one full-screen workspace built for mobile and desktop.
-            </p>
+      <section className="relative overflow-hidden border-b border-[#101629]/8 dark:border-white/8">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-28 right-0 w-[520px] h-[520px] rounded-full opacity-25 dark:opacity-30 blur-3xl"
+          style={{
+            background:
+              'radial-gradient(circle, rgba(128,85,247,0.34) 0%, rgba(22,199,223,0.18) 50%, transparent 72%)',
+          }}
+        />
 
-            {/* Live Search AI Tools Bar */}
-            <div className="mt-7 max-w-xl">
-              <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search AI tools (Chat, Music & Beats, Excel, Translation...)"
-                  aria-label="Search AI tools"
-                  className="w-full pl-11 pr-4 py-3 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
+        <div className="relative max-w-[1240px] mx-auto px-4 sm:px-6 pt-10 pb-14 lg:pt-16 lg:pb-20">
+          <div className="grid lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+            <div className="lg:col-span-6 flex flex-col justify-center">
+              <p className="text-xs font-semibold tracking-widest uppercase text-[#8055F7] dark:text-[#16C7DF]">
+                M2M AI · Everything in One Platform.
+              </p>
+
+              <h1
+                className="mt-3 font-display font-extrabold tracking-tight text-[#101629] dark:text-white leading-[1.06]"
+                style={{ fontSize: 'clamp(2.25rem, 4.2vw, 3.85rem)', textWrap: 'balance' }}
+              >
+                One Platform.{' '}
+                <span className="m2m-gradient-text">Limitless Possibilities.</span>
+              </h1>
+
+              <p className="mt-5 text-base sm:text-lg text-[#525E7A] dark:text-[#A4ADC2] leading-relaxed max-w-xl">
+                Discover AI-powered intelligence, creativity, productivity, entertainment and professional design in one connected ecosystem.
+              </p>
+
+              {/* Global Search Bar */}
+              <div className="mt-7 max-w-xl">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-[#525E7A] dark:text-[#A4ADC2] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="m2m-global-tool-search"
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search all 18 AI tools (Chat, ULTRON, Browser, Studio, Fashion, Architecture...)"
+                    aria-label="Search all AI tools"
+                    className="w-full pl-11 pr-10 py-3.5 text-sm rounded-xl border border-[#101629]/12 dark:border-white/14 bg-white dark:bg-[#172038] text-[#101629] dark:text-white placeholder:text-[#525E7A]/70 dark:placeholder:text-[#A4ADC2]/70 shadow-sm focus:outline-none focus:ring-2 focus:ring-[#8055F7]"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Clear search"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-md text-[#525E7A] dark:text-[#A4ADC2] hover:text-[#101629] dark:hover:text-white"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
 
-            {/* Auth & Primary Actions */}
-            <div className="mt-6 flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={() => onNavigate({ view: 'tool', toolId: 'chat' })}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0"
-              >
-                <span>Launch AI Chat</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
+              {/* Focused Primary CTAs */}
+              <div className="mt-6 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    document.getElementById('tools')?.scrollIntoView({ behavior: 'smooth' });
+                  }}
+                  className="inline-flex items-center gap-2 px-6 py-3 rounded-xl m2m-gradient-primary text-white text-sm font-semibold hover:opacity-95 transition-opacity whitespace-nowrap shrink-0 m2m-glow-subtle"
+                >
+                  <span>Explore AI Tools</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
 
-              <button
-                type="button"
-                onClick={() => onNavigate({ view: 'tool', toolId: 'music' })}
-                className="px-5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-semibold text-slate-900 dark:text-slate-100 transition-colors whitespace-nowrap shrink-0"
-              >
-                Music &amp; Beats Studio
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (firebaseUser && isVerified) {
+                      openTool('studio');
+                    } else {
+                      onOpenAuth('signup');
+                    }
+                  }}
+                  className="inline-flex items-center gap-2 px-6 py-3 rounded-xl border border-[#101629]/15 dark:border-white/15 bg-white dark:bg-[#202B42] hover:border-[#8055F7]/50 text-sm font-semibold text-[#101629] dark:text-white transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Sparkles className="w-4 h-4 text-[#8055F7] dark:text-[#16C7DF]" />
+                  <span>Start Creating</span>
+                </button>
+              </div>
 
-              <button
-                type="button"
-                onClick={() => onNavigate({ view: 'tool', toolId: 'browser' })}
-                className="px-5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-semibold text-slate-900 dark:text-slate-100 transition-colors whitespace-nowrap shrink-0"
-              >
-                Web Browser &amp; Player
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShareOpen(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-sm font-semibold transition-colors whitespace-nowrap shrink-0"
-              >
-                <Smartphone className="w-4 h-4" />
-                <span>Phone App, APK &amp; Share</span>
-              </button>
-
-              <PWAInstallButton />
-
-              {!firebaseUser || !isVerified ? (
-                <>
+              {/* Quiet Utility Links (App Install, APK, Account) */}
+              <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-medium text-[#525E7A] dark:text-[#A4ADC2]">
+                <button
+                  type="button"
+                  onClick={() => setShareOpen(true)}
+                  className="inline-flex items-center gap-1.5 hover:text-[#101629] dark:hover:text-white transition-colors"
+                >
+                  <Smartphone className="w-3.5 h-3.5 text-[#16C7DF]" />
+                  <span>Get Android APK &amp; Mobile App</span>
+                </button>
+                <PWAInstallButton compact />
+                {firebaseUser && isVerified ? (
                   <button
                     type="button"
-                    onClick={() => onOpenAuth('signup')}
-                    className="px-5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-semibold text-slate-900 dark:text-slate-100 transition-colors whitespace-nowrap shrink-0"
+                    onClick={() => onNavigate({ view: 'dashboard' })}
+                    className="hover:text-[#8055F7] dark:hover:text-[#16C7DF] transition-colors"
                   >
-                    Sign Up Free
+                    Open Dashboard →
                   </button>
+                ) : (
                   <button
                     type="button"
                     onClick={() => onOpenAuth('login')}
-                    className="px-4 py-2.5 text-sm font-semibold text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
+                    className="hover:text-[#8055F7] dark:hover:text-[#16C7DF] transition-colors"
                   >
-                    Login
+                    Sign in to existing account →
                   </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => onNavigate({ view: 'dashboard' })}
-                  className="px-5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-semibold text-slate-900 dark:text-slate-100 transition-colors whitespace-nowrap shrink-0"
-                >
-                  Open Dashboard
-                </button>
-              )}
+                )}
+              </div>
             </div>
-          </div>
 
-          <div className="lg:col-span-6">
-            <div className="h-full min-h-[260px] lg:min-h-[400px] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-200 dark:bg-slate-900 relative">
-              <img
-                src="/src/assets/images/hero_m2m_workspace_1796385209233.jpg"
-                alt="M2M AI modern workspace environment"
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
-              />
-              <div className="absolute inset-x-0 bottom-0 p-5 bg-gradient-to-t from-black/80 via-black/40 to-transparent">
-                <p className="text-xs font-medium text-slate-200">
-                  Server-verified Gemini text intelligence · Cloud conversation history · {AI_TOOLS.length} specialized workspaces
-                </p>
+            {/* Hero Ecosystem Showcase Frame */}
+            <div className="lg:col-span-6">
+              <div className="rounded-2xl overflow-hidden border border-[#101629]/12 dark:border-white/14 bg-white dark:bg-[#172038] shadow-xl">
+                <div className="relative h-[250px] sm:h-[310px] overflow-hidden bg-[#101629]">
+                  <img
+                    src="/src/assets/images/hero_m2m_workspace_1796385209233.jpg"
+                    alt="M2M AI connected platform workspace"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover opacity-90"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#101629] via-[#101629]/35 to-transparent" />
+                  <div className="absolute inset-x-0 bottom-0 p-5 sm:p-6">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[#16C7DF]">
+                      Connected Platform Architecture
+                    </p>
+                    <p className="mt-1 text-sm sm:text-base font-display font-bold text-white">
+                      {AI_TOOLS.length} Specialized AI, Media &amp; Design Workspaces
+                    </p>
+                  </div>
+                </div>
+
+                {/* 3 Pillar Quick-Jump Grid inside Hero Card */}
+                <div className="p-4 sm:p-5 grid sm:grid-cols-3 gap-3 bg-white dark:bg-[#172038]">
+                  {ECOSYSTEM_CATEGORIES.map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategory(cat.id);
+                        document.getElementById('tools')?.scrollIntoView({ behavior: 'smooth' });
+                      }}
+                      className="text-left p-3.5 rounded-xl border border-[#101629]/10 dark:border-white/10 bg-[#F6F8FC] dark:bg-[#202B42]/70 hover:border-[#8055F7]/50 transition-colors group"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`text-[11px] font-semibold ${cat.accentTextClass}`}>
+                          {cat.code}
+                        </span>
+                        <span className="font-mono text-[11px] tabular-nums text-[#525E7A] dark:text-[#A4ADC2]">
+                          {cat.toolIds.length}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs font-bold text-[#101629] dark:text-white group-hover:text-[#8055F7] dark:group-hover:text-[#16C7DF] transition-colors">
+                        {cat.name}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-[#525E7A] dark:text-[#A4ADC2] line-clamp-1">
+                        {cat.tagline}
+                      </p>
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           </div>
-        </div>
 
-        {/* 4-Column Summary Strip Below Hero */}
-        <div className="mt-10 grid grid-cols-2 lg:grid-cols-4 gap-4 border-t border-b border-slate-200 dark:border-slate-800 py-6">
-          <div>
-            <p className="font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
-              {AI_TOOLS.length}
-            </p>
-            <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-              Dedicated AI Workspaces
-            </p>
-          </div>
-          <div>
-            <p className="font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
-              {AI_TOOLS.filter((t) => t.engineStatus === 'active').length} Active
-            </p>
-            <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-              Live AI, Voice &amp; Browser Tools
-            </p>
-          </div>
-          <div>
-            <p className="font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
-              25 / day
-            </p>
-            <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-              Free Tier Daily Allowance
-            </p>
-          </div>
-          <div>
-            <p className="font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
-              Server-Side
-            </p>
-            <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-              Protected API Keys & Rate Limits
-            </p>
+          {/* 4-Column Summary Strip */}
+          <div className="mt-12 grid grid-cols-2 lg:grid-cols-4 gap-5 border-t border-[#101629]/10 dark:border-white/10 pt-7">
+            <div>
+              <p className="font-mono text-2xl sm:text-3xl font-bold tabular-nums text-[#101629] dark:text-white">
+                {AI_TOOLS.length}
+              </p>
+              <p className="mt-1 text-xs text-[#525E7A] dark:text-[#A4ADC2]">
+                Connected AI &amp; Design Workspaces
+              </p>
+            </div>
+            <div>
+              <p className="font-mono text-2xl sm:text-3xl font-bold tabular-nums text-[#101629] dark:text-white">
+                3 Pillars
+              </p>
+              <p className="mt-1 text-xs text-[#525E7A] dark:text-[#A4ADC2]">
+                Intelligence, Media &amp; Design Studios
+              </p>
+            </div>
+            <div>
+              <p className="font-mono text-2xl sm:text-3xl font-bold tabular-nums text-[#101629] dark:text-white">
+                25 / day
+              </p>
+              <p className="mt-1 text-xs text-[#525E7A] dark:text-[#A4ADC2]">
+                Free Starter Daily Allowance
+              </p>
+            </div>
+            <div>
+              <p className="font-mono text-2xl sm:text-3xl font-bold tabular-nums text-[#101629] dark:text-white">
+                Cross-Device
+              </p>
+              <p className="mt-1 text-xs text-[#525E7A] dark:text-[#A4ADC2]">
+                Web, Mobile PWA &amp; Desktop Sync
+              </p>
+            </div>
           </div>
         </div>
       </section>
 
-      {/* Featured & Searchable 10 AI Tools Directory */}
-      <section id="tools" className="max-w-[1200px] mx-auto px-4 sm:px-6 py-14">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
+      {/* Recently Used & Featured Flagship Strip */}
+      <section className="max-w-[1240px] mx-auto px-4 sm:px-6 pt-12 pb-4 space-y-10">
+        {recentTools.length > 0 && (
           <div>
-            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-              Every specialized tool in one place
-            </h2>
-            <p className="mt-2 text-sm sm:text-base text-slate-600 dark:text-slate-400 max-w-2xl">
-              Select any workspace below to open its dedicated controls, starter prompts, and persistent thread history.
+            <div className="flex items-center justify-between gap-4 mb-4">
+              <div className="flex items-center gap-2">
+                <Clock className="w-4 h-4 text-[#8055F7] dark:text-[#16C7DF]" />
+                <h2 className="text-sm font-bold uppercase tracking-wider text-[#525E7A] dark:text-[#A4ADC2]">
+                  Continue Where You Left Off
+                </h2>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              {recentTools.map((tool) => {
+                const pTheme = getProductTheme(tool.id);
+                return (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    onClick={() => openTool(tool.id)}
+                    className={`group text-left p-3.5 rounded-xl border border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#172038] ${pTheme.ringHoverClass} transition-colors flex items-center gap-3`}
+                  >
+                    <span
+                      className={`w-9 h-9 rounded-lg ${pTheme.iconBgClass} ${pTheme.iconTextClass} flex items-center justify-center shrink-0`}
+                    >
+                      <ToolIcon toolId={tool.id} className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-[#101629] dark:text-white truncate">
+                        {tool.shortName}
+                      </p>
+                      <p className="text-[11px] text-[#525E7A] dark:text-[#A4ADC2] truncate">
+                        Resume →
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        <div>
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-4">
+            <div className="flex items-center gap-2">
+              <Layers className="w-4 h-4 text-[#8055F7] dark:text-[#16C7DF]" />
+              <h2 className="text-sm font-bold uppercase tracking-wider text-[#525E7A] dark:text-[#A4ADC2]">
+                Featured Flagship Workspaces
+              </h2>
+            </div>
+            <p className="text-xs text-[#525E7A] dark:text-[#A4ADC2]">
+              One-click launch with your saved cloud workspace history
             </p>
           </div>
 
-          <div className="flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg self-start">
-            {(
-              [
-                { id: 'all', label: 'All Tools' },
-                { id: 'productivity', label: 'Productivity' },
-                { id: 'engineering', label: 'Engineering' },
-                { id: 'creative', label: 'Creative' },
-              ] as const
-            ).map((tab) => (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
+            {featuredTools.map((tool) => {
+              const pTheme = getProductTheme(tool.id);
+              return (
+                <button
+                  key={tool.id}
+                  type="button"
+                  onClick={() => openTool(tool.id)}
+                  className={`group relative overflow-hidden text-left p-4 rounded-xl border border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#172038] ${pTheme.ringHoverClass} transition-all flex flex-col justify-between`}
+                >
+                  <div className={`absolute inset-x-0 top-0 h-0.5 ${pTheme.accentBarClass}`} />
+                  <div>
+                    <span
+                      className={`w-9 h-9 rounded-lg ${pTheme.iconBgClass} ${pTheme.iconTextClass} flex items-center justify-center`}
+                    >
+                      <ToolIcon toolId={tool.id} className="w-4 h-4" />
+                    </span>
+                    <h3 className="mt-3 text-sm font-bold text-[#101629] dark:text-white">
+                      {tool.shortName}
+                    </h3>
+                    <p className="mt-1 text-[11px] text-[#525E7A] dark:text-[#A4ADC2] line-clamp-2">
+                      {tool.categoryLabel}
+                    </p>
+                  </div>
+                  <span className="mt-3 text-[11px] font-semibold text-[#8055F7] dark:text-[#16C7DF] inline-flex items-center gap-1">
+                    Launch
+                    <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* Main Ecosystem Category Showcase & Directory */}
+      <section id="tools" className="max-w-[1240px] mx-auto px-4 sm:px-6 py-14">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5 mb-10">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#8055F7] dark:text-[#16C7DF]">
+              M2M AI Ecosystem Directory
+            </p>
+            <h2 className="mt-1.5 text-2xl sm:text-3xl font-bold tracking-tight text-[#101629] dark:text-white">
+              Three connected pillars. All 18 workspaces.
+            </h2>
+            <p className="mt-2 text-sm sm:text-base text-[#525E7A] dark:text-[#A4ADC2] max-w-2xl">
+              Switch categories or filter by keyword to open any workspace with its own dedicated tools and product-matched theme.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 p-1.5 bg-[#E8ECF5]/80 dark:bg-[#172038] border border-[#101629]/10 dark:border-white/10 rounded-xl self-start">
+            <button
+              type="button"
+              onClick={() => setSelectedCategory('all')}
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                selectedCategory === 'all'
+                  ? 'm2m-gradient-primary text-white shadow-xs'
+                  : 'text-[#525E7A] dark:text-[#A4ADC2] hover:text-[#101629] dark:hover:text-white'
+              }`}
+            >
+              All ({AI_TOOLS.length})
+            </button>
+            {ECOSYSTEM_CATEGORIES.map((cat) => (
               <button
-                key={tab.id}
+                key={cat.id}
                 type="button"
-                onClick={() => setSelectedCategory(tab.id)}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                  selectedCategory === tab.id
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                onClick={() => setSelectedCategory(cat.id)}
+                className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                  selectedCategory === cat.id
+                    ? 'm2m-gradient-primary text-white shadow-xs'
+                    : 'text-[#525E7A] dark:text-[#A4ADC2] hover:text-[#101629] dark:hover:text-white'
                 }`}
               >
-                {tab.label}
+                {cat.name} ({cat.toolIds.length})
               </button>
             ))}
           </div>
         </div>
 
-        {filteredTools.length === 0 ? (
-          <div className="p-10 text-center rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-            <p className="text-sm text-slate-600 dark:text-slate-400">
+        {totalMatchedTools === 0 ? (
+          <div className="p-10 text-center rounded-2xl border border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#172038]">
+            <p className="text-sm text-[#525E7A] dark:text-[#A4ADC2]">
               No AI tools matched "{searchQuery}".
             </p>
             <button
@@ -329,63 +545,96 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
                 setSearchQuery('');
                 setSelectedCategory('all');
               }}
-              className="mt-3 px-4 py-2 text-xs font-semibold rounded-lg bg-blue-700 text-white"
+              className="mt-4 px-5 py-2 text-xs font-semibold rounded-lg m2m-gradient-primary text-white"
             >
               Reset Filter
             </button>
           </div>
         ) : (
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
-            {filteredTools.map((tool) => (
-              <button
-                key={tool.id}
-                type="button"
-                onClick={() => onNavigate({ view: 'tool', toolId: tool.id })}
-                className="group text-left p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-600/60 dark:hover:border-blue-500/60 transition-colors flex flex-col justify-between"
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-                    <span>
-                      {tool.index}. {tool.categoryLabel}
-                    </span>
-                    <span
-                      className={
-                        tool.engineStatus === 'active'
-                          ? 'text-emerald-700 dark:text-emerald-400 font-medium'
-                          : 'text-amber-700 dark:text-amber-400 font-medium'
-                      }
-                    >
-                      {tool.engineLabel}
-                    </span>
-                  </div>
-
-                  <div className="mt-4 flex items-center gap-3">
-                    <span className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 flex items-center justify-center shrink-0">
-                      <ToolIcon toolId={tool.id} className="w-4 h-4" />
-                    </span>
-                    <h3 className="text-base font-bold text-slate-900 dark:text-white group-hover:text-blue-700 dark:group-hover:text-blue-400 transition-colors">
-                      {tool.name}
+          <div className="space-y-12">
+            {visibleCategories.map(({ category, tools }) => (
+              <div key={category.id} className="space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 pb-3 border-b border-[#101629]/10 dark:border-white/10">
+                  <div>
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className={`text-xs font-bold uppercase tracking-wider ${category.accentTextClass}`}
+                      >
+                        {category.code}
+                      </span>
+                      <span className="text-xs text-[#525E7A] dark:text-[#A4ADC2] font-mono tabular-nums">
+                        {tools.length} {tools.length === 1 ? 'Workspace' : 'Workspaces'}
+                      </span>
+                    </div>
+                    <h3 className="mt-1 text-xl font-bold text-[#101629] dark:text-white">
+                      {category.name}
                     </h3>
                   </div>
-
-                  <p className="mt-3 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                    {tool.description}
+                  <p className="text-xs sm:text-sm text-[#525E7A] dark:text-[#A4ADC2] max-w-xl">
+                    {category.description}
                   </p>
                 </div>
 
-                <div className="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs font-semibold text-blue-700 dark:text-blue-400">
-                  <span>Open Tool</span>
-                  <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                  {tools.map((tool) => {
+                    const pTheme = getProductTheme(tool.id);
+                    return (
+                      <button
+                        key={tool.id}
+                        type="button"
+                        onClick={() => openTool(tool.id)}
+                        className={`group relative overflow-hidden text-left p-6 rounded-2xl border border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#172038] ${pTheme.ringHoverClass} transition-all hover:-translate-y-0.5 hover:shadow-lg flex flex-col justify-between`}
+                      >
+                        <div
+                          className={`absolute inset-x-0 top-0 h-1 opacity-75 group-hover:opacity-100 transition-opacity ${pTheme.accentBarClass}`}
+                        />
+
+                        <div>
+                          <div className="flex items-center justify-between gap-2 text-xs text-[#525E7A] dark:text-[#A4ADC2]">
+                            <span className="font-mono tabular-nums">
+                              {tool.index} · {tool.categoryLabel}
+                            </span>
+                            <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                              {pTheme.paletteName}
+                            </span>
+                          </div>
+
+                          <div className="mt-4 flex items-center gap-3.5">
+                            <span
+                              className={`w-10 h-10 rounded-xl ${pTheme.iconBgClass} ${pTheme.iconTextClass} flex items-center justify-center shrink-0`}
+                            >
+                              <ToolIcon toolId={tool.id} className="w-5 h-5" />
+                            </span>
+                            <h4 className="text-base font-bold text-[#101629] dark:text-white group-hover:text-[#8055F7] dark:group-hover:text-[#16C7DF] transition-colors">
+                              {tool.name}
+                            </h4>
+                          </div>
+
+                          <p className="mt-3 text-sm text-[#525E7A] dark:text-[#A4ADC2] leading-relaxed">
+                            {tool.description}
+                          </p>
+                        </div>
+
+                        <div className="mt-5 pt-4 border-t border-[#101629]/8 dark:border-white/8 flex items-center justify-between text-xs font-semibold text-[#8055F7] dark:text-[#16C7DF]">
+                          <span className="truncate pr-2">{tool.engineLabel}</span>
+                          <span className="inline-flex items-center gap-1 shrink-0">
+                            Open
+                            <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
-              </button>
+              </div>
             ))}
           </div>
         )}
 
-        {/* Asymmetric Capability Spotlight */}
-        <div className="mt-12 grid lg:grid-cols-2 gap-6">
-          <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 grid sm:grid-cols-5 items-stretch">
-            <div className="sm:col-span-2 min-h-[180px] bg-slate-200 dark:bg-slate-800">
+        {/* Featured Creative & Intelligence Spotlights */}
+        <div className="mt-14 grid lg:grid-cols-2 gap-6">
+          <div className="rounded-2xl overflow-hidden border border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#172038] grid sm:grid-cols-5 items-stretch">
+            <div className="sm:col-span-2 min-h-[190px] bg-[#E8ECF5] dark:bg-[#202B42]">
               <img
                 src="/src/assets/images/tool_showcase_writing_1796385210495.jpg"
                 alt="Editorial writing workspace"
@@ -395,20 +644,20 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
             </div>
             <div className="sm:col-span-3 p-6 flex flex-col justify-between">
               <div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs font-semibold text-[#8055F7] dark:text-[#16C7DF]">
                   Writing · Translation · Social
                 </p>
-                <h3 className="mt-2 text-lg font-bold text-slate-900 dark:text-white">
+                <h3 className="mt-2 text-lg font-bold text-[#101629] dark:text-white">
                   Built for multilingual publishing teams
                 </h3>
-                <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Draft long-form articles, adapt tone across 8+ languages, and spin out LinkedIn or X threads without switching apps.
+                <p className="mt-2 text-sm text-[#525E7A] dark:text-[#A4ADC2] leading-relaxed">
+                  Draft long-form articles, adapt tone across 8+ languages, and spin out social threads without switching apps.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => onNavigate({ view: 'tool', toolId: 'writing' })}
-                className="mt-4 self-start text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
+                onClick={() => openTool('writing')}
+                className="mt-4 self-start text-xs font-semibold text-[#8055F7] dark:text-[#16C7DF] hover:underline inline-flex items-center gap-1"
               >
                 <span>Open AI Writing Assistant</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -416,40 +665,58 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
             </div>
           </div>
 
-          <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 grid sm:grid-cols-5 items-stretch">
-            <div className="sm:col-span-2 min-h-[180px] bg-slate-950 p-5 flex flex-col justify-between text-white">
-              <div className="text-[11px] font-mono text-blue-400">DAW · 140 BPM · F MINOR</div>
+          <div className="rounded-2xl overflow-hidden border border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#172038] grid sm:grid-cols-5 items-stretch">
+            <div className="sm:col-span-2 min-h-[190px] bg-[#101629] p-5 flex flex-col justify-between text-white">
+              <div className="text-[11px] font-mono text-[#16C7DF]">DAW · 140 BPM · F MINOR</div>
               <div className="flex items-end gap-1.5 h-20 my-2" aria-hidden="true">
                 {[36, 68, 48, 86, 62, 92, 54, 78, 42, 88, 70, 52].map((pct, i) => (
                   <div
                     key={i}
-                    className="flex-1 rounded-t bg-gradient-to-t from-blue-600 via-cyan-500 to-indigo-400"
+                    className="flex-1 rounded-t bg-gradient-to-t from-[#8055F7] to-[#16C7DF]"
                     style={{ height: `${pct}%` }}
                   />
                 ))}
               </div>
-              <div className="text-[11px] font-mono text-slate-400">6-Track Drums · 808 · WAV</div>
+              <div className="text-[11px] font-mono text-[#A4ADC2]">14-Track Synth · 808 · WAV</div>
             </div>
             <div className="sm:col-span-3 p-6 flex flex-col justify-between">
               <div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Music &amp; Beats · Studio DAW · WAV Export
+                <p className="text-xs font-semibold text-[#8055F7] dark:text-[#16C7DF]">
+                  Music &amp; Beats · M2M Studio · Fashion &amp; Architecture
                 </p>
-                <h3 className="mt-2 text-lg font-bold text-slate-900 dark:text-white">
-                  Pro multi-track beat studio &amp; synth workstation
+                <h3 className="mt-2 text-lg font-bold text-[#101629] dark:text-white">
+                  Pro multimedia, audio &amp; design workstations
                 </h3>
-                <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Compose Trap, Lo-Fi, EDM, or Desi beats with AI, record vocals on mic, shape reverb &amp; FX, and export lossless WAV files.
+                <p className="mt-2 text-sm text-[#525E7A] dark:text-[#A4ADC2] leading-relaxed">
+                  Compose studio audio, edit photos and multitrack video, design original apparel patterns, or plan 2D architectural interiors.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => onNavigate({ view: 'tool', toolId: 'music' })}
-                className="mt-4 self-start text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
-              >
-                <span>Open AI Music &amp; Beats Assistant</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
+              <div className="mt-4 flex flex-wrap gap-4">
+                <button
+                  type="button"
+                  onClick={() => openTool('music')}
+                  className="text-xs font-semibold text-[#8055F7] dark:text-[#16C7DF] hover:underline inline-flex items-center gap-1"
+                >
+                  <span>Music DAW</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openTool('fashion')}
+                  className="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline inline-flex items-center gap-1"
+                >
+                  <span>Fashion Studio</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openTool('architecture')}
+                  className="text-xs font-semibold text-teal-600 dark:text-teal-400 hover:underline inline-flex items-center gap-1"
+                >
+                  <span>Architecture</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -458,22 +725,25 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
       {/* Pricing Section */}
       <section
         id="pricing"
-        className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 py-16"
+        className="border-t border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#172038]/60 py-16"
       >
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6">
+        <div className="max-w-[1240px] mx-auto px-4 sm:px-6">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-10">
             <div>
-              <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#8055F7] dark:text-[#16C7DF]">
+                Flexible Ecosystem Access
+              </p>
+              <h2 className="mt-1.5 text-2xl sm:text-3xl font-bold tracking-tight text-[#101629] dark:text-white">
                 Transparent plans that scale with usage
               </h2>
-              <p className="mt-2 text-sm sm:text-base text-slate-600 dark:text-slate-400">
+              <p className="mt-2 text-sm sm:text-base text-[#525E7A] dark:text-[#A4ADC2]">
                 Start free with 25 daily AI requests. Select your country currency to preview local pricing.
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-3 self-start">
-              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
-                <Globe className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#101629]/12 dark:border-white/12 bg-[#F6F8FC] dark:bg-[#202B42]">
+                <Globe className="w-3.5 h-3.5 text-[#525E7A] dark:text-[#A4ADC2] shrink-0" />
                 <label htmlFor="home-country-currency" className="sr-only">
                   Country and Currency
                 </label>
@@ -481,13 +751,13 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
                   id="home-country-currency"
                   value={countryCode}
                   onChange={(e) => handleCountryChange(e.target.value)}
-                  className="bg-transparent text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none"
+                  className="bg-transparent text-xs font-semibold text-[#101629] dark:text-white focus:outline-none"
                 >
                   {COUNTRY_CURRENCIES.map((c) => (
                     <option
                       key={c.countryCode}
                       value={c.countryCode}
-                      className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                      className="bg-white dark:bg-[#172038] text-[#101629] dark:text-white"
                     >
                       {c.countryName} ({c.currency} {c.symbol.trim()})
                     </option>
@@ -495,14 +765,14 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
                 </select>
               </div>
 
-              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+              <div className="flex items-center gap-1 p-1 bg-[#E8ECF5] dark:bg-[#202B42] rounded-lg">
                 <button
                   type="button"
                   onClick={() => setBillingCycle('monthly')}
                   className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
                     billingCycle === 'monthly'
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400'
+                      ? 'bg-white dark:bg-[#101629] text-[#101629] dark:text-white shadow-xs'
+                      : 'text-[#525E7A] dark:text-[#A4ADC2]'
                   }`}
                 >
                   Monthly
@@ -512,8 +782,8 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
                   onClick={() => setBillingCycle('annual')}
                   className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
                     billingCycle === 'annual'
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400'
+                      ? 'bg-white dark:bg-[#101629] text-[#101629] dark:text-white shadow-xs'
+                      : 'text-[#525E7A] dark:text-[#A4ADC2]'
                   }`}
                 >
                   Annual (Save 20%)
@@ -537,32 +807,38 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
               return (
                 <div
                   key={plan.id}
-                  className={`p-7 rounded-xl border flex flex-col justify-between bg-white dark:bg-slate-900 ${
+                  className={`p-7 rounded-2xl border flex flex-col justify-between bg-white dark:bg-[#172038] transition-colors ${
                     isPro
-                      ? 'border-blue-600 dark:border-blue-500'
-                      : 'border-slate-200 dark:border-slate-800'
+                      ? 'border-[#8055F7] dark:border-[#8055F7] m2m-glow-subtle'
+                      : 'border-[#101629]/10 dark:border-white/10'
                   }`}
                 >
                   <div>
-                    <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    <p
+                      className={`text-xs font-semibold ${
+                        isPro
+                          ? 'text-[#8055F7] dark:text-[#16C7DF]'
+                          : 'text-[#525E7A] dark:text-[#A4ADC2]'
+                      }`}
+                    >
                       {plan.audience}
                     </p>
-                    <h3 className="mt-1 text-xl font-bold text-slate-900 dark:text-white">
+                    <h3 className="mt-1 text-xl font-bold text-[#101629] dark:text-white">
                       {plan.name}
                     </h3>
 
                     <div className="mt-4 flex items-baseline gap-1.5">
-                      <span className="font-mono text-3xl sm:text-4xl font-bold tabular-nums text-slate-900 dark:text-white">
+                      <span className="font-mono text-3xl sm:text-4xl font-bold tabular-nums text-[#101629] dark:text-white">
                         {formattedMonthly}
                       </span>
-                      <span className="text-xs text-slate-500 dark:text-slate-400">
+                      <span className="text-xs text-[#525E7A] dark:text-[#A4ADC2]">
                         {pricing.country.currency} / month
                       </span>
                     </div>
                     {plan.id !== 'free' && billingCycle === 'annual' && (
                       <div className="mt-1 space-y-0.5">
-                        <p className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                          <span className="line-through mr-1.5 text-slate-400">
+                        <p className="text-xs font-mono tabular-nums text-[#525E7A] dark:text-[#A4ADC2]">
+                          <span className="line-through mr-1.5 opacity-70">
                             {formatCurrencyAmount(pricing.regularAnnualTotal, countryCode)}
                           </span>
                           <span>
@@ -571,23 +847,24 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
                         </p>
                         {pricing.savingsAmount > 0 && (
                           <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                            Save {formatCurrencyAmount(pricing.savingsAmount, countryCode)} ({pricing.discountPercent}% Off Yearly Discount) · Autopay Enabled
+                            Save {formatCurrencyAmount(pricing.savingsAmount, countryCode)} (
+                            {pricing.discountPercent}% Off Yearly Discount) · Autopay Enabled
                           </p>
                         )}
                       </div>
                     )}
 
-                    <p className="mt-3 text-sm text-slate-600 dark:text-slate-400">
+                    <p className="mt-3 text-sm text-[#525E7A] dark:text-[#A4ADC2]">
                       {plan.summary}
                     </p>
 
-                    <ul className="mt-6 space-y-2.5 border-t border-slate-100 dark:border-slate-800 pt-5">
+                    <ul className="mt-6 space-y-2.5 border-t border-[#101629]/8 dark:border-white/8 pt-5">
                       {plan.specs.map((spec) => (
                         <li
                           key={spec}
-                          className="flex items-start gap-2.5 text-sm text-slate-700 dark:text-slate-300"
+                          className="flex items-start gap-2.5 text-sm text-[#101629]/85 dark:text-[#E8ECF5]"
                         >
-                          <Check className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0 mt-0.5" />
+                          <Check className="w-4 h-4 text-[#8055F7] dark:text-[#16C7DF] shrink-0 mt-0.5" />
                           <span>{spec}</span>
                         </li>
                       ))}
@@ -597,10 +874,10 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
                   <button
                     type="button"
                     onClick={() => handlePlanSelect(plan.id)}
-                    className={`mt-8 w-full py-2.5 px-4 rounded-lg text-sm font-semibold transition-colors whitespace-nowrap ${
+                    className={`mt-8 w-full py-2.5 px-4 rounded-xl text-sm font-semibold transition-all whitespace-nowrap ${
                       isPro
-                        ? 'bg-blue-700 hover:bg-blue-800 text-white'
-                        : 'border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-900 dark:text-white'
+                        ? 'm2m-gradient-primary text-white hover:opacity-95 shadow-sm'
+                        : 'border border-[#101629]/15 dark:border-white/15 hover:bg-[#E8ECF5] dark:hover:bg-[#202B42] text-[#101629] dark:text-white'
                     }`}
                   >
                     {plan.cta}
@@ -610,19 +887,23 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
             })}
           </div>
 
-          <div className="mt-8 p-4 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/60 dark:bg-blue-950/25 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs text-slate-700 dark:text-slate-300">
+          <div className="mt-8 p-5 rounded-2xl border border-[#8055F7]/25 dark:border-[#8055F7]/35 bg-[#8055F7]/6 dark:bg-[#202B42]/70 flex flex-col md:flex-row md:items-center justify-between gap-4 text-xs text-[#101629]/85 dark:text-[#E8ECF5]">
             <div className="space-y-1">
-              <p className="font-semibold text-slate-900 dark:text-white">
-                First-time public offer: Use coupon <code className="font-mono px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-800">M2Mfamily99</code> for 1 month on Basic (₹199 → ₹99, 1-time only) · Or start any paid plan at ₹29 for 30 days.
+              <p className="font-semibold text-[#101629] dark:text-white">
+                First-time public offer: Use coupon{' '}
+                <code className="font-mono px-1.5 py-0.5 rounded bg-white dark:bg-[#101629] border border-[#8055F7]/30 text-[#8055F7] dark:text-[#16C7DF]">
+                  M2Mfamily99
+                </code>{' '}
+                for 1 month on Basic (₹199 → ₹99, 1-time only) · Or start any paid plan at ₹29 for 30 days.
               </p>
-              <p className="text-slate-600 dark:text-slate-400">
+              <p className="text-[#525E7A] dark:text-[#A4ADC2]">
                 ₹29 starter auto-activates Autopay &amp; switches to your chosen plan amount after 30 days (₹29 is non-refundable; cancel anytime). Accepted in {getCountryConfig(countryCode).currency}: Cards, PayPal, Wise, Payoneer, UPI, PhonePe, GPay, Amazon Pay, Bank.
               </p>
             </div>
             <button
               type="button"
               onClick={() => handlePlanSelect('basic')}
-              className="px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold whitespace-nowrap shrink-0 self-start md:self-auto transition-colors"
+              className="px-4 py-2.5 rounded-xl m2m-gradient-primary text-white font-semibold whitespace-nowrap shrink-0 self-start md:self-auto hover:opacity-95 transition-opacity"
             >
               Try Basic / ₹29 Starter →
             </button>
@@ -631,29 +912,32 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
       </section>
 
       {/* Contact Section */}
-      <section id="contact" className="max-w-[1200px] mx-auto px-4 sm:px-6 py-16">
+      <section id="contact" className="max-w-[1240px] mx-auto px-4 sm:px-6 py-16">
         <div className="grid lg:grid-cols-12 gap-10">
           <div className="lg:col-span-5">
-            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#8055F7] dark:text-[#16C7DF]">
+              Support &amp; Enterprise
+            </p>
+            <h2 className="mt-1.5 text-2xl sm:text-3xl font-bold tracking-tight text-[#101629] dark:text-white">
               Questions or custom team rollout?
             </h2>
-            <p className="mt-3 text-sm sm:text-base text-slate-600 dark:text-slate-400 leading-relaxed">
+            <p className="mt-3 text-sm sm:text-base text-[#525E7A] dark:text-[#A4ADC2] leading-relaxed">
               Send a message directly to the M2M AI team. All inquiries are stored securely in Firestore and reviewed inside the Admin Console.
             </p>
-            <div className="mt-6 space-y-2 text-sm text-slate-600 dark:text-slate-400">
+            <div className="mt-6 space-y-2 text-sm text-[#525E7A] dark:text-[#A4ADC2]">
               <p>Worldwide coverage · 24/7 Cloud Availability</p>
-              <p>Direct support for Enterprise quotas & custom integrations</p>
+              <p>Direct support for Enterprise quotas &amp; custom integrations</p>
             </div>
           </div>
 
           <div className="lg:col-span-7">
             <form
               onSubmit={handleContactSubmit}
-              className="p-6 sm:p-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4"
+              className="p-6 sm:p-8 rounded-2xl border border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#172038] space-y-4 shadow-sm"
             >
               <div className="grid sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-[#525E7A] dark:text-[#A4ADC2] mb-1">
                     Name
                   </label>
                   <input
@@ -663,11 +947,11 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
                     placeholder="Your name"
                     required
                     maxLength={120}
-                    className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#101629]/12 dark:border-white/12 bg-[#F6F8FC] dark:bg-[#101629] text-[#101629] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#8055F7]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-[#525E7A] dark:text-[#A4ADC2] mb-1">
                     Email
                   </label>
                   <input
@@ -677,13 +961,13 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
                     placeholder="you@domain.com"
                     required
                     maxLength={200}
-                    className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#101629]/12 dark:border-white/12 bg-[#F6F8FC] dark:bg-[#101629] text-[#101629] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#8055F7]"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-medium text-[#525E7A] dark:text-[#A4ADC2] mb-1">
                   Subject
                 </label>
                 <input
@@ -693,12 +977,12 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
                   placeholder="How can we help?"
                   required
                   maxLength={200}
-                  className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#101629]/12 dark:border-white/12 bg-[#F6F8FC] dark:bg-[#101629] text-[#101629] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#8055F7]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-medium text-[#525E7A] dark:text-[#A4ADC2] mb-1">
                   Message
                 </label>
                 <textarea
@@ -708,7 +992,7 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
                   placeholder="Tell us about your team or question..."
                   required
                   maxLength={4000}
-                  className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#101629]/12 dark:border-white/12 bg-[#F6F8FC] dark:bg-[#101629] text-[#101629] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#8055F7]"
                 />
               </div>
 
@@ -726,7 +1010,7 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
               <button
                 type="submit"
                 disabled={contactLoading}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold transition-colors disabled:opacity-60"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl m2m-gradient-primary text-white text-sm font-semibold hover:opacity-95 transition-opacity disabled:opacity-60"
               >
                 {contactLoading ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -741,43 +1025,47 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
       </section>
 
       {/* Quiet Footer */}
-      <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950">
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
+      <footer className="border-t border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#101629]">
+        <div className="max-w-[1240px] mx-auto px-4 sm:px-6 py-10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
           <div>
-            <BrandMark />
-            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-              One Platform. Every AI Tool. © {new Date().getFullYear()} M2M AI.
+            <BrandMark showTagline />
+            <p className="mt-2.5 text-xs text-[#525E7A] dark:text-[#A4ADC2]">
+              Everything in One Platform. © {new Date().getFullYear()} M2M AI.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-5 text-xs font-medium text-slate-600 dark:text-slate-400">
+          <div className="flex flex-wrap items-center gap-5 text-xs font-medium text-[#525E7A] dark:text-[#A4ADC2]">
             <button
               type="button"
               onClick={() => onNavigate({ view: 'privacy' })}
-              className="hover:text-slate-900 dark:hover:text-white transition-colors"
+              className="hover:text-[#101629] dark:hover:text-white transition-colors"
             >
               Privacy Policy
             </button>
             <button
               type="button"
               onClick={() => onNavigate({ view: 'terms' })}
-              className="hover:text-slate-900 dark:hover:text-white transition-colors"
+              className="hover:text-[#101629] dark:hover:text-white transition-colors"
             >
               Terms of Service
             </button>
             <button
               type="button"
               onClick={() => onNavigate({ view: 'publish' })}
-              className="hover:text-slate-900 dark:hover:text-white transition-colors"
+              className="hover:text-[#101629] dark:hover:text-white transition-colors"
             >
               Publishing Guide
             </button>
             <button
               type="button"
               onClick={toggleTheme}
-              className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-white transition-colors"
+              className="inline-flex items-center gap-1.5 hover:text-[#101629] dark:hover:text-white transition-colors"
             >
-              {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+              {theme === 'dark' ? (
+                <Sun className="w-3.5 h-3.5" />
+              ) : (
+                <Moon className="w-3.5 h-3.5" />
+              )}
               <span>{theme === 'dark' ? 'Light Theme' : 'Dark Theme'}</span>
             </button>
           </div>

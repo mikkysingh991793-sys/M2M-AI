@@ -1,5 +1,4 @@
-export const M2M_PUBLIC_APP_URL =
-  'https://ais-pre-7zzocm5h26lfsvbgkjri6x-808479319165.asia-southeast1.run.app';
+export const M2M_PUBLIC_APP_URL = 'https://m2m-ai.ai.studio';
 
 export interface AndroidApkConfig {
   appName: string;

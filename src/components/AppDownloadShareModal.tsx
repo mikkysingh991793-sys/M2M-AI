@@ -295,15 +295,15 @@ export function AppDownloadShareModal({ isOpen, onClose }: AppDownloadShareModal
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/70 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#101629]/75 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="app-download-share-title"
     >
-      <div className="w-full sm:max-w-2xl max-h-[92dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl">
-        <div className="sticky top-0 z-10 px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md flex items-center justify-between gap-3">
+      <div className="w-full sm:max-w-2xl max-h-[92dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-slate-200 dark:border-slate-800/90 bg-white dark:bg-[#172038] shadow-2xl">
+        <div className="sticky top-0 z-10 px-5 py-4 border-b border-slate-200 dark:border-slate-800/80 bg-white/95 dark:bg-[#101629]/95 backdrop-blur-md flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
+            <span className="w-9 h-9 rounded-lg m2m-gradient-primary text-white flex items-center justify-center shrink-0 shadow-sm">
               <Smartphone className="w-4 h-4" />
             </span>
             <div className="min-w-0">
@@ -330,21 +330,21 @@ export function AppDownloadShareModal({ isOpen, onClose }: AppDownloadShareModal
 
         <div className="p-5 space-y-5">
           {/* Section 1: Public Share Link & QR */}
-          <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 grid sm:grid-cols-[1fr_140px] gap-4 items-center">
+          <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-[#F4F6FB] dark:bg-[#101629] grid sm:grid-cols-[1fr_140px] gap-4 items-center">
             <div className="space-y-2.5 min-w-0">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
-                  <Share2 className="w-4 h-4 text-blue-600 shrink-0" />
+                  <Share2 className="w-4 h-4 text-[#8055F7] dark:text-[#16C7DF] shrink-0" />
                   <span>Public App Link (Share Anywhere)</span>
                 </div>
                 {activeOrigin !== M2M_PUBLIC_APP_URL && (
-                  <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5 text-[11px] font-semibold">
+                  <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#202B42] p-0.5 text-[11px] font-semibold">
                     <button
                       type="button"
                       onClick={() => setShareUrlMode('published')}
                       className={`px-2 py-1 rounded-md transition-colors ${
                         shareUrlMode === 'published'
-                          ? 'bg-blue-600 text-white'
+                          ? 'bg-[#8055F7] text-white'
                           : 'text-slate-600 dark:text-slate-300'
                       }`}
                     >
@@ -355,7 +355,7 @@ export function AppDownloadShareModal({ isOpen, onClose }: AppDownloadShareModal
                       onClick={() => setShareUrlMode('current')}
                       className={`px-2 py-1 rounded-md transition-colors ${
                         shareUrlMode === 'current'
-                          ? 'bg-blue-600 text-white'
+                          ? 'bg-[#8055F7] text-white'
                           : 'text-slate-600 dark:text-slate-300'
                       }`}
                     >
@@ -373,12 +373,12 @@ export function AppDownloadShareModal({ isOpen, onClose }: AppDownloadShareModal
                   readOnly
                   value={baseShareUrl}
                   aria-label="Public M2M AI URL"
-                  className="flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-800 dark:text-slate-200"
+                  className="flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#202B42] text-xs font-mono text-slate-800 dark:text-slate-200"
                 />
                 <button
                   type="button"
                   onClick={() => void handleCopyLink()}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#202B42] hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold whitespace-nowrap shrink-0"
                 >
                   {copiedUrl ? (
                     <Check className="w-3.5 h-3.5 text-emerald-600" />
@@ -392,7 +392,7 @@ export function AppDownloadShareModal({ isOpen, onClose }: AppDownloadShareModal
                 <button
                   type="button"
                   onClick={() => void handleNativeShare()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg m2m-gradient-primary hover:opacity-95 text-white text-xs font-semibold whitespace-nowrap shadow-sm transition-opacity"
                 >
                   <Share2 className="w-3.5 h-3.5" />
                   <span>Share Link Publicly</span>
@@ -602,10 +602,10 @@ export function AppDownloadShareModal({ isOpen, onClose }: AppDownloadShareModal
           </div>
 
           {/* Section 2: Instant Phone Testing (No Browser Chrome) */}
-          <div className="p-4 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/60 dark:bg-blue-950/30 space-y-2.5">
+          <div className="p-4 rounded-xl border border-[#8055F7]/25 dark:border-[#8055F7]/30 bg-[#8055F7]/5 dark:bg-[#202B42]/70 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-bold text-blue-950 dark:text-blue-200">
-                <Monitor className="w-4 h-4 text-blue-600 shrink-0" />
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+                <Monitor className="w-4 h-4 text-[#8055F7] dark:text-[#16C7DF] shrink-0" />
                 <span>Option A — Instant Phone Testing (Android &amp; iOS, Zero Build)</span>
               </div>
               {isInstalled ? (
@@ -618,13 +618,13 @@ export function AppDownloadShareModal({ isOpen, onClose }: AppDownloadShareModal
               Test M2M AI on your phone right now with full background playback, ULTRON mic, and no Chrome/Safari toolbars:
             </p>
             <div className="grid sm:grid-cols-2 gap-2 text-[11px]">
-              <div className="p-2.5 rounded-lg bg-white/80 dark:bg-slate-900/80 border border-blue-200/80 dark:border-blue-800/70 text-slate-700 dark:text-slate-300">
+              <div className="p-2.5 rounded-lg bg-white/90 dark:bg-[#101629]/80 border border-slate-200 dark:border-slate-700/80 text-slate-700 dark:text-slate-300">
                 <span className="font-bold text-slate-900 dark:text-white block mb-0.5">
                   Android Phone (Chrome)
                 </span>
                 Open the link above -&gt; tap <strong>⋮ Menu -&gt; Install app</strong> (or tap Install below).
               </div>
-              <div className="p-2.5 rounded-lg bg-white/80 dark:bg-slate-900/80 border border-blue-200/80 dark:border-blue-800/70 text-slate-700 dark:text-slate-300">
+              <div className="p-2.5 rounded-lg bg-white/90 dark:bg-[#101629]/80 border border-slate-200 dark:border-slate-700/80 text-slate-700 dark:text-slate-300">
                 <span className="font-bold text-slate-900 dark:text-white block mb-0.5">
                   iPhone / iPad (Safari)
                 </span>
@@ -636,7 +636,7 @@ export function AppDownloadShareModal({ isOpen, onClose }: AppDownloadShareModal
                 <button
                   type="button"
                   onClick={() => void promptInstall()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg m2m-gradient-primary hover:opacity-95 text-white text-xs font-semibold shadow-sm transition-opacity"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Install Standalone App Now</span>

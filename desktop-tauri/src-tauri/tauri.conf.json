@@ -1,0 +1,38 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "M2M Studio",
+  "version": "1.0.0",
+  "identifier": "com.m2mai.studio",
+  "build": {
+    "frontendDist": "https://m2m-ai.ai.studio/?tool=studio"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "M2M Studio — Photo, Video & AI Multimedia",
+        "url": "https://m2m-ai.ai.studio/?tool=studio",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1024,
+        "minHeight": 680,
+        "resizable": true,
+        "maximized": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["msi", "nsis"],
+    "fileAssociations": [
+      {
+        "ext": ["m2mst"],
+        "name": "M2M Studio Project",
+        "description": "Portable M2M Studio Photo & Video Project File",
+        "mimeType": "application/vnd.m2m.studio+json"
+      }
+    ]
+  }
+}

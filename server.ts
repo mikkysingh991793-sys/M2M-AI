@@ -70,19 +70,56 @@ import {
   startBackgroundAiJob,
   subscribeToBackgroundJob,
 } from './server/services/backgroundJobService.ts';
-import { runAdvancedBrowserSearch } from './server/services/browserSearchService.ts';
+import {
+  fetchBrowserSearchSuggestions,
+  runAdvancedBrowserSearch,
+} from './server/services/browserSearchService.ts';
+import {
+  getStudioCapabilities,
+  getStudioEntitlements,
+  runStudioAiAssist,
+} from './server/services/studioService.ts';
 import {
   validateAiRequest,
   validateAttachmentsInput,
   validateCheckoutRequest,
   validatePluginsInput,
   validateStripeSessionVerificationRequest,
+  validateStudioAiRequest,
   validateTranscribeRequest,
   validateTtsRequest,
 } from './server/validation.ts';
 
-const PORT = Number(process.env.PORT) || 3000;
 const isProd = process.env.NODE_ENV === 'production';
+
+function resolveServerPort(): number {
+  const portFlagIdx = process.argv.findIndex((arg) => arg === '--port' || arg === '-p');
+  if (portFlagIdx !== -1 && process.argv[portFlagIdx + 1]) {
+    const cliPort = Number(process.argv[portFlagIdx + 1]);
+    if (Number.isInteger(cliPort) && cliPort > 0 && cliPort < 65536) {
+      return cliPort;
+    }
+  }
+  const envPort = Number(process.env.PORT);
+  // In AI Studio dev preview, nginx already occupies port 8080 while control-plane expects 3000.
+  if (!isProd && envPort === 8080) {
+    return 3000;
+  }
+  if (Number.isInteger(envPort) && envPort > 0 && envPort < 65536) {
+    return envPort;
+  }
+  return 3000;
+}
+
+const PORT = resolveServerPort();
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[server] Unhandled promise rejection:', reason);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[server] Uncaught exception:', err);
+});
 
 async function bootstrap() {
   const app = express();
@@ -878,7 +915,7 @@ async function bootstrap() {
     res.json({ ok: true });
   });
 
-  // Multi-Engine Live Web Search (Google, Bing, Baidu, Yahoo, Yandex, Naver + AI Mode)
+  // Multi-Engine Live Web Search (Google, Bing, DuckDuckGo, Baidu, Yahoo, Yandex, Naver + AI Mode)
   app.get('/api/browser/search', aiRateLimiter, async (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const engine = typeof req.query.engine === 'string' ? req.query.engine.trim() : 'google';
@@ -893,6 +930,173 @@ async function bootstrap() {
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unable to perform web search.';
       res.status(500).json({ error: message });
+    }
+  });
+
+  // Live Omnibox Search Suggestions
+  app.get('/api/browser/suggestions', aiRateLimiter, async (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (!q || q.length > 120) {
+      res.json({ query: q, suggestions: [] });
+      return;
+    }
+    try {
+      const suggestions = await fetchBrowserSearchSuggestions(q);
+      res.json({ query: q, suggestions });
+    } catch {
+      res.json({ query: q, suggestions: [] });
+    }
+  });
+
+  // M2M Browser AI Page Assistant (Summarize, Explain Selection, Translate Hindi/English, Page Q&A)
+  app.post('/api/browser/ai-assist', requireAiAccess, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
+    const body = (req.body || {}) as {
+      action?: unknown;
+      url?: unknown;
+      pageTitle?: unknown;
+      pageText?: unknown;
+      selectedText?: unknown;
+      question?: unknown;
+      targetLanguage?: unknown;
+      responseLanguage?: unknown;
+    };
+
+    const action =
+      body.action === 'explain' ||
+      body.action === 'translate' ||
+      body.action === 'qa'
+        ? body.action
+        : 'summarize';
+    const url = typeof body.url === 'string' ? body.url.trim().slice(0, 2000) : '';
+    let pageTitle = typeof body.pageTitle === 'string' ? body.pageTitle.trim().slice(0, 200) : '';
+    let pageText = typeof body.pageText === 'string' ? body.pageText.trim().slice(0, 12000) : '';
+    const selectedText = typeof body.selectedText === 'string' ? body.selectedText.trim().slice(0, 4000) : '';
+    const question = typeof body.question === 'string' ? body.question.trim().slice(0, 1000) : '';
+    const targetLanguage =
+      typeof body.targetLanguage === 'string' && body.targetLanguage.trim()
+        ? body.targetLanguage.trim().slice(0, 40)
+        : 'Hindi';
+    const responseLanguage =
+      typeof body.responseLanguage === 'string' && body.responseLanguage.trim()
+        ? body.responseLanguage.trim().slice(0, 40)
+        : 'English';
+
+    if (url && /^https?:\/\//i.test(url) && pageText.length < 180) {
+      try {
+        const inspected = await inspectWebPage(url);
+        if (!pageTitle && inspected.title) {
+          pageTitle = inspected.title;
+        }
+        const extracted = [
+          inspected.description,
+          ...inspected.paragraphs,
+        ]
+          .filter(Boolean)
+          .join('\n\n')
+          .slice(0, 11000);
+        if (extracted.length > pageText.length) {
+          pageText = extracted;
+        }
+      } catch {
+        // Proceed gracefully with provided title / selected text / URL
+      }
+    }
+
+    if (!pageText && !selectedText && !question && !url) {
+      res.status(400).json({
+        error: 'Open a webpage or paste text/question first so M2M Browser AI can assist.',
+      });
+      return;
+    }
+
+    const contextHeader = [
+      pageTitle ? `Page Title: ${pageTitle}` : '',
+      url ? `Page URL: ${url}` : '',
+      selectedText ? `Selected Text:\n"""\n${selectedText}\n"""` : '',
+      pageText ? `Webpage Content Excerpt:\n"""\n${pageText}\n"""` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    let taskPrompt = '';
+    if (action === 'explain') {
+      taskPrompt =
+        `Explain the following selected text or concept clearly in ${responseLanguage} (if the user prefers Hindi or Hinglish, adapt naturally).\n` +
+        `Provide: (1) Simple 2-sentence explanation, (2) Key terms or meaning, and (3) Practical takeaway.\n\n${contextHeader}`;
+    } else if (action === 'translate') {
+      taskPrompt =
+        `Translate the provided webpage excerpt or selected text accurately into natural, fluent ${targetLanguage}.\n` +
+        `Preserve headings, facts, numbers, and names. Output the clean translation first.\n\n${contextHeader}`;
+    } else if (action === 'qa') {
+      taskPrompt =
+        `Answer the user's question accurately in ${responseLanguage} based on the provided webpage context (or current verified web info if needed).\n` +
+        `User Question: "${question || 'What are the most important points on this page?'}"\n\n${contextHeader}`;
+    } else {
+      taskPrompt =
+        `Summarize this webpage concisely in ${responseLanguage}.\n` +
+        `Include: (1) One-line overview, (2) 4-6 bullet key takeaways, and (3) Important dates, links, or facts.\n\n${contextHeader}`;
+    }
+
+    try {
+      const result = await generateTextResponse({
+        toolId: 'chat',
+        prompt: taskPrompt,
+        history: [],
+        options: { mode: 'General Chat' },
+      });
+      res.json({
+        answer: result.text,
+        model: result.model,
+        action,
+        pageTitle: pageTitle || url || 'Active Page',
+      });
+    } catch (error) {
+      const statusCode =
+        typeof (error as { statusCode?: unknown })?.statusCode === 'number'
+          ? (error as { statusCode: number }).statusCode
+          : 500;
+      const message = error instanceof Error ? error.message : 'Unable to process page with AI.';
+      res.status(statusCode).json({ error: message });
+    }
+  });
+
+  // M2M Studio — Honest capability detection, authoritative plan entitlements & server-side Gemini AI tools
+  app.get('/api/studio/capabilities', (_req, res) => {
+    res.json(getStudioCapabilities());
+  });
+
+  app.get('/api/studio/entitlements', requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const entitlements = await getStudioEntitlements(req.user!, req.rawIdToken);
+      res.json(entitlements);
+    } catch {
+      res.status(500).json({ error: 'Unable to verify Studio plan entitlements.' });
+    }
+  });
+
+  app.post('/api/studio/ai-assist', requireAiAccess, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
+    const validation = validateStudioAiRequest(req.body);
+    if (!validation.ok) {
+      res.status(400).json({ error: validation.error });
+      return;
+    }
+    try {
+      const entitlements = await getStudioEntitlements(req.user!, req.rawIdToken);
+      const output = await runStudioAiAssist({
+        request: validation.data,
+        entitlements,
+      });
+      res.json({
+        ...output,
+        entitlements,
+      });
+    } catch (error) {
+      const statusCode =
+        typeof (error as { statusCode?: unknown })?.statusCode === 'number'
+          ? (error as { statusCode: number }).statusCode
+          : 500;
+      const message = error instanceof Error ? error.message : 'Studio AI assist failed.';
+      res.status(statusCode).json({ error: message });
     }
   });
 
@@ -1056,8 +1260,25 @@ async function bootstrap() {
     socket.destroy();
   });
 
-  httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`M2M AI server running on http://0.0.0.0:${PORT}`);
+  let activePort = PORT;
+  let retriedFallbackPort = false;
+
+  httpServer.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE' && !retriedFallbackPort && activePort !== 3000) {
+      retriedFallbackPort = true;
+      console.warn(
+        `[server] Port ${activePort} is already in use; falling back to port 3000.`
+      );
+      activePort = 3000;
+      httpServer.listen(activePort, '0.0.0.0');
+      return;
+    }
+    console.error('HTTP server error:', err);
+    process.exit(1);
+  });
+
+  httpServer.listen(activePort, '0.0.0.0', () => {
+    console.log(`M2M AI server running on http://0.0.0.0:${activePort}`);
   });
 }
 

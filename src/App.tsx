@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
+import { Loader2 } from 'lucide-react';
 import { AI_TOOLS } from './data/tools';
+import { recordRecentTool } from './data/designSystem';
 import { AuthProvider } from './context/AuthContext';
 import {
   BackgroundPlayerProvider,
@@ -13,16 +15,39 @@ import {
 import { ThemeProvider } from './context/ThemeContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthModal } from './components/AuthModal';
+import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { Navbar, type AppRoute } from './components/Navbar';
 import { OfflineIndicator } from './components/PWAInstallBanner';
 import { WorkspaceLayout } from './components/WorkspaceLayout';
 import { HomePage } from './pages/HomePage';
-import { ToolWorkspacePage } from './pages/ToolWorkspacePage';
-import { UserDashboardPage } from './pages/UserDashboardPage';
-import { BillingPage } from './pages/BillingPage';
-import { AdminDashboardPage } from './pages/AdminDashboardPage';
-import { GoogleWorkspacePage } from './pages/GoogleWorkspacePage';
-import { LegalPage } from './pages/LegalPages';
+
+const ToolWorkspacePage = lazy(() =>
+  import('./pages/ToolWorkspacePage').then((m) => ({ default: m.ToolWorkspacePage }))
+);
+const UserDashboardPage = lazy(() =>
+  import('./pages/UserDashboardPage').then((m) => ({ default: m.UserDashboardPage }))
+);
+const BillingPage = lazy(() =>
+  import('./pages/BillingPage').then((m) => ({ default: m.BillingPage }))
+);
+const AdminDashboardPage = lazy(() =>
+  import('./pages/AdminDashboardPage').then((m) => ({ default: m.AdminDashboardPage }))
+);
+const GoogleWorkspacePage = lazy(() =>
+  import('./pages/GoogleWorkspacePage').then((m) => ({ default: m.GoogleWorkspacePage }))
+);
+const LegalPage = lazy(() =>
+  import('./pages/LegalPages').then((m) => ({ default: m.LegalPage }))
+);
+
+function RouteLoadingFallback() {
+  return (
+    <div className="flex-1 min-h-[280px] h-full w-full flex flex-col items-center justify-center gap-3 p-8 text-slate-600 dark:text-[#A4ADC2]">
+      <Loader2 className="w-6 h-6 animate-spin text-[#8055F7] dark:text-[#16C7DF]" />
+      <p className="text-sm font-medium">Loading M2M AI workspace...</p>
+    </div>
+  );
+}
 
 function M2MRouter() {
   const [route, setRoute] = useState<AppRoute>(() => {
@@ -45,6 +70,9 @@ function M2MRouter() {
       }
       if (params.has('ultron_pair')) {
         return { view: 'tool', toolId: 'ultron' };
+      }
+      if (window.location.pathname.replace(/\/+$/, '') === '/architecture-studio') {
+        return { view: 'tool', toolId: 'architecture' };
       }
       const requestedTool = (params.get('tool') || '').trim();
       if (requestedTool && AI_TOOLS.some((t) => t.id === requestedTool)) {
@@ -77,6 +105,18 @@ function M2MRouter() {
     open: false,
     mode: 'login',
   });
+  const [commandOpen, setCommandOpen] = useState(false);
+
+  useEffect(() => {
+    const onShortcut = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onShortcut);
+    return () => window.removeEventListener('keydown', onShortcut);
+  }, []);
 
   const isWorkspaceRoute =
     route.view === 'tool' ||
@@ -101,6 +141,7 @@ function M2MRouter() {
 
   const handleNavigate = (nextRoute: AppRoute, conversationId?: string) => {
     if (nextRoute.view === 'tool') {
+      recordRecentTool(nextRoute.toolId);
       setMountedTools((prev) =>
         prev.includes(nextRoute.toolId) ? prev : [...prev, nextRoute.toolId]
       );
@@ -153,56 +194,63 @@ function M2MRouter() {
             pageTitle={getWorkspaceTitle()}
             onNavigate={(r) => handleNavigate(r)}
             onOpenAuth={openAuth}
+            onOpenSearch={() => setCommandOpen(true)}
           >
             {/* Keep ALL visited AI tools alive off-screen so AI jobs, WebAudio, TTS, downloads & media stay active */}
-            {mountedTools.map((tid) => {
-              const isCurrentTool = route.view === 'tool' && route.toolId === tid;
-              const req = convRequests[tid] || null;
-              const inactiveClass =
-                'fixed -left-[9999px] top-0 w-[1280px] h-[720px] opacity-0 pointer-events-none overflow-hidden';
-              return (
-                <div
-                  key={tid}
-                  aria-hidden={!isCurrentTool}
-                  className={isCurrentTool ? 'flex-1 min-h-0 h-full w-full flex flex-col overflow-hidden' : inactiveClass}
-                >
-                  <ToolWorkspacePage
-                    toolId={tid}
-                    isActive={isCurrentTool}
-                    initialConversationId={req?.convId}
-                    conversationRequest={req}
-                    onNavigate={(r) => handleNavigate(r)}
-                    onOpenAuth={openAuth}
-                  />
+            <Suspense fallback={<RouteLoadingFallback />}>
+              {mountedTools.map((tid) => {
+                const isCurrentTool = route.view === 'tool' && route.toolId === tid;
+                const req = convRequests[tid] || null;
+                const inactiveClass =
+                  'fixed -left-[9999px] top-0 w-[1280px] h-[720px] opacity-0 pointer-events-none overflow-hidden';
+                return (
+                  <div
+                    key={tid}
+                    aria-hidden={!isCurrentTool}
+                    className={isCurrentTool ? 'flex-1 min-h-0 h-full w-full flex flex-col overflow-hidden' : inactiveClass}
+                  >
+                    <ToolWorkspacePage
+                      toolId={tid}
+                      isActive={isCurrentTool}
+                      initialConversationId={req?.convId}
+                      conversationRequest={req}
+                      onNavigate={(r) => handleNavigate(r)}
+                      onOpenAuth={openAuth}
+                    />
+                  </div>
+                );
+              })}
+
+              {hasVisitedGoogleWorkspace && (
+                <div className={route.view === 'workspace' ? 'block' : 'hidden'}>
+                  <GoogleWorkspacePage />
                 </div>
-              );
-            })}
+              )}
 
-            {hasVisitedGoogleWorkspace && (
-              <div className={route.view === 'workspace' ? 'block' : 'hidden'}>
-                <GoogleWorkspacePage />
-              </div>
-            )}
-
-            {route.view === 'dashboard' && (
-              <UserDashboardPage onNavigate={handleNavigate} onOpenAuth={openAuth} />
-            )}
-            {route.view === 'billing' && (
-              <BillingPage
-                onNavigate={(r) => handleNavigate(r)}
-                onOpenAuth={openAuth}
-                preselectPlan={route.preselectPlan}
-                preselectCycle={route.preselectCycle}
-              />
-            )}
-            {route.view === 'admin' && <AdminDashboardPage />}
+              {route.view === 'dashboard' && (
+                <UserDashboardPage onNavigate={handleNavigate} onOpenAuth={openAuth} />
+              )}
+              {route.view === 'billing' && (
+                <BillingPage
+                  onNavigate={(r) => handleNavigate(r)}
+                  onOpenAuth={openAuth}
+                  preselectPlan={route.preselectPlan}
+                  preselectCycle={route.preselectCycle}
+                />
+              )}
+              {route.view === 'admin' && <AdminDashboardPage />}
+            </Suspense>
           </WorkspaceLayout>
         </div>
       )}
 
       {!isWorkspaceRoute && (
         <div className="min-h-screen flex flex-col">
-          <Navbar onNavigate={(r) => handleNavigate(r)} onOpenAuth={openAuth} />
+          <Navbar
+            onNavigate={(r) => handleNavigate(r)}
+            onOpenAuth={openAuth}
+            onOpenSearch={() => setCommandOpen(true)}
+          />
           <main className="flex-1">
             {route.view === 'home' && (
               <HomePage onNavigate={(r) => handleNavigate(r)} onOpenAuth={openAuth} />
@@ -210,7 +258,9 @@ function M2MRouter() {
             {(route.view === 'privacy' ||
               route.view === 'terms' ||
               route.view === 'publish') && (
-              <LegalPage page={route.view} onNavigate={(r) => handleNavigate(r)} />
+              <Suspense fallback={<RouteLoadingFallback />}>
+                <LegalPage page={route.view} onNavigate={(r) => handleNavigate(r)} />
+              </Suspense>
             )}
           </main>
         </div>
@@ -235,13 +285,53 @@ function M2MRouter() {
         initialMode={authModal.mode}
         onClose={() => setAuthModal((prev) => ({ ...prev, open: false }))}
       />
+
+      <CommandPaletteModal
+        isOpen={commandOpen}
+        onClose={() => setCommandOpen(false)}
+        onNavigate={(r) => handleNavigate(r)}
+      />
     </>
   );
 }
 
 export default function App() {
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
+
+  useEffect(() => {
+    const onQuotaExceeded = () => setGmpQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+  }, []);
+
   return (
     <ErrorBoundary>
+      {gmpQuotaExceeded && (
+        <div
+          role="alert"
+          className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm flex items-center justify-center gap-3"
+        >
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+          <button
+            type="button"
+            onClick={() => setGmpQuotaExceeded(false)}
+            className="px-2 py-0.5 rounded border border-amber-300 text-amber-900 hover:bg-amber-100 text-[11px] font-medium shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
       <ThemeProvider>
         <AuthProvider>
           <BackgroundPlayerProvider>
@@ -254,3 +344,4 @@ export default function App() {
     </ErrorBoundary>
   );
 }
+

@@ -22,7 +22,7 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
         type="button"
         onClick={() => void promptInstall()}
         title="Install M2M AI as a standalone full-screen phone or desktop app"
-        className={`inline-flex items-center gap-1.5 rounded-lg border border-blue-600/40 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 font-semibold transition-colors whitespace-nowrap shrink-0 ${
+        className={`inline-flex items-center gap-1.5 rounded-xl border border-[#8055F7]/35 bg-[#8055F7]/10 text-[#6A3EE8] dark:text-[#C5B2FF] hover:bg-[#8055F7]/18 font-semibold transition-colors whitespace-nowrap shrink-0 ${
           compact ? 'px-2.5 py-1.5 text-xs' : 'px-3.5 py-2 text-xs'
         }`}
       >
@@ -32,15 +32,15 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
 
       {showInstallGuide && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4 bg-slate-950/65 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4 bg-[#101629]/70 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-4">
+          <div className="w-full max-w-md rounded-2xl border border-[#101629]/12 dark:border-white/14 bg-white dark:bg-[#172038] p-5 shadow-2xl space-y-4">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Smartphone className="w-5 h-5 text-blue-600 shrink-0" />
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                <Smartphone className="w-5 h-5 text-[#8055F7] dark:text-[#16C7DF] shrink-0" />
+                <h3 className="text-sm font-bold text-[#101629] dark:text-white">
                   Run M2M AI Standalone (Not Inside Chrome)
                 </h3>
               </div>
@@ -92,7 +92,7 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
             <button
               type="button"
               onClick={() => setShowInstallGuide(false)}
-              className="w-full py-2.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold"
+              className="w-full py-2.5 rounded-xl m2m-gradient-primary hover:opacity-95 text-white text-xs font-semibold"
             >
               Got it
             </button>
@@ -130,9 +130,9 @@ export function OfflineIndicator() {
   return (
     <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-2 pointer-events-none px-3 w-full max-w-md">
       {showMobileChromeNotice && (
-        <div className="pointer-events-auto w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-900/95 text-white border border-blue-500/40 text-[11px] shadow-xl">
+        <div className="pointer-events-auto w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#101629]/95 text-white border border-[#8055F7]/40 text-[11px] shadow-xl">
           <div className="flex items-center gap-2 min-w-0">
-            <Smartphone className="w-4 h-4 text-blue-400 shrink-0" />
+            <Smartphone className="w-4 h-4 text-[#16C7DF] shrink-0" />
             <span className="truncate">
               Open as standalone Phone App (no Chrome bar)
             </span>
@@ -141,7 +141,7 @@ export function OfflineIndicator() {
             <button
               type="button"
               onClick={() => void promptInstall()}
-              className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 font-bold text-white"
+              className="px-2.5 py-1 rounded-lg m2m-gradient-primary font-bold text-white"
             >
               {canNativePrompt ? 'Install App' : 'Open App'}
             </button>
@@ -149,7 +149,7 @@ export function OfflineIndicator() {
               type="button"
               onClick={() => setDismissedStandalonePrompt(true)}
               aria-label="Dismiss standalone app banner"
-              className="p-1 text-slate-400 hover:text-white"
+              className="p-1 text-[#A4ADC2] hover:text-white"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -163,12 +163,12 @@ export function OfflineIndicator() {
         </div>
       )}
       {needRefresh && (
-        <div className="pointer-events-auto flex items-center gap-3 px-3.5 py-2 rounded-xl bg-slate-900 text-white border border-slate-700 text-xs shadow-xl">
+        <div className="pointer-events-auto flex items-center gap-3 px-3.5 py-2 rounded-xl bg-[#101629] text-white border border-white/15 text-xs shadow-xl">
           <span>Update ready for M2M AI</span>
           <button
             type="button"
             onClick={() => void applyUpdate()}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-500 font-semibold"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md m2m-gradient-primary font-semibold"
           >
             <RefreshCw className="w-3 h-3" />
             <span>Reload</span>
