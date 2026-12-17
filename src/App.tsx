@@ -16,6 +16,7 @@ import { ThemeProvider } from './context/ThemeContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthModal } from './components/AuthModal';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
+import { MobileAppShell } from './components/MobileAppShell';
 import { Navbar, type AppRoute } from './components/Navbar';
 import { OfflineIndicator } from './components/PWAInstallBanner';
 import { WorkspaceLayout } from './components/WorkspaceLayout';
@@ -38,6 +39,9 @@ const GoogleWorkspacePage = lazy(() =>
 );
 const LegalPage = lazy(() =>
   import('./pages/LegalPages').then((m) => ({ default: m.LegalPage }))
+);
+const GamesHubPage = lazy(() =>
+  import('./pages/GamesHubPage').then((m) => ({ default: m.GamesHubPage }))
 );
 
 function RouteLoadingFallback() {
@@ -90,6 +94,7 @@ function M2MRouter() {
   const [hasVisitedWorkspaceShell, setHasVisitedWorkspaceShell] = useState<boolean>(
     () =>
       route.view === 'tool' ||
+      route.view === 'games' ||
       route.view === 'workspace' ||
       route.view === 'dashboard' ||
       route.view === 'billing' ||
@@ -106,6 +111,43 @@ function M2MRouter() {
     mode: 'login',
   });
   const [commandOpen, setCommandOpen] = useState(false);
+  const [surfaceMode, setSurfaceMode] = useState<'app' | 'website'>(() => {
+    try {
+      const saved = window.localStorage.getItem('m2m_surface_mode');
+      if (saved === 'app' || saved === 'website') return saved;
+      const isStandalone =
+        window.matchMedia?.('(display-mode: standalone)').matches ||
+        (window.navigator as { standalone?: boolean }).standalone === true;
+      return isStandalone || window.innerWidth < 768 ? 'app' : 'website';
+    } catch {
+      return 'website';
+    }
+  });
+
+  const handleSwitchSurfaceMode = (mode: 'app' | 'website') => {
+    setSurfaceMode(mode);
+    try {
+      window.localStorage.setItem('m2m_surface_mode', mode);
+    } catch {
+      // Ignore storage errors
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  useEffect(() => {
+    const onResize = () => {
+      try {
+        const saved = window.localStorage.getItem('m2m_surface_mode');
+        if (saved === 'app' || saved === 'website') return;
+        const isStandalone = window.matchMedia?.('(display-mode: standalone)').matches;
+        setSurfaceMode(isStandalone || window.innerWidth < 768 ? 'app' : 'website');
+      } catch {
+        // Ignore resize errors
+      }
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   useEffect(() => {
     const onShortcut = (e: KeyboardEvent) => {
@@ -120,6 +162,7 @@ function M2MRouter() {
 
   const isWorkspaceRoute =
     route.view === 'tool' ||
+    route.view === 'games' ||
     route.view === 'workspace' ||
     route.view === 'dashboard' ||
     route.view === 'billing' ||
@@ -172,6 +215,7 @@ function M2MRouter() {
     if (route.view === 'tool') {
       return AI_TOOLS.find((t) => t.id === route.toolId)?.name || 'AI Workspace';
     }
+    if (route.view === 'games') return 'M2M Games Hub';
     if (route.view === 'workspace') return 'Google Workspace';
     if (route.view === 'dashboard') return 'User Dashboard';
     if (route.view === 'billing') return 'Plans & Billing';
@@ -192,6 +236,8 @@ function M2MRouter() {
           <WorkspaceLayout
             currentRoute={route}
             pageTitle={getWorkspaceTitle()}
+            surfaceMode={surfaceMode}
+            onSwitchSurfaceMode={handleSwitchSurfaceMode}
             onNavigate={(r) => handleNavigate(r)}
             onOpenAuth={openAuth}
             onOpenSearch={() => setCommandOpen(true)}
@@ -227,6 +273,7 @@ function M2MRouter() {
                 </div>
               )}
 
+              {route.view === 'games' && <GamesHubPage onOpenAuth={openAuth} />}
               {route.view === 'dashboard' && (
                 <UserDashboardPage onNavigate={handleNavigate} onOpenAuth={openAuth} />
               )}
@@ -244,12 +291,25 @@ function M2MRouter() {
         </div>
       )}
 
-      {!isWorkspaceRoute && (
+      {!isWorkspaceRoute && route.view === 'home' && surfaceMode === 'app' && (
+        <MobileAppShell
+          onNavigate={(r) => handleNavigate(r)}
+          onOpenAuth={openAuth}
+          onOpenSearch={() => setCommandOpen(true)}
+          onSwitchToWebsite={() => handleSwitchSurfaceMode('website')}
+        />
+      )}
+
+      {!isWorkspaceRoute && (route.view !== 'home' || surfaceMode === 'website') && (
         <div className="min-h-screen flex flex-col">
           <Navbar
             onNavigate={(r) => handleNavigate(r)}
             onOpenAuth={openAuth}
             onOpenSearch={() => setCommandOpen(true)}
+            onOpenApp={() => {
+              handleSwitchSurfaceMode('app');
+              handleNavigate({ view: 'home' });
+            }}
           />
           <main className="flex-1">
             {route.view === 'home' && (

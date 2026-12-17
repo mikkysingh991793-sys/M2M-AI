@@ -1,6 +1,10 @@
 import crypto from 'node:crypto';
 import type { Request, Response } from 'express';
 import { assertSafePublicHttpUrl } from './webBrowserService.ts';
+import {
+  runAdvancedBrowserSearch,
+  type SearchResponsePayload,
+} from './browserSearchService.ts';
 
 export type BrowserUserAgentMode = 'mobile' | 'desktop';
 
@@ -680,7 +684,7 @@ function buildRuntimeShimScript(params: {
     if (idx === -1) return "";
     try {
       var parsedProxy = new NativeURL(candidate.slice(idx), "https://proxy.local");
-      var innerU = parsedProxy.searchParams.get("u");
+      var innerU = parsedProxy.searchParams.get("u") || parsedProxy.searchParams.get("__m2m_u");
       return innerU || BASE_URL;
     } catch (_) {
       return BASE_URL;
@@ -1724,12 +1728,12 @@ function rewriteHtmlDocument(params: {
     }
   );
 
-  // Rewrite ALL src / href / action / poster / data attributes per tag cleanly
+  // Rewrite ALL src / href / action / formaction / poster / data attributes per tag cleanly
   out = out.replace(
-    /<(a|area|link|script|img|iframe|video|audio|source|track|embed|form|object)\b([^>]*)>/gi,
+    /<(a|area|link|script|img|iframe|video|audio|source|track|embed|form|object|button|input)\b([^>]*)>/gi,
     (_full, tagName, attrs) => {
       const updatedAttrs = String(attrs).replace(
-        /(\s)(href|src|action|poster|data)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi,
+        /(\s)(href|src|action|formaction|poster|data)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi,
         (attrFull, space, attrName, dq, sq, bare) => {
           const rawVal = (dq ?? sq ?? bare ?? '').replace(/&amp;/gi, '&');
           const abs = tryResolveHttpUrl(rawVal, finalUrl);
@@ -1746,6 +1750,33 @@ function rewriteHtmlDocument(params: {
   out = out.replace(/<form\b(?![^>]*\baction\s*=)([^>]*)>/gi, (_full, attrs) => {
     const proxied = buildProxyUrl(sessionId, sig, finalUrl);
     return `<form${attrs} action="${proxied}">`;
+  });
+
+  // Preserve proxy context & target URL for native GET <form> submissions (browsers strip query strings from action on GET)
+  out = out.replace(/<form\b([^>]*)(?<!\/)>/gi, (full, attrs) => {
+    const attrStr = String(attrs || '');
+    const methodMatch = attrStr.match(/\bmethod\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+    const formMethod = (methodMatch?.[1] || methodMatch?.[2] || methodMatch?.[3] || 'GET').trim().toUpperCase();
+    if (formMethod !== 'GET') return full;
+    if (/__m2m_u/i.test(attrStr)) return full;
+
+    let formTargetUrl = finalUrl;
+    const actionMatch = attrStr.match(/\baction\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+    const rawAction = actionMatch?.[1] || actionMatch?.[2] || actionMatch?.[3] || '';
+    if (rawAction && rawAction.includes('/api/browser/p?')) {
+      try {
+        const parsedAction = new URL(rawAction, 'https://proxy.local');
+        const innerU = parsedAction.searchParams.get('u');
+        if (innerU) formTargetUrl = innerU;
+      } catch {
+        // Keep finalUrl fallback
+      }
+    }
+    const hiddenInputs =
+      `<input type="hidden" name="__m2m_ctx" value="${escapeHtmlText(sessionId)}" />` +
+      `<input type="hidden" name="__m2m_sig" value="${escapeHtmlText(sig)}" />` +
+      `<input type="hidden" name="__m2m_u" value="${escapeHtmlText(formTargetUrl)}" />`;
+    return `${full}${hiddenInputs}`;
   });
 
   // Neutralize target="_top" / target="_parent"
@@ -1825,6 +1856,253 @@ function rewriteHtmlDocument(params: {
   return out;
 }
 
+function escapeHtmlText(input: string): string {
+  return String(input || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function isGoogleSearchHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  if (
+    host.startsWith('mail.') ||
+    host.startsWith('accounts.') ||
+    host.startsWith('drive.') ||
+    host.startsWith('docs.') ||
+    host.startsWith('sheets.') ||
+    host.startsWith('slides.') ||
+    host.startsWith('calendar.') ||
+    host.startsWith('meet.') ||
+    host.startsWith('contacts.') ||
+    host.startsWith('maps.') ||
+    host.startsWith('photos.') ||
+    host.startsWith('play.') ||
+    host.startsWith('support.') ||
+    host.startsWith('developers.') ||
+    host.startsWith('apis.') ||
+    host.startsWith('ogs.') ||
+    host.startsWith('lh3.') ||
+    host.startsWith('encrypted-tbn')
+  ) {
+    return false;
+  }
+  return /^(?:www\.|encrypted\.)?google\.(?:com|[a-z]{2}|com?\.[a-z]{2})$/i.test(host);
+}
+
+function extractGoogleSearchQuery(urlObj: URL, rawHtml?: string): string {
+  const directQ = (urlObj.searchParams.get('q') || urlObj.searchParams.get('as_q') || '').trim();
+  if (directQ) return directQ;
+  const contRaw = urlObj.searchParams.get('continue') || urlObj.searchParams.get('url') || '';
+  if (contRaw) {
+    try {
+      const parsedCont = new URL(contRaw, urlObj.origin);
+      const contQ = (parsedCont.searchParams.get('q') || parsedCont.searchParams.get('as_q') || '').trim();
+      if (contQ) return contQ;
+    } catch {
+      // ignore malformed continue URL
+    }
+  }
+  if (rawHtml) {
+    const continueMatch = rawHtml.match(/https?:\/\/(?:www\.)?google\.[^"'\s]+\/search\?[^"'\s]*\bq=([^&"'\s]+)/i);
+    if (continueMatch?.[1]) {
+      try {
+        return decodeURIComponent(continueMatch[1].replace(/\+/g, ' ')).trim();
+      } catch {
+        return continueMatch[1].trim();
+      }
+    }
+  }
+  return '';
+}
+
+function isGoogleSearchChallengeOrErrorHtml(urlObj: URL, html: string): boolean {
+  if (!isGoogleSearchHost(urlObj.hostname)) return false;
+  const path = urlObj.pathname.toLowerCase();
+  if (path.startsWith('/httpservice/retry/enablejs') || path.startsWith('/sorry')) {
+    return true;
+  }
+  return (
+    /having trouble accessing google search/i.test(html) ||
+    /httpservice\/retry\/enablejs/i.test(html) ||
+    /emsg=NCSR/i.test(html) ||
+    /systems have detected unusual traffic/i.test(html) ||
+    (path === '/search' && /var\s+g\s*=\s*['"]knitsail['"]/i.test(html))
+  );
+}
+
+async function renderProxiedGoogleSearchHtml(params: {
+  query: string;
+  sessionId: string;
+  sig: string;
+  isDarkPref?: boolean;
+}): Promise<string> {
+  const cleanQuery = params.query.trim();
+  const googleDirectUrl = cleanQuery
+    ? `https://www.google.com/search?q=${encodeURIComponent(cleanQuery)}`
+    : 'https://www.google.com/';
+  const searchFormProxyAction = buildProxyUrl(
+    params.sessionId,
+    params.sig,
+    'https://www.google.com/search'
+  );
+
+  let payload: SearchResponsePayload | null = null;
+  if (cleanQuery) {
+    try {
+      payload = await runAdvancedBrowserSearch({
+        query: cleanQuery,
+        engine: 'google',
+        aiMode: false,
+      });
+    } catch {
+      payload = null;
+    }
+  }
+
+  const webResultsHtml = (payload?.webResults || [])
+    .map((item) => {
+      const proxiedHref = buildProxyUrl(params.sessionId, params.sig, item.url);
+      return `<article class="result-card">
+        <div class="result-meta">${escapeHtmlText(item.displayHost || item.url)}${item.publishedAt ? ` · ${escapeHtmlText(item.publishedAt)}` : ''}</div>
+        <a class="result-title" href="${escapeHtmlText(proxiedHref)}">${escapeHtmlText(item.title)}</a>
+        ${item.snippet ? `<p class="result-snippet">${escapeHtmlText(item.snippet)}</p>` : ''}
+      </article>`;
+    })
+    .join('');
+
+  const wikiHtml = payload?.wikipedia
+    ? `<aside class="wiki-card">
+        <div class="wiki-kicker">Wikipedia Knowledge Card</div>
+        <h2><a href="${escapeHtmlText(buildProxyUrl(params.sessionId, params.sig, payload.wikipedia.url))}">${escapeHtmlText(payload.wikipedia.title)}</a></h2>
+        ${payload.wikipedia.description ? `<div class="wiki-sub">${escapeHtmlText(payload.wikipedia.description)}</div>` : ''}
+        <p>${escapeHtmlText(payload.wikipedia.extract)}</p>
+      </aside>`
+    : '';
+
+  const newsHtml =
+    payload?.newsResults && payload.newsResults.length > 0
+      ? `<section class="news-section">
+          <h3>Top News</h3>
+          <div class="news-grid">
+            ${payload.newsResults
+              .slice(0, 4)
+              .map((n) => {
+                const proxiedHref = buildProxyUrl(params.sessionId, params.sig, n.url);
+                return `<a class="news-item" href="${escapeHtmlText(proxiedHref)}">
+                  <div class="news-host">${escapeHtmlText(n.displayHost)}${n.publishedAt ? ` · ${escapeHtmlText(n.publishedAt)}` : ''}</div>
+                  <div class="news-title">${escapeHtmlText(n.title)}</div>
+                </a>`;
+              })
+              .join('')}
+          </div>
+        </section>`
+      : '';
+
+  const videosHtml =
+    payload?.videos && payload.videos.length > 0
+      ? `<section class="videos-section">
+          <h3>Videos</h3>
+          <div class="video-grid">
+            ${payload.videos
+              .slice(0, 4)
+              .map(
+                (v) => `<a class="video-card" href="${escapeHtmlText(v.canonicalUrl)}" target="_blank" rel="noopener noreferrer">
+                  <div class="video-title">${escapeHtmlText(v.title)}</div>
+                  <div class="video-meta">${escapeHtmlText(v.channelName)}</div>
+                </a>`
+              )
+              .join('')}
+          </div>
+        </section>`
+      : '';
+
+  const navNotifyScript = `<script>
+    (function(){
+      try {
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage({
+            __m2mBrowser: true,
+            type: "nav",
+            url: ${safeInlineJson(googleDirectUrl)},
+            title: ${safeInlineJson(cleanQuery ? `${cleanQuery} - Google Search` : 'Google')}
+          }, "*");
+        }
+      } catch (_e) {}
+      var form = document.getElementById("m2m-google-search-form");
+      if (form) {
+        form.addEventListener("submit", function(ev) {
+          ev.preventDefault();
+          var input = document.getElementById("m2m-google-q");
+          var q = input && input.value ? input.value.trim() : "";
+          if (!q) return;
+          var target = "https://www.google.com/search?q=" + encodeURIComponent(q);
+          window.location.href = "/api/browser/p?ctx=" + encodeURIComponent(${safeInlineJson(params.sessionId)}) + "&sig=" + encodeURIComponent(${safeInlineJson(params.sig)}) + "&u=" + encodeURIComponent(target);
+        });
+      }
+    })();
+  </script>`;
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>${escapeHtmlText(cleanQuery ? `${cleanQuery} - Google Search` : 'Google Search')}</title>
+<style>
+  :root { color-scheme: dark light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #101629; color: #e8ecf5; }
+  a { color: #8ab4f8; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .topbar { position: sticky; top: 0; z-index: 10; background: #172038; border-bottom: 1px solid rgba(255,255,255,0.1); padding: 14px 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  .logo { font-size: 20px; font-weight: 800; letter-spacing: -0.02em; color: #fff; white-space: nowrap; }
+  .logo span.b { color: #4285F4; } .logo span.r { color: #EA4335; } .logo span.y { color: #FBBC05; } .logo span.g { color: #34A853; }
+  .search-form { flex: 1; min-width: 220px; max-width: 680px; display: flex; gap: 8px; }
+  .search-input { flex: 1; min-width: 0; padding: 10px 16px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.16); background: #101629; color: #fff; font-size: 14px; outline: none; }
+  .search-input:focus { border-color: #8055F7; }
+  .search-btn { padding: 10px 18px; border-radius: 999px; border: 0; background: linear-gradient(135deg, #8055F7, #16C7DF); color: #fff; font-weight: 600; font-size: 13px; cursor: pointer; white-space: nowrap; }
+  .ext-link { font-size: 12px; color: #a4adc2; border: 1px solid rgba(255,255,255,0.16); padding: 7px 12px; border-radius: 8px; white-space: nowrap; }
+  .main { max-width: 920px; margin: 0 auto; padding: 20px 18px 48px; display: grid; gap: 18px; }
+  .result-card { background: #172038; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 14px 16px; }
+  .result-meta { font-size: 12px; color: #16C7DF; margin-bottom: 4px; word-break: break-all; }
+  .result-title { font-size: 17px; font-weight: 600; display: inline-block; margin-bottom: 6px; color: #93c5fd; }
+  .result-snippet { margin: 0; font-size: 13px; line-height: 1.55; color: #cbd5e1; }
+  .wiki-card { background: #1b2542; border: 1px solid rgba(128,85,247,0.35); border-radius: 12px; padding: 16px; }
+  .wiki-kicker { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #16C7DF; margin-bottom: 4px; }
+  .wiki-card h2 { margin: 0 0 4px; font-size: 18px; }
+  .wiki-sub { font-size: 12px; color: #a4adc2; margin-bottom: 8px; }
+  .wiki-card p { margin: 0; font-size: 13px; line-height: 1.6; color: #e2e8f0; }
+  .news-section h3, .videos-section h3 { margin: 0 0 10px; font-size: 14px; color: #fff; }
+  .news-grid, .video-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+  .news-item, .video-card { display: block; background: #172038; border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 12px; }
+  .news-host, .video-meta { font-size: 11px; color: #a4adc2; margin-bottom: 4px; }
+  .news-title, .video-title { font-size: 13px; font-weight: 600; color: #e8ecf5; line-height: 1.4; }
+  .empty-state { background: #172038; border: 1px solid rgba(255,255,255,0.1); border-radius: 14px; padding: 28px 20px; text-align: center; color: #cbd5e1; }
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="logo"><span class="b">G</span><span class="r">o</span><span class="y">o</span><span class="b">g</span><span class="g">l</span><span class="r">e</span></div>
+    <form id="m2m-google-search-form" class="search-form" action="${escapeHtmlText(searchFormProxyAction)}" method="GET">
+      <input id="m2m-google-q" class="search-input" type="search" name="q" value="${escapeHtmlText(cleanQuery)}" placeholder="Search Google or enter a query..." autofocus />
+      <button class="search-btn" type="submit">Search</button>
+    </form>
+    <a class="ext-link" href="${escapeHtmlText(googleDirectUrl)}" target="_blank" rel="noopener noreferrer">Open on google.com</a>
+  </header>
+  <main class="main">
+    ${wikiHtml}
+    ${webResultsHtml || (cleanQuery ? `<div class="empty-state"><p>No direct results matched <strong>${escapeHtmlText(cleanQuery)}</strong>. Try different search terms above or open directly on google.com.</p></div>` : `<div class="empty-state"><p>Enter a search query above to browse live Google search results inside M2M Browser.</p></div>`)}
+    ${newsHtml}
+    ${videosHtml}
+  </main>
+  ${navNotifyScript}
+</body>
+</html>`;
+}
+
 function renderBlockedOrErrorHtml(params: {
   title: string;
   message: string;
@@ -1864,6 +2142,77 @@ ${recoveryScript}
 </html>`;
 }
 
+function unwrapNestedProxyTarget(raw: string): string {
+  let current = raw.trim();
+  for (let depth = 0; depth < 3; depth++) {
+    const idx = current.indexOf('/api/browser/p?');
+    if (idx === -1) break;
+    try {
+      const parsed = new URL(current.slice(idx), 'https://proxy.local');
+      const inner = (
+        parsed.searchParams.get('u') ||
+        parsed.searchParams.get('__m2m_u') ||
+        parsed.searchParams.get('url') ||
+        ''
+      ).trim();
+      if (!inner) break;
+      current = inner;
+    } catch {
+      break;
+    }
+  }
+  return current;
+}
+
+function renderQuickAddressPageHtml(sessionId: string, sig: string): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>M2M Browser — Quick Navigate</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #101629; color: #e8ecf5; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+  .panel { width: 100%; max-width: 560px; background: #172038; border: 1px solid rgba(255,255,255,0.12); border-radius: 18px; padding: 24px; }
+  h1 { margin: 0 0 8px; font-size: 19px; color: #fff; }
+  p { margin: 0 0 16px; font-size: 13px; color: #a4adc2; line-height: 1.5; }
+  .row { display: flex; gap: 8px; }
+  input { flex: 1; min-width: 0; padding: 11px 14px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.18); background: #101629; color: #fff; font-size: 14px; outline: none; }
+  input:focus { border-color: #16C7DF; }
+  button { padding: 11px 18px; border-radius: 10px; border: 0; background: linear-gradient(135deg, #8055F7, #16C7DF); color: #fff; font-weight: 600; font-size: 13px; cursor: pointer; }
+  .links { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 8px; }
+  .links a { font-size: 12px; color: #93c5fd; text-decoration: none; padding: 6px 11px; border-radius: 999px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1); }
+</style>
+</head>
+<body>
+  <div class="panel">
+    <h1>Enter Website Address or Search</h1>
+    <p>Type any web address (e.g. wikipedia.org, bbc.com) or search query to open a live page.</p>
+    <form class="row" id="quick-nav-form">
+      <input id="quick-nav-input" type="text" placeholder="Search Google or enter URL..." autofocus />
+      <button type="submit">Go</button>
+    </form>
+    <div class="links">
+      <a href="${escapeHtmlText(buildProxyUrl(sessionId, sig, 'https://www.google.com/search?q=top+world+news+today'))}">Live News</a>
+      <a href="${escapeHtmlText(buildProxyUrl(sessionId, sig, 'https://en.wikipedia.org/wiki/Main_Page'))}">Wikipedia</a>
+      <a href="${escapeHtmlText(buildProxyUrl(sessionId, sig, 'https://www.bbc.com/news'))}">BBC News</a>
+    </div>
+  </div>
+  <script>
+    document.getElementById("quick-nav-form").addEventListener("submit", function(ev) {
+      ev.preventDefault();
+      var val = (document.getElementById("quick-nav-input").value || "").trim();
+      if (!val) return;
+      var isUrl = /^https?:\\/\\//i.test(val) || (!/\\s/.test(val) && /^[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}([/:?#].*)?$/.test(val));
+      var target = isUrl ? (/^https?:\\/\\//i.test(val) ? val : "https://" + val) : "https://www.google.com/search?q=" + encodeURIComponent(val);
+      window.location.href = "/api/browser/p?ctx=" + encodeURIComponent(${safeInlineJson(sessionId)}) + "&sig=" + encodeURIComponent(${safeInlineJson(sig)}) + "&u=" + encodeURIComponent(target);
+    });
+  </script>
+</body>
+</html>`;
+}
+
 export async function handleBrowserProxyRequest(req: Request, res: Response): Promise<void> {
   // Handle CORS preflight cleanly for proxied fetches running inside opaque-origin sandbox
   if (req.method === 'OPTIONS') {
@@ -1875,13 +2224,111 @@ export async function handleBrowserProxyRequest(req: Request, res: Response): Pr
     return;
   }
 
-  const sessionId = typeof req.query.ctx === 'string' ? req.query.ctx.trim() : '';
-  const sig = typeof req.query.sig === 'string' ? req.query.sig.trim() : '';
-  const rawTarget = typeof req.query.u === 'string' ? req.query.u.trim() : '';
+  let sessionId =
+    (typeof req.query.ctx === 'string' && req.query.ctx.trim()) ||
+    (typeof req.query.__m2m_ctx === 'string' && req.query.__m2m_ctx.trim()) ||
+    '';
+  let sig =
+    (typeof req.query.sig === 'string' && req.query.sig.trim()) ||
+    (typeof req.query.__m2m_sig === 'string' && req.query.__m2m_sig.trim()) ||
+    '';
+  const explicitU =
+    (typeof req.query.u === 'string' && req.query.u.trim()) ||
+    (typeof req.query.url === 'string' && req.query.url.trim()) ||
+    '';
+  const hiddenFormU =
+    typeof req.query.__m2m_u === 'string' ? req.query.__m2m_u.trim() : '';
+
+  let rawTarget = explicitU || hiddenFormU;
+  let recoveredFromFormOrReferer = Boolean(!explicitU && hiddenFormU);
+
+  const rawRefererHeader = typeof req.headers.referer === 'string' ? req.headers.referer : '';
+  if (!rawTarget && rawRefererHeader) {
+    try {
+      const refParsed = new URL(rawRefererHeader);
+      const refU =
+        refParsed.searchParams.get('u') ||
+        refParsed.searchParams.get('__m2m_u') ||
+        '';
+      if (refU.trim()) {
+        rawTarget = refU.trim();
+        recoveredFromFormOrReferer = true;
+      }
+      if (!sessionId) sessionId = (refParsed.searchParams.get('ctx') || refParsed.searchParams.get('__m2m_ctx') || '').trim();
+      if (!sig) sig = (refParsed.searchParams.get('sig') || refParsed.searchParams.get('__m2m_sig') || '').trim();
+    } catch {
+      // Ignore malformed Referer header
+    }
+  }
+
+  if (rawTarget) {
+    rawTarget = unwrapNestedProxyTarget(rawTarget);
+  }
+
+  // Fallback for direct GET search or empty address bar requests inside the proxy
+  if (!rawTarget) {
+    const querySearchTerm =
+      (typeof req.query.q === 'string' && req.query.q.trim()) ||
+      (typeof req.query.query === 'string' && req.query.query.trim()) ||
+      (typeof req.query.search === 'string' && req.query.search.trim()) ||
+      (typeof req.query.s === 'string' && req.query.s.trim()) ||
+      (typeof req.query.wd === 'string' && req.query.wd.trim()) ||
+      (typeof req.query.p === 'string' && req.query.p.trim()) ||
+      (typeof req.query.text === 'string' && req.query.text.trim()) ||
+      '';
+    const fallbackSess =
+      getOrValidateSession(sessionId, sig) ||
+      (() => {
+        const created = createBrowserProxySession(false, 'desktop', true);
+        sessionId = created.sessionId;
+        sig = created.sig;
+        return getOrValidateSession(created.sessionId, created.sig);
+      })();
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'no-store');
+    if (querySearchTerm && fallbackSess) {
+      const html = await renderProxiedGoogleSearchHtml({
+        query: querySearchTerm,
+        sessionId: fallbackSess.id,
+        sig,
+      });
+      res.status(200).type('html').send(html);
+      return;
+    }
+    res
+      .status(200)
+      .type('html')
+      .send(renderQuickAddressPageHtml(fallbackSess?.id || sessionId, sig));
+    return;
+  }
 
   let currentUrl: URL;
   try {
     currentUrl = await assertSafePublicHttpUrl(rawTarget);
+    if (recoveredFromFormOrReferer && req.method.toUpperCase() === 'GET') {
+      const reservedKeys = new Set([
+        'ctx',
+        'sig',
+        'u',
+        'url',
+        '__m2m_ctx',
+        '__m2m_sig',
+        '__m2m_u',
+        'safe',
+        'ua',
+      ]);
+      for (const [key, val] of Object.entries(req.query)) {
+        if (reservedKeys.has(key)) continue;
+        if (typeof val === 'string') {
+          currentUrl.searchParams.set(key, val);
+        } else if (Array.isArray(val)) {
+          currentUrl.searchParams.delete(key);
+          for (const item of val) {
+            if (typeof item === 'string') currentUrl.searchParams.append(key, item);
+          }
+        }
+      }
+    }
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Invalid target URL.';
     res
@@ -1950,6 +2397,29 @@ export async function handleBrowserProxyRequest(req: Request, res: Response): Pr
     }
   }
 
+  // Serve Google Search queries & retry/enablejs challenges via native live Google Search renderer
+  // so the proxy iframe never hits Google's "If you're having trouble accessing Google Search" block page.
+  if (method === 'GET' && isGoogleSearchHost(currentUrl.hostname)) {
+    const pathLower = currentUrl.pathname.toLowerCase();
+    const extractedQ = extractGoogleSearchQuery(currentUrl);
+    if (
+      (pathLower === '/search' && extractedQ) ||
+      pathLower.startsWith('/httpservice/retry/enablejs') ||
+      pathLower.startsWith('/sorry')
+    ) {
+      const searchHtml = await renderProxiedGoogleSearchHtml({
+        query: extractedQ,
+        sessionId: sess.id,
+        sig: activeSig,
+      });
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('X-M2M-Final-Url', currentUrl.toString());
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).type('html').send(searchHtml);
+      return;
+    }
+  }
+
   // Merge any queued client-side JS cookies passed via header before sending upstream request
   const clientCookiesHdr = req.headers['x-m2m-client-cookies'];
   if (typeof clientCookiesHdr === 'string' && clientCookiesHdr.length > 0 && clientCookiesHdr.length <= 16384) {
@@ -1986,6 +2456,7 @@ export async function handleBrowserProxyRequest(req: Request, res: Response): Pr
   let currentMethod = method;
   let currentBody = bodyBuffer;
   let upstreamRes: globalThis.Response | null = null;
+  let anySetCookieReceived = false;
 
   try {
     for (let hop = 0; hop < 10; hop++) {
@@ -2104,6 +2575,7 @@ export async function handleBrowserProxyRequest(req: Request, res: Response): Pr
       // Persist upstream Set-Cookie headers into our isolated session Cookie Jar
       const setCookies = getSetCookiesFromHeaders(upstreamRes.headers);
       if (setCookies.length > 0) {
+        anySetCookieReceived = true;
         parseAndStoreSetCookies(sess, currentUrl, setCookies);
       }
 
@@ -2256,10 +2728,25 @@ export async function handleBrowserProxyRequest(req: Request, res: Response): Pr
     res.setHeader('X-M2M-Set-Cookies', serializedCookies);
   }
   res.setHeader('Content-Type', contentType);
-  res.setHeader('Cache-Control', 'no-store');
+  const isHtmlOrXml =
+    lowerType.includes('text/html') || lowerType.includes('application/xhtml+xml');
+  res.setHeader(
+    'Cache-Control',
+    !isHtmlOrXml && !anySetCookieReceived ? 'public, max-age=300' : 'no-store'
+  );
 
   if (lowerType.includes('text/html') || lowerType.includes('application/xhtml+xml')) {
     const rawHtml = buf.toString('utf8');
+    if (isGoogleSearchChallengeOrErrorHtml(currentUrl, rawHtml)) {
+      const extractedQ = extractGoogleSearchQuery(currentUrl, rawHtml);
+      const searchHtml = await renderProxiedGoogleSearchHtml({
+        query: extractedQ,
+        sessionId: sess.id,
+        sig: activeSig,
+      });
+      res.status(200).type('html').send(searchHtml);
+      return;
+    }
     const localStorageData = sess.originStorage.get(currentUrl.origin) || {};
     const sessionStorageData = sess.sessionStorageMap.get(currentUrl.origin) || {};
     const rewrittenHtml = rewriteHtmlDocument({

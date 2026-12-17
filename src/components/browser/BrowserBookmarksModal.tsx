@@ -37,7 +37,6 @@ interface BrowserBookmarksModalProps {
 const DEFAULT_FOLDERS = [
   'All',
   'AI & Microsoft',
-  'Google Maps',
   'Saved Websites',
   'Social & Shopping',
   'General',
@@ -140,7 +139,7 @@ export function BrowserBookmarksModal({
             required
             value={newUrl}
             onChange={(e) => setNewUrl(e.target.value)}
-            placeholder="https://... or m2m://maps"
+            placeholder="https://..."
             className="px-3 py-2 rounded-lg border border-slate-700 bg-slate-950 text-white"
           />
           <input

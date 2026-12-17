@@ -3334,6 +3334,18 @@ interface PersistentUltronHudProps {
   onOpenUltronTool: () => void;
 }
 
+const ULTRON_FAB_POS_KEY = 'm2m_ultron_fab_pos_v1';
+
+function clampFabPosition(x: number, y: number, width = 44, height = 44): { x: number; y: number } {
+  if (typeof window === 'undefined') return { x, y };
+  const maxX = Math.max(8, window.innerWidth - width - 8);
+  const maxY = Math.max(8, window.innerHeight - height - 8);
+  return {
+    x: Math.min(Math.max(8, Math.round(x)), maxX),
+    y: Math.min(Math.max(8, Math.round(y)), maxY),
+  };
+}
+
 /**
  * Floating root-level ULTRON Background Bar.
  * Keeps touchless wake-word listening, voice replies, suggestions, and phone/desktop bridge visible
@@ -3365,6 +3377,105 @@ export function PersistentUltronHud({
   const { hasPlayableVideo, miniCorner } = useBackgroundPlayer();
   const [hudPin, setHudPin] = useState('');
 
+  const [fabPos, setFabPos] = useState<{ x: number; y: number } | null>(() => {
+    try {
+      const raw = localStorage.getItem(ULTRON_FAB_POS_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { x?: unknown; y?: unknown };
+      if (typeof parsed.x === 'number' && typeof parsed.y === 'number') {
+        return clampFabPosition(parsed.x, parsed.y);
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return null;
+  });
+  const [isDraggingFab, setIsDraggingFab] = useState(false);
+
+  const dragStateRef = useRef<{
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    origX: number;
+    origY: number;
+    boxW: number;
+    boxH: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressClickRef = useRef(false);
+
+  useEffect(() => {
+    if (!fabPos) return;
+    const onResize = () => {
+      setFabPos((prev) => (prev ? clampFabPosition(prev.x, prev.y) : null));
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [fabPos]);
+
+  const startDrag = (e: React.PointerEvent<HTMLElement>, boxW: number, boxH: number) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const containerEl =
+      e.currentTarget.closest('[data-ultron-floating-root]') || e.currentTarget;
+    const rect = containerEl.getBoundingClientRect();
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      origX: fabPos ? fabPos.x : rect.left,
+      origY: fabPos ? fabPos.y : rect.top,
+      boxW,
+      boxH,
+      moved: false,
+    };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore capture issues on synthetic events
+    }
+  };
+
+  const moveDrag = (e: React.PointerEvent<HTMLElement>) => {
+    const state = dragStateRef.current;
+    if (!state || state.pointerId !== e.pointerId) return;
+    const dx = e.clientX - state.startClientX;
+    const dy = e.clientY - state.startClientY;
+    if (!state.moved && Math.hypot(dx, dy) < 6) return;
+    state.moved = true;
+    setIsDraggingFab(true);
+    const next = clampFabPosition(state.origX + dx, state.origY + dy, state.boxW, state.boxH);
+    setFabPos(next);
+  };
+
+  const endDrag = (e: React.PointerEvent<HTMLElement>) => {
+    const state = dragStateRef.current;
+    if (!state || state.pointerId !== e.pointerId) return;
+    dragStateRef.current = null;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+    setIsDraggingFab(false);
+    if (state.moved) {
+      suppressClickRef.current = true;
+      window.setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 120);
+      const dx = e.clientX - state.startClientX;
+      const dy = e.clientY - state.startClientY;
+      const finalPos = clampFabPosition(state.origX + dx, state.origY + dy, state.boxW, state.boxH);
+      setFabPos(finalPos);
+      try {
+        localStorage.setItem(ULTRON_FAB_POS_KEY, JSON.stringify(finalPos));
+      } catch {
+        // ignore storage errors
+      }
+    }
+  };
+
   // Inside the full ULTRON workspace, we don't need a duplicate floating bar
   if (isOnUltronTool) return null;
 
@@ -3379,31 +3490,50 @@ export function PersistentUltronHud({
       Boolean(smartSuggestion) ||
       Boolean(pendingAction));
 
-  // Position cleanly opposite to YouTube mini-player if YouTube is active
+  // Position cleanly opposite to YouTube mini-player if YouTube is active (when user hasn't dragged it elsewhere)
   const isRightSide = hasPlayableVideo && miniCorner === 'bottom-left';
-  const cornerStyle: React.CSSProperties = isRightSide
-    ? { position: 'fixed', bottom: 16, right: 16, zIndex: 41 }
-    : { position: 'fixed', bottom: 16, left: 16, zIndex: 41 };
+  const hudWidth =
+    typeof window !== 'undefined' ? Math.min(340, Math.max(240, window.innerWidth - 24)) : 340;
+  const clampedBarPos = fabPos ? clampFabPosition(fabPos.x, fabPos.y, hudWidth, 120) : null;
 
-  const sideWallStyle: React.CSSProperties = isRightSide
-    ? { position: 'fixed', bottom: 16, right: 0, zIndex: 41 }
-    : { position: 'fixed', bottom: 16, left: 0, zIndex: 41 };
+  const cornerStyle: React.CSSProperties = clampedBarPos
+    ? { position: 'fixed', left: clampedBarPos.x, top: clampedBarPos.y, zIndex: 41 }
+    : isRightSide
+      ? { position: 'fixed', bottom: 16, right: 16, zIndex: 41 }
+      : { position: 'fixed', bottom: 16, left: 16, zIndex: 41 };
+
+  const sideWallStyle: React.CSSProperties = fabPos
+    ? { position: 'fixed', left: fabPos.x, top: fabPos.y, zIndex: 41 }
+    : isRightSide
+      ? { position: 'fixed', bottom: 16, right: 0, zIndex: 41 }
+      : { position: 'fixed', bottom: 16, left: 0, zIndex: 41 };
 
   if (!shouldShowBar) {
     return (
-      <div style={sideWallStyle}>
+      <div data-ultron-floating-root style={sideWallStyle}>
         <button
           type="button"
+          onPointerDown={(e) => startDrag(e, 44, 44)}
+          onPointerMove={moveDrag}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
           onClick={() => {
+            if (suppressClickRef.current) return;
             setHudMinimized(false);
             if (!isListening) toggleVoiceListening();
           }}
-          title="Activate ULTRON background listening"
-          aria-label="Activate ULTRON background listening"
-          className={`group relative w-11 h-11 p-0 rounded-full overflow-hidden bg-transparent border-0 shadow-none opacity-55 hover:opacity-100 focus-visible:opacity-100 transition-all duration-300 cursor-pointer [mask-image:radial-gradient(circle_closest-side,#000_76%,transparent_100%)] [-webkit-mask-image:radial-gradient(circle_closest-side,#000_76%,transparent_100%)] ${
-            isRightSide
-              ? 'translate-x-4 hover:-translate-x-1 focus-visible:-translate-x-1 active:-translate-x-1'
-              : '-translate-x-4 hover:translate-x-1 focus-visible:translate-x-1 active:translate-x-1'
+          title="Tap to activate ULTRON · Drag to move anywhere"
+          aria-label="Activate ULTRON background listening (drag to move)"
+          className={`group relative w-11 h-11 p-0 rounded-full overflow-hidden bg-transparent border-0 shadow-none touch-none select-none ${
+            isDraggingFab
+              ? 'opacity-100 scale-110 cursor-grabbing transition-none'
+              : 'opacity-80 hover:opacity-100 focus-visible:opacity-100 cursor-grab transition-all duration-300'
+          } [mask-image:radial-gradient(circle_closest-side,#000_76%,transparent_100%)] [-webkit-mask-image:radial-gradient(circle_closest-side,#000_76%,transparent_100%)] ${
+            fabPos
+              ? ''
+              : isRightSide
+                ? 'translate-x-4 hover:-translate-x-1 focus-visible:-translate-x-1 active:-translate-x-1'
+                : '-translate-x-4 hover:translate-x-1 focus-visible:translate-x-1 active:translate-x-1'
           }`}
         >
           <img
@@ -3419,13 +3549,24 @@ export function PersistentUltronHud({
 
   return (
     <div
+      data-ultron-floating-root
       style={{
         ...cornerStyle,
-        width: 'min(340px, calc(100vw - 32px))',
+        width: 'min(340px, calc(100vw - 24px))',
       }}
       className="rounded-xl bg-slate-950/95 text-white border border-slate-700/90 shadow-2xl backdrop-blur-md overflow-hidden"
     >
-      <div className="px-3 py-2.5 flex items-center justify-between gap-2">
+      <div
+        onPointerDown={(e) => {
+          if ((e.target as HTMLElement).closest('button, input')) return;
+          startDrag(e, hudWidth, 120);
+        }}
+        onPointerMove={moveDrag}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+        title="Drag bar to move anywhere"
+        className="px-3 py-2.5 flex items-center justify-between gap-2 touch-none select-none cursor-grab active:cursor-grabbing"
+      >
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"

@@ -38,9 +38,16 @@ export interface InspectedWebPage {
   paragraphs: string[];
   links: BrowserLinkItem[];
   fetchedAt: string;
+  canonicalUrl?: string;
+  robotsMeta?: string;
+  h1Text?: string;
+  wordCount?: number;
+  responseTimeMs?: number;
 }
 
 const PRIVATE_HOSTNAME_SUFFIXES = ['.local', '.internal', '.localhost', '.arpa', '.lan', '.home'];
+const DNS_CACHE = new Map<string, { expiresAt: number; addresses: Array<{ address: string }> }>();
+const DNS_CACHE_TTL_MS = 5 * 60 * 1000;
 
 function isBlockedIpv4(ip: string): boolean {
   const parts = ip.split('.').map((p) => Number(p));
@@ -83,14 +90,24 @@ function isBlockedIp(ip: string): boolean {
 }
 
 export async function assertSafePublicHttpUrl(rawInput: string): Promise<URL> {
-  const trimmed = rawInput.trim();
-  if (!trimmed || trimmed.length > 2000) {
-    throw new Error('Please enter a valid web address (1 to 2,000 characters).');
+  let candidate = rawInput.trim();
+  if (!candidate || candidate.length > 8192) {
+    throw new Error('Please enter a valid web address (1 to 8,192 characters).');
+  }
+
+  if (candidate.startsWith('//')) {
+    candidate = `https:${candidate}`;
+  } else if (
+    !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(candidate) &&
+    !/\s/.test(candidate) &&
+    /^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}([/:?#].*)?$/.test(candidate)
+  ) {
+    candidate = `https://${candidate}`;
   }
 
   let parsed: URL;
   try {
-    parsed = new URL(trimmed);
+    parsed = new URL(candidate);
   } catch {
     throw new Error('Invalid URL format. Please include a valid domain such as https://example.com.');
   }
@@ -118,16 +135,31 @@ export async function assertSafePublicHttpUrl(rawInput: string): Promise<URL> {
     return parsed;
   }
 
+  const now = Date.now();
+  const cachedDns = DNS_CACHE.get(hostname);
   let resolved: Array<{ address: string }>;
-  try {
-    resolved = await dns.lookup(hostname, { all: true });
-  } catch {
-    throw new Error(`Could not resolve domain "${hostname}". Check spelling or try searching instead.`);
+  if (cachedDns && cachedDns.expiresAt > now) {
+    resolved = cachedDns.addresses;
+  } else {
+    try {
+      resolved = await dns.lookup(hostname, { all: true });
+    } catch {
+      throw new Error(`Could not resolve domain "${hostname}". Check spelling or try searching instead.`);
+    }
+
+    if (!resolved || resolved.length === 0) {
+      throw new Error(`No public DNS records found for "${hostname}".`);
+    }
+    if (DNS_CACHE.size >= 500) {
+      const oldestKey = DNS_CACHE.keys().next().value;
+      if (oldestKey) DNS_CACHE.delete(oldestKey);
+    }
+    DNS_CACHE.set(hostname, {
+      expiresAt: now + DNS_CACHE_TTL_MS,
+      addresses: resolved,
+    });
   }
 
-  if (!resolved || resolved.length === 0) {
-    throw new Error(`No public DNS records found for "${hostname}".`);
-  }
   for (const record of resolved) {
     if (isBlockedIp(record.address)) {
       throw new Error('Target domain resolves to a restricted network address.');
@@ -351,6 +383,7 @@ function detectFrameBlocking(headers: Headers, hostname: string): {
 }
 
 export async function inspectWebPage(rawUrl: string): Promise<InspectedWebPage> {
+  const startedAt = Date.now();
   let currentUrl = await assertSafePublicHttpUrl(rawUrl);
   let response: Response | null = null;
 
@@ -419,6 +452,7 @@ export async function inspectWebPage(rawUrl: string): Promise<InspectedWebPage> 
       paragraphs: [],
       links: [],
       fetchedAt: new Date().toISOString(),
+      responseTimeMs: Math.max(1, Date.now() - startedAt),
     };
   }
 
@@ -534,6 +568,17 @@ export async function inspectWebPage(rawUrl: string): Promise<InspectedWebPage> 
     }
   }
 
+  const canonicalMatch =
+    html.match(/<link[^>]*rel=["'][^"']*\bcanonical\b[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>/i) ||
+    html.match(/<link[^>]*href=["']([^"']+)["'][^>]*rel=["'][^"']*\bcanonical\b[^"']*["'][^>]*>/i);
+  const canonicalUrl = resolveSafeHttpHref(canonicalMatch?.[1] || '', finalUrl) || finalUrl;
+  const robotsMeta = extractMetaTag(html, 'name', 'robots') || '';
+  const h1Match = html.match(/<h1[^>]*>([\s\S]{1,300}?)<\/h1>/i);
+  const h1Text = h1Match?.[1] ? stripTags(h1Match[1]).slice(0, 180) : '';
+  const bodyOnlyMatch = html.match(/<body[^>]*>([\s\S]*)<\/body>/i);
+  const plainWords = stripTags(bodyOnlyMatch?.[1] || html).split(/\s+/).filter(Boolean);
+  const wordCount = plainWords.length;
+
   return {
     requestedUrl: rawUrl,
     finalUrl,
@@ -551,5 +596,10 @@ export async function inspectWebPage(rawUrl: string): Promise<InspectedWebPage> 
     paragraphs,
     links,
     fetchedAt: new Date().toISOString(),
+    canonicalUrl,
+    robotsMeta: robotsMeta || undefined,
+    h1Text: h1Text || undefined,
+    wordCount,
+    responseTimeMs: Math.max(1, Date.now() - startedAt),
   };
 }

@@ -4,6 +4,7 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Gamepad2,
   Globe,
   Layers,
   Loader2,
@@ -274,6 +275,15 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
                 >
                   <Sparkles className="w-4 h-4 text-[#8055F7] dark:text-[#16C7DF]" />
                   <span>Start Creating</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onNavigate({ view: 'games' })}
+                  className="inline-flex items-center gap-2 px-5 py-3 rounded-xl border border-[#16C7DF]/45 bg-[#16C7DF]/10 hover:bg-[#16C7DF]/18 text-sm font-semibold text-[#0B8294] dark:text-[#7CE8F7] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Gamepad2 className="w-4 h-4" />
+                  <span>Games Hub</span>
                 </button>
               </div>
 

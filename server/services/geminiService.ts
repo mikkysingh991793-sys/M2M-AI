@@ -381,9 +381,24 @@ export function buildSystemInstruction(
         modeInstruction;
       break;
     }
-    case 'translation':
-      base = `You are M2M AI Translation Assistant. Source language: ${options.sourceLanguage || 'Auto-detect'}. Target language: ${options.targetLanguage || 'Spanish'}. Tone: ${options.tone || 'Natural & Idiomatic'}. Provide the translation first, followed by brief cultural or phrasing notes if useful.`;
+    case 'translation': {
+      const sourceLang = (options.sourceLanguage || 'Auto-detect').trim();
+      const targetLang = (
+        options.customTargetLanguage ||
+        options.targetLanguage ||
+        'English'
+      ).trim();
+      const tone = (options.tone || 'Natural & Idiomatic').trim();
+      base =
+        `You are M2M AI Translation Assistant, fluent in all known world languages, regional dialects, Indian & global scripts, and classical languages.\n` +
+        `Source language: ${sourceLang}. Target language: ${targetLang}. Register / Tone: ${tone}.\n` +
+        `Instructions:\n` +
+        `1. Accurately translate the user's text into ${targetLang} while preserving meaning, idioms, emotional nuance, and requested register.\n` +
+        `2. Provide the translated output clearly first (in the native script of ${targetLang}, or Romanized/Hinglish if requested).\n` +
+        `3. When the target language uses a non-Latin script (e.g., Hindi, Arabic, Japanese, Korean, Russian, Tamil, Telugu, Chinese, Thai, etc.), include a helpful Romanized pronunciation guide right below the translation.\n` +
+        `4. Add brief cultural or phrasing notes only if genuinely helpful.`;
       break;
+    }
     case 'social':
       base = `You are M2M AI Social Media Assistant. Target platform: ${options.platform || 'LinkedIn & X'}. Goal: ${options.goal || 'Audience Engagement'}. Write scroll-stopping hooks, concise body copy, clear CTAs, and relevant hashtags.`;
       break;

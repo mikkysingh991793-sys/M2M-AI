@@ -977,6 +977,212 @@
         "snapshotJson",
         "createdAt"
       ]
+    },
+    "GameCatalogItem": {
+      "title": "GameCatalogItem",
+      "description": "Published or moderated game catalog record inside M2M Games Hub (100% free-to-play, zero gambling/real-money).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "tagline": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 4000 },
+        "category": {
+          "type": "string",
+          "enum": [
+            "2d", "3d", "multiplayer", "racing", "action_adventure",
+            "arcade", "puzzle", "educational", "kids", "chess_board", "casual", "simulation"
+          ]
+        },
+        "engine": {
+          "type": "string",
+          "enum": ["phaser", "threejs", "websocket_multiplayer", "unity_webgl", "html5_sandbox"]
+        },
+        "ageRating": { "type": "string", "enum": ["3+", "7+", "12+", "16+", "18+"] },
+        "platforms": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "developerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "developerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "thumbnailUrl": { "type": "string", "maxLength": 500 },
+        "builtInKey": { "type": "string", "maxLength": 80 },
+        "launchUrl": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["approved", "suspended", "removed"] },
+        "isFeatured": { "type": "boolean" },
+        "isKidsSafe": { "type": "boolean" },
+        "noRealMoneyCertified": { "type": "boolean" },
+        "playCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "slug", "title", "tagline", "description", "category", "engine",
+        "ageRating", "platforms", "developerUid", "developerName", "thumbnailUrl",
+        "status", "isFeatured", "isKidsSafe", "noRealMoneyCertified", "playCount",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "GameDeveloperProfile": {
+      "title": "GameDeveloperProfile",
+      "description": "Third-party developer studio registration and compliance acceptance record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studioName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "contactEmail": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "websiteUrl": { "type": "string", "maxLength": 300 },
+        "developerAgreementAccepted": { "type": "boolean" },
+        "noRealMoneyPledgeAccepted": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["pending", "verified", "suspended"] },
+        "totalSubmissions": { "type": "integer" },
+        "approvedGamesCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "studioName", "contactEmail", "developerAgreementAccepted",
+        "noRealMoneyPledgeAccepted", "status", "totalSubmissions", "approvedGamesCount",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "GameSubmission": {
+      "title": "GameSubmission",
+      "description": "Third-party developer game submission awaiting security scan & admin approval.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "developerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "developerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "tagline": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 4000 },
+        "category": { "type": "string" },
+        "engine": { "type": "string" },
+        "ageRating": { "type": "string", "enum": ["3+", "7+", "12+", "16+", "18+"] },
+        "platforms": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "thumbnailUrl": { "type": "string", "maxLength": 500 },
+        "packageUrl": { "type": "string", "maxLength": 500 },
+        "packageFileName": { "type": "string", "maxLength": 180 },
+        "packageSizeBytes": { "type": "integer" },
+        "packageSha256": { "type": "string", "maxLength": 128 },
+        "scanStatus": { "type": "string", "enum": ["pending", "passed", "flagged"] },
+        "scanSummary": { "type": "string", "maxLength": 1000 },
+        "ipOwnershipDeclared": { "type": "boolean" },
+        "noRealMoneyDeclared": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["pending_review", "approved", "rejected", "changes_requested"] },
+        "reviewerNotes": { "type": "string", "maxLength": 1000 },
+        "publishedGameId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "developerUid", "developerName", "title", "tagline", "description",
+        "category", "engine", "ageRating", "platforms", "thumbnailUrl",
+        "packageFileName", "packageSizeBytes", "scanStatus", "scanSummary",
+        "ipOwnershipDeclared", "noRealMoneyDeclared", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "UserGameProgress": {
+      "title": "UserGameProgress",
+      "description": "User favorites, recently played history, high score, and non-monetary achievement badges per game.",
+      "type": "object",
+      "properties": {
+        "gameId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "gameTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "isFavorite": { "type": "boolean" },
+        "playCount": { "type": "integer" },
+        "bestScore": { "type": "integer" },
+        "achievementsCsv": { "type": "string", "maxLength": 500 },
+        "lastPlayedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "gameId", "userId", "gameTitle", "isFavorite", "playCount", "bestScore",
+        "achievementsCsv", "lastPlayedAt", "createdAt", "updatedAt"
+      ]
+    },
+    "GameLeaderboardEntry": {
+      "title": "GameLeaderboardEntry",
+      "description": "Verified non-monetary high-score leaderboard entry per game and user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "gameId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "score": { "type": "integer" },
+        "levelReached": { "type": "integer" },
+        "mode": { "type": "string", "enum": ["single", "multiplayer"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "gameId", "displayName", "score", "levelReached", "mode", "createdAt", "updatedAt"]
+    },
+    "GameReport": {
+      "title": "GameReport",
+      "description": "Abuse, copyright/IP, child-safety, malware, or support feedback report.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "gameId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "gameTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterEmail": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "reason": {
+          "type": "string",
+          "enum": ["bug", "inappropriate_content", "copyright_ip", "child_safety", "security_malware", "support_feedback"]
+        },
+        "details": { "type": "string", "minLength": 10, "maxLength": 4000 },
+        "status": { "type": "string", "enum": ["open", "investigating", "resolved", "dismissed"] },
+        "resolutionNotes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "gameId", "gameTitle", "reporterUid", "reporterEmail",
+        "reason", "details", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "GamesPlatformConfig": {
+      "title": "GamesPlatformConfig",
+      "description": "Admin-managed AdSense/AdMob compliance settings, child protection toggles, and grievance officer details.",
+      "type": "object",
+      "properties": {
+        "adsEnabled": { "type": "boolean" },
+        "adsensePublisherId": { "type": "string", "maxLength": 64 },
+        "adsenseSlotBanner": { "type": "string", "maxLength": 64 },
+        "adsenseSlotInterstitial": { "type": "string", "maxLength": 64 },
+        "admobAndroidAppId": { "type": "string", "maxLength": 80 },
+        "admobIosAppId": { "type": "string", "maxLength": 80 },
+        "kidsModeStrictNonPersonalized": { "type": "boolean" },
+        "interstitialCooldownSec": { "type": "integer" },
+        "maintenanceMode": { "type": "boolean" },
+        "grievanceOfficerName": { "type": "string", "maxLength": 120 },
+        "grievanceOfficerEmail": { "type": "string", "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "adsEnabled", "adsensePublisherId", "adsenseSlotBanner", "adsenseSlotInterstitial",
+        "admobAndroidAppId", "admobIosAppId", "kidsModeStrictNonPersonalized",
+        "interstitialCooldownSec", "maintenanceMode", "grievanceOfficerName",
+        "grievanceOfficerEmail", "updatedAt"
+      ]
+    },
+    "GamesAuditLog": {
+      "title": "GamesAuditLog",
+      "description": "Immutable admin & security audit log entries for M2M Games Hub.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorEmail": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "action": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "targetType": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "summary": { "type": "string", "minLength": 2, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorEmail", "action", "targetType", "targetId", "summary", "createdAt"]
     }
   },
   "firestore": {
@@ -1012,6 +1218,10 @@
       "schema": { "$ref": "#/entities/StudioProjectVersion" },
       "description": "Immutable version snapshots belonging to a parent Studio project."
     },
+    "/users/{userId}/gameProgress/{gameId}": {
+      "schema": { "$ref": "#/entities/UserGameProgress" },
+      "description": "Private user-owned game favorites, play history, and non-monetary achievement records."
+    },
     "/conversations/{conversationId}": {
       "schema": { "$ref": "#/entities/Conversation" },
       "description": "User-owned AI tool conversations."
@@ -1039,6 +1249,34 @@
     "/merchantSettings/{settingId}": {
       "schema": { "$ref": "#/entities/MerchantSettings" },
       "description": "Merchant receiving details and instant plan activation setting."
+    },
+    "/games/{gameId}": {
+      "schema": { "$ref": "#/entities/GameCatalogItem" },
+      "description": "Admin-approved M2M Games Hub catalog items."
+    },
+    "/games/{gameId}/leaderboard/{uid}": {
+      "schema": { "$ref": "#/entities/GameLeaderboardEntry" },
+      "description": "Verified non-monetary per-game leaderboard scores."
+    },
+    "/developers/{uid}": {
+      "schema": { "$ref": "#/entities/GameDeveloperProfile" },
+      "description": "Third-party game developer studio profiles and compliance pledges."
+    },
+    "/gameSubmissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/GameSubmission" },
+      "description": "Developer game submissions awaiting security scanning and admin approval."
+    },
+    "/gameReports/{reportId}": {
+      "schema": { "$ref": "#/entities/GameReport" },
+      "description": "Player abuse, IP/copyright, safety, and feedback reports."
+    },
+    "/gamesConfig/{configId}": {
+      "schema": { "$ref": "#/entities/GamesPlatformConfig" },
+      "description": "Admin-managed Games Hub AdSense/AdMob and legal grievance configuration."
+    },
+    "/gamesAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/GamesAuditLog" },
+      "description": "Immutable admin & security audit logs for M2M Games Hub."
     }
   }
 }

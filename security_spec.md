@@ -32,3 +32,18 @@
 17. **Cross-User Studio Project Theft**: User A reads, lists, or modifies `/users/userB/studioProjects/proj1` -> **DENIED**
 18. **Studio Snapshot Denial-of-Wallet Bloat**: User A saves `snapshotJson` > 180,000 characters -> **DENIED**
 19. **Orphan Studio Version Injection**: User A writes `/users/userA/studioProjects/nonexistent/versions/v1` -> **DENIED**
+11. **Games Hub Non-Monetary & Admin Publication Gate**: `/games/{gameId}` requires `isAdmin()` for creation/publication/status changes and enforces `noRealMoneyCertified == true`. Third-party developers can only submit into `/gameSubmissions/{submissionId}` after registering `/developers/{uid}` and certifying `ipOwnershipDeclared == true` and `noRealMoneyDeclared == true`.
+12. **Developer Studio Self-Verification Prevention**: Non-admin developers creating `/developers/{uid}` can only initialize with `status: "pending"`, `totalSubmissions: 0`, and `approvedGamesCount: 0`, and cannot self-promote `status` to `"verified"`.
+13. **Game Progress & Leaderboard Integrity**: `/users/{userId}/gameProgress/{gameId}` requires verified `isOwner(userId)` + parent user existence; `/games/{gameId}/leaderboard/{uid}` requires verified `isOwner(uid)` and monotonic non-decreasing `score` within `[0, 100000000]`.
+14. **Games Audit & Moderation Isolation**: `/gamesAuditLogs/{logId}` is strictly append-only (`update: false`, `delete: false`) for `isAdmin()`; `/gameReports/{reportId}` restricts `list`/`get` to `isAdmin()` or the owning reporter.
+15. **Ad Config Protection**: `/gamesConfig/public` exposes non-secret public AdSense/AdMob unit identifiers (`get: true`) and restricts writes strictly to `isAdmin()`.
+
+20. **Unauthorized Game Publishing**: Verified developer tries `setDoc('/games/hack_game', { status: 'approved', ... })` directly without admin approval -> **DENIED**
+21. **Developer Self-Verification Escalation**: Developer tries `updateDoc('/developers/dev1', { status: 'verified' })` -> **DENIED**
+22. **Unlicensed / Real-Money Game Submission**: Developer tries creating `/gameSubmissions/sub_gamble` with `noRealMoneyDeclared: false` or `ipOwnershipDeclared: false` -> **DENIED**
+23. **Cross-User Game Progress Theft**: User A reads or modifies `/users/userB/gameProgress/g1` -> **DENIED**
+24. **Cross-User Leaderboard Spoofing**: User A writes `/games/g1/leaderboard/userB` -> **DENIED**
+25. **Report Inbox Scraping**: Non-admin user calls `getDocs('/gameReports')` without `reporterUid == auth.uid` -> **DENIED**
+26. **Ad Config Tampering**: Non-admin user updates `/gamesConfig/public` with unauthorized AdSense publisher ID -> **DENIED**
+27. **Audit Log Erasure / Forgery**: Non-admin creates `/gamesAuditLogs/l1` or admin tries `deleteDoc('/gamesAuditLogs/l1')` -> **DENIED**
+

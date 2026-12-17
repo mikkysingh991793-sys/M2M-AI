@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self' https: data: blob:; script-src 'self' 'unsafe-inline' https: blob:; style-src 'self' 'unsafe-inline' https:; connect-src 'self' https: wss:; img-src 'self' https: data: blob:; font-src 'self' https: data:;"
+    />
+    <title>M2M Games Hub — Isolated Sandbox Runtime</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body {
+        width: 100%; height: 100%; overflow: hidden;
+        background: #0b1020; color: #f8fafc;
+        font-family: system-ui, -apple-system, sans-serif;
+      }
+      .shell {
+        display: flex; flex-direction: column; height: 100%; width: 100%;
+      }
+      .bar {
+        display: flex; align-items: center; justify-content: space-between;
+        padding: 10px 14px; background: #101629; border-bottom: 1px solid rgba(255,255,255,0.1);
+        font-size: 12px;
+      }
+      .badge { color: #16C7DF; font-weight: 700; letter-spacing: 0.04em; }
+      .stage {
+        flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+        padding: 20px; text-align: center; gap: 12px;
+        background: radial-gradient(circle at 50% 35%, rgba(128,85,247,0.18), rgba(16,22,41,1) 70%);
+      }
+      iframe {
+        width: 100%; height: 100%; border: 0; flex: 1; background: #000;
+      }
+      .btn {
+        padding: 10px 18px; border-radius: 10px; border: 1px solid rgba(22,199,223,0.4);
+        background: linear-gradient(135deg, #8055F7, #16C7DF); color: #fff;
+        font-weight: 700; font-size: 13px; cursor: pointer;
+      }
+      .meta { color: #94a3b8; font-size: 12px; max-width: 460px; line-height: 1.5; }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <div class="bar">
+        <span class="badge">M2M ISOLATED SANDBOX ORIGIN</span>
+        <span id="status-text" style="color:#a4adc2;">Zero host-cookie / storage access</span>
+      </div>
+      <div id="mount" class="stage">
+        <h2 id="title" style="font-size:18px; font-weight:700;">Unity WebGL / Third-Party Sandbox Container</h2>
+        <p id="desc" class="meta">
+          This container isolates approved third-party HTML5 and Unity WebGL builds using iframe sandbox flags and Content-Security-Policy isolation so external game code cannot access M2M AI user credentials.
+        </p>
+        <div id="demo-controls" style="display:flex; gap:10px; flex-wrap:wrap; justify-content:center;">
+          <button type="button" class="btn" id="verify-btn">Run Sandbox Pulse Test (+150 pts)</button>
+        </div>
+      </div>
+    </div>
+    <script>
+      (function () {
+        var params = new URLSearchParams(window.location.search);
+        var gameId = params.get('gameId') || 'unity-webgl-showcase';
+        var title = params.get('title') || 'Sandboxed Runtime';
+        var launchUrl = params.get('launchUrl') || '';
+        document.getElementById('title').textContent = title;
+
+        if (launchUrl && /^https:\/\//i.test(launchUrl)) {
+          var mount = document.getElementById('mount');
+          mount.innerHTML = '';
+          mount.style.padding = '0';
+          var frame = document.createElement('iframe');
+          frame.src = launchUrl;
+          frame.setAttribute('sandbox', 'allow-scripts allow-pointer-lock');
+          frame.setAttribute('referrerpolicy', 'no-referrer');
+          frame.setAttribute('allow', 'fullscreen; gamepad');
+          mount.appendChild(frame);
+          document.getElementById('status-text').textContent = 'Running sandboxed HTTPS bundle';
+        } else {
+          var score = 0;
+          var btn = document.getElementById('verify-btn');
+          btn.addEventListener('click', function () {
+            score += 150;
+            btn.textContent = 'Sandbox Sync Verified · Score ' + score;
+            if (window.parent && window.parent !== window) {
+              window.parent.postMessage(
+                { type: 'M2M_SANDBOX_SCORE', gameId: gameId, score: score, levelReached: Math.max(1, Math.floor(score / 300) + 1) },
+                window.location.origin
+              );
+            }
+          });
+        }
+      })();
+    </script>
+  </body>
+</html>

@@ -67,9 +67,9 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,svg,png,ico,woff,woff2}'],
-          maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/ws\//, /^\/robots\.txt$/, /^\/ads\.txt$/],
+          navigateFallbackDenylist: [/^\/api\//, /^\/ws\//, /^\/sandbox-game-runner\.html$/, /^\/robots\.txt$/, /^\/ads\.txt$/],
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,

@@ -43,7 +43,7 @@ service cloud.firestore {
       return toolId in [
         'chat', 'writing', 'image', 'video', 'music',
         'business', 'excel', 'study', 'translation', 'social', 'voice', 'ultron', 'browser',
-        'pdf', 'm2mtube', 'studio'
+        'pdf', 'm2mtube', 'studio', 'games'
       ];
     }
 
@@ -391,6 +391,230 @@ service cloud.firestore {
       && data.updatedAt is timestamp;
     }
 
+    function isValidGameCategory(cat) {
+      return cat in [
+        '2d', '3d', 'multiplayer', 'racing', 'action_adventure',
+        'arcade', 'puzzle', 'educational', 'kids', 'chess_board', 'casual', 'simulation'
+      ];
+    }
+
+    function isValidGameEngine(eng) {
+      return eng in ['phaser', 'threejs', 'websocket_multiplayer', 'unity_webgl', 'html5_sandbox'];
+    }
+
+    function isValidGameCatalogItem(data, gameId) {
+      return data.keys().hasAll([
+        'id', 'slug', 'title', 'tagline', 'description', 'category', 'engine',
+        'ageRating', 'platforms', 'developerUid', 'developerName', 'thumbnailUrl',
+        'status', 'isFeatured', 'isKidsSafe', 'noRealMoneyCertified', 'playCount',
+        'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'slug', 'title', 'tagline', 'description', 'category', 'engine',
+        'ageRating', 'platforms', 'developerUid', 'developerName', 'thumbnailUrl',
+        'builtInKey', 'launchUrl', 'status', 'isFeatured', 'isKidsSafe',
+        'noRealMoneyCertified', 'playCount', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id)
+      && data.id == gameId
+      && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 128 && data.slug.matches('^[a-z0-9_\\-]+$')
+      && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+      && data.tagline is string && data.tagline.size() >= 2 && data.tagline.size() <= 200
+      && data.description is string && data.description.size() >= 10 && data.description.size() <= 4000
+      && isValidGameCategory(data.category)
+      && isValidGameEngine(data.engine)
+      && data.ageRating in ['3+', '7+', '12+', '16+', '18+']
+      && data.platforms is string && data.platforms.size() >= 1 && data.platforms.size() <= 200
+      && isValidId(data.developerUid)
+      && data.developerName is string && data.developerName.size() >= 1 && data.developerName.size() <= 120
+      && data.thumbnailUrl is string && data.thumbnailUrl.size() <= 500
+      && (!('builtInKey' in data) || (data.builtInKey is string && data.builtInKey.size() <= 80))
+      && (!('launchUrl' in data) || (data.launchUrl is string && data.launchUrl.size() <= 500))
+      && data.status in ['approved', 'suspended', 'removed']
+      && data.isFeatured is bool
+      && data.isKidsSafe is bool
+      && data.noRealMoneyCertified == true
+      && data.playCount is int && data.playCount >= 0 && data.playCount <= 1000000000
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidGameDeveloperProfile(data, uid) {
+      return data.keys().hasAll([
+        'uid', 'studioName', 'contactEmail', 'developerAgreementAccepted',
+        'noRealMoneyPledgeAccepted', 'status', 'totalSubmissions', 'approvedGamesCount',
+        'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'studioName', 'contactEmail', 'websiteUrl', 'developerAgreementAccepted',
+        'noRealMoneyPledgeAccepted', 'status', 'totalSubmissions', 'approvedGamesCount',
+        'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.uid)
+      && data.uid == uid
+      && data.studioName is string && data.studioName.size() >= 2 && data.studioName.size() <= 120
+      && data.contactEmail is string && data.contactEmail.size() >= 3 && data.contactEmail.size() <= 200
+      && (!('websiteUrl' in data) || (data.websiteUrl is string && data.websiteUrl.size() <= 300))
+      && data.developerAgreementAccepted == true
+      && data.noRealMoneyPledgeAccepted == true
+      && data.status in ['pending', 'verified', 'suspended']
+      && data.totalSubmissions is int && data.totalSubmissions >= 0 && data.totalSubmissions <= 10000
+      && data.approvedGamesCount is int && data.approvedGamesCount >= 0 && data.approvedGamesCount <= 10000
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidGameSubmission(data, submissionId) {
+      return data.keys().hasAll([
+        'id', 'developerUid', 'developerName', 'title', 'tagline', 'description',
+        'category', 'engine', 'ageRating', 'platforms', 'thumbnailUrl',
+        'packageFileName', 'packageSizeBytes', 'scanStatus', 'scanSummary',
+        'ipOwnershipDeclared', 'noRealMoneyDeclared', 'status', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'developerUid', 'developerName', 'title', 'tagline', 'description',
+        'category', 'engine', 'ageRating', 'platforms', 'thumbnailUrl',
+        'packageUrl', 'packageFileName', 'packageSizeBytes', 'packageSha256',
+        'scanStatus', 'scanSummary', 'ipOwnershipDeclared', 'noRealMoneyDeclared',
+        'status', 'reviewerNotes', 'publishedGameId', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id)
+      && data.id == submissionId
+      && isValidId(data.developerUid)
+      && data.developerName is string && data.developerName.size() >= 1 && data.developerName.size() <= 120
+      && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+      && data.tagline is string && data.tagline.size() >= 2 && data.tagline.size() <= 200
+      && data.description is string && data.description.size() >= 10 && data.description.size() <= 4000
+      && isValidGameCategory(data.category)
+      && isValidGameEngine(data.engine)
+      && data.ageRating in ['3+', '7+', '12+', '16+', '18+']
+      && data.platforms is string && data.platforms.size() >= 1 && data.platforms.size() <= 200
+      && data.thumbnailUrl is string && data.thumbnailUrl.size() <= 500
+      && (!('packageUrl' in data) || (data.packageUrl is string && data.packageUrl.size() <= 500))
+      && data.packageFileName is string && data.packageFileName.size() >= 1 && data.packageFileName.size() <= 180
+      && data.packageSizeBytes is int && data.packageSizeBytes >= 0 && data.packageSizeBytes <= 104857600
+      && (!('packageSha256' in data) || (data.packageSha256 is string && data.packageSha256.size() <= 128))
+      && data.scanStatus in ['pending', 'passed', 'flagged']
+      && data.scanSummary is string && data.scanSummary.size() <= 1000
+      && data.ipOwnershipDeclared == true
+      && data.noRealMoneyDeclared == true
+      && data.status in ['pending_review', 'approved', 'rejected', 'changes_requested']
+      && (!('reviewerNotes' in data) || (data.reviewerNotes is string && data.reviewerNotes.size() <= 1000))
+      && (!('publishedGameId' in data) || (data.publishedGameId is string && data.publishedGameId.size() <= 128))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidUserGameProgress(data, gameId, userId) {
+      return data.keys().hasAll([
+        'gameId', 'userId', 'gameTitle', 'isFavorite', 'playCount', 'bestScore',
+        'achievementsCsv', 'lastPlayedAt', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'gameId', 'userId', 'gameTitle', 'isFavorite', 'playCount', 'bestScore',
+        'achievementsCsv', 'lastPlayedAt', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.gameId)
+      && data.gameId == gameId
+      && isValidId(data.userId)
+      && data.userId == userId
+      && data.gameTitle is string && data.gameTitle.size() >= 1 && data.gameTitle.size() <= 120
+      && data.isFavorite is bool
+      && data.playCount is int && data.playCount >= 0 && data.playCount <= 1000000
+      && data.bestScore is int && data.bestScore >= 0 && data.bestScore <= 100000000
+      && data.achievementsCsv is string && data.achievementsCsv.size() <= 500
+      && data.lastPlayedAt is timestamp
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidGameLeaderboardEntry(data, gameId, uid) {
+      return data.keys().hasAll([
+        'uid', 'gameId', 'displayName', 'score', 'levelReached', 'mode', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'gameId', 'displayName', 'score', 'levelReached', 'mode', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.uid)
+      && data.uid == uid
+      && isValidId(data.gameId)
+      && data.gameId == gameId
+      && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+      && data.score is int && data.score >= 0 && data.score <= 100000000
+      && data.levelReached is int && data.levelReached >= 1 && data.levelReached <= 10000
+      && data.mode in ['single', 'multiplayer']
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidGameReport(data, reportId) {
+      return data.keys().hasAll([
+        'id', 'gameId', 'gameTitle', 'reporterUid', 'reporterEmail',
+        'reason', 'details', 'status', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'gameId', 'gameTitle', 'reporterUid', 'reporterEmail',
+        'reason', 'details', 'status', 'resolutionNotes', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id)
+      && data.id == reportId
+      && data.gameId is string && data.gameId.size() >= 1 && data.gameId.size() <= 128
+      && data.gameTitle is string && data.gameTitle.size() >= 1 && data.gameTitle.size() <= 120
+      && isValidId(data.reporterUid)
+      && data.reporterEmail is string && data.reporterEmail.size() >= 3 && data.reporterEmail.size() <= 200
+      && data.reason in ['bug', 'inappropriate_content', 'copyright_ip', 'child_safety', 'security_malware', 'support_feedback']
+      && data.details is string && data.details.size() >= 10 && data.details.size() <= 4000
+      && data.status in ['open', 'investigating', 'resolved', 'dismissed']
+      && (!('resolutionNotes' in data) || (data.resolutionNotes is string && data.resolutionNotes.size() <= 1000))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidGamesPlatformConfig(data) {
+      return data.keys().hasAll([
+        'adsEnabled', 'adsensePublisherId', 'adsenseSlotBanner', 'adsenseSlotInterstitial',
+        'admobAndroidAppId', 'admobIosAppId', 'kidsModeStrictNonPersonalized',
+        'interstitialCooldownSec', 'maintenanceMode', 'grievanceOfficerName',
+        'grievanceOfficerEmail', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'adsEnabled', 'adsensePublisherId', 'adsenseSlotBanner', 'adsenseSlotInterstitial',
+        'admobAndroidAppId', 'admobIosAppId', 'kidsModeStrictNonPersonalized',
+        'interstitialCooldownSec', 'maintenanceMode', 'grievanceOfficerName',
+        'grievanceOfficerEmail', 'updatedAt'
+      ])
+      && data.adsEnabled is bool
+      && data.adsensePublisherId is string && data.adsensePublisherId.size() <= 64
+      && data.adsenseSlotBanner is string && data.adsenseSlotBanner.size() <= 64
+      && data.adsenseSlotInterstitial is string && data.adsenseSlotInterstitial.size() <= 64
+      && data.admobAndroidAppId is string && data.admobAndroidAppId.size() <= 80
+      && data.admobIosAppId is string && data.admobIosAppId.size() <= 80
+      && data.kidsModeStrictNonPersonalized is bool
+      && data.interstitialCooldownSec is int && data.interstitialCooldownSec >= 15 && data.interstitialCooldownSec <= 3600
+      && data.maintenanceMode is bool
+      && data.grievanceOfficerName is string && data.grievanceOfficerName.size() <= 120
+      && data.grievanceOfficerEmail is string && data.grievanceOfficerEmail.size() <= 200
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidGamesAuditLog(data, logId) {
+      return data.keys().hasAll([
+        'id', 'actorUid', 'actorEmail', 'action', 'targetType', 'targetId', 'summary', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'actorUid', 'actorEmail', 'action', 'targetType', 'targetId', 'summary', 'createdAt'
+      ])
+      && isValidId(data.id)
+      && data.id == logId
+      && isValidId(data.actorUid)
+      && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 200
+      && data.action is string && data.action.size() >= 2 && data.action.size() <= 80
+      && data.targetType is string && data.targetType.size() >= 2 && data.targetType.size() <= 60
+      && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+      && data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 1000
+      && data.createdAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // Boot connectivity check doc
@@ -683,6 +907,35 @@ service cloud.firestore {
           );
         }
       }
+
+      match /gameProgress/{gameId} {
+        allow get: if isValidId(userId) && isValidId(gameId) && (isOwner(userId) || isAdmin());
+        allow list: if isAdmin() || (isOwner(userId) && existing().userId == request.auth.uid);
+        allow create: if isValidId(userId)
+          && isValidId(gameId)
+          && isOwner(userId)
+          && isValidUserGameProgress(incoming(), gameId, userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && incoming().lastPlayedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId)
+          && isValidId(gameId)
+          && isOwner(userId)
+          && isValidUserGameProgress(incoming(), gameId, userId)
+          && incoming().gameId == existing().gameId
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().lastPlayedAt == request.time
+          && incoming().playCount >= existing().playCount
+          && incoming().bestScore >= existing().bestScore
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'gameTitle', 'isFavorite', 'playCount', 'bestScore',
+            'achievementsCsv', 'lastPlayedAt', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(gameId) && (isOwner(userId) || isAdmin());
+      }
     }
 
     // Conversations
@@ -827,6 +1080,164 @@ service cloud.firestore {
         && isValidContactMessage(incoming())
         && incoming().createdAt == request.time;
       allow update: if false;
+    }
+
+    // M2M Games Hub — Approved Catalog (Admin-published, public-read when approved)
+    match /games/{gameId} {
+      allow get: if isValidId(gameId) && (
+        existing().status == 'approved' ||
+        isAdmin() ||
+        (isVerifiedUser() && existing().developerUid == request.auth.uid)
+      );
+      allow list: if isAdmin()
+        || existing().status == 'approved'
+        || (isVerifiedUser() && existing().developerUid == request.auth.uid);
+      allow create: if isValidId(gameId)
+        && isAdmin()
+        && isValidGameCatalogItem(incoming(), gameId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(gameId)
+        && isAdmin()
+        && isValidGameCatalogItem(incoming(), gameId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(gameId) && isAdmin();
+
+      match /leaderboard/{uid} {
+        allow get: if isValidId(gameId) && isValidId(uid);
+        allow list: if true;
+        allow create: if isValidId(gameId)
+          && isValidId(uid)
+          && isOwner(uid)
+          && isValidGameLeaderboardEntry(incoming(), gameId, uid)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(gameId)
+          && isValidId(uid)
+          && isValidGameLeaderboardEntry(incoming(), gameId, uid)
+          && incoming().uid == existing().uid
+          && incoming().gameId == existing().gameId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (isOwner(uid)
+              && incoming().score >= existing().score
+              && incoming().levelReached >= existing().levelReached
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'displayName', 'score', 'levelReached', 'mode', 'updatedAt'
+              ]))
+          );
+        allow delete: if isValidId(gameId) && isValidId(uid) && isAdmin();
+      }
+    }
+
+    // M2M Games Hub — Third-Party Developer Studio Profiles
+    match /developers/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid);
+      allow create: if isValidId(uid)
+        && isOwner(uid)
+        && isValidGameDeveloperProfile(incoming(), uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (incoming().status == 'pending' && incoming().totalSubmissions == 0 && incoming().approvedGamesCount == 0)
+        );
+      allow update: if isValidId(uid)
+        && isVerifiedUser()
+        && isValidGameDeveloperProfile(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'studioName', 'contactEmail', 'websiteUrl', 'status',
+            'totalSubmissions', 'approvedGamesCount', 'updatedAt'
+          ])) ||
+          (isOwner(uid)
+            && incoming().status == existing().status
+            && incoming().totalSubmissions == existing().totalSubmissions
+            && incoming().approvedGamesCount == existing().approvedGamesCount
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'studioName', 'contactEmail', 'websiteUrl', 'updatedAt'
+            ]))
+        );
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // M2M Games Hub — Third-Party Game Submissions (Admin approval required before publication)
+    match /gameSubmissions/{submissionId} {
+      allow get: if isValidId(submissionId) && (
+        isAdmin() || (isVerifiedUser() && existing().developerUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isVerifiedUser() && existing().developerUid == request.auth.uid);
+      allow create: if isValidId(submissionId)
+        && isVerifiedUser()
+        && isValidGameSubmission(incoming(), submissionId)
+        && incoming().developerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().status == 'pending_review'
+        && exists(/databases/$(database)/documents/developers/$(request.auth.uid))
+        && get(/databases/$(database)/documents/developers/$(request.auth.uid)).data.status != 'suspended';
+      allow update: if isValidId(submissionId)
+        && isAdmin()
+        && isValidGameSubmission(incoming(), submissionId)
+        && incoming().id == existing().id
+        && incoming().developerUid == existing().developerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(submissionId) && isAdmin();
+    }
+
+    // M2M Games Hub — Player Reports & Support Feedback
+    match /gameReports/{reportId} {
+      allow get: if isValidId(reportId) && (
+        isAdmin() || (isVerifiedUser() && existing().reporterUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isVerifiedUser() && existing().reporterUid == request.auth.uid);
+      allow create: if isValidId(reportId)
+        && isVerifiedUser()
+        && isValidGameReport(incoming(), reportId)
+        && incoming().reporterUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(reportId)
+        && isAdmin()
+        && isValidGameReport(incoming(), reportId)
+        && incoming().id == existing().id
+        && incoming().reporterUid == existing().reporterUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolutionNotes', 'updatedAt']);
+      allow delete: if isValidId(reportId) && isAdmin();
+    }
+
+    // M2M Games Hub — AdSense / AdMob / Compliance Settings
+    match /gamesConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'public';
+      allow list: if isAdmin();
+      allow create, update: if isValidId(configId)
+        && configId == 'public'
+        && isAdmin()
+        && isValidGamesPlatformConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // M2M Games Hub — Immutable Security & Moderation Audit Logs
+    match /gamesAuditLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(logId)
+        && isAdmin()
+        && isValidGamesAuditLog(incoming(), logId)
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
     }
   }
 }

@@ -84,7 +84,6 @@ import {
   saveBrowserBookmark,
   saveBrowserPreferences,
 } from '../lib/firestoreService';
-import { BrowserMapTab } from './browser/BrowserMapTab';
 import { BrowserAiDrawer } from './browser/BrowserAiDrawer';
 import { BrowserBookmarksModal } from './browser/BrowserBookmarksModal';
 import {
@@ -300,6 +299,11 @@ interface InspectedWebPage {
   paragraphs: string[];
   links: Array<{ text: string; url: string }>;
   fetchedAt: string;
+  canonicalUrl?: string;
+  robotsMeta?: string;
+  h1Text?: string;
+  wordCount?: number;
+  responseTimeMs?: number;
 }
 
 type TabKind =
@@ -308,7 +312,6 @@ type TabKind =
   | 'search'
   | 'youtube'
   | 'player'
-  | 'maps'
   | 'history'
   | 'bookmarks'
   | 'discover';
@@ -449,7 +452,6 @@ const GMAIL_LOGIN_URL =
   'https://accounts.google.com/ServiceLogin?service=mail&continue=https%3A%2F%2Fmail.google.com%2Fmail%2F';
 const GMAIL_SIGNUP_URL = 'https://accounts.google.com/SignUp?service=mail';
 
-const MAPS_INTERNAL_URL = 'm2m://maps';
 const COPILOT_URL = 'https://copilot.microsoft.com/';
 const MICROSOFT_365_URL = 'https://www.microsoft365.com/';
 const OUTLOOK_URL = 'https://outlook.live.com/';
@@ -497,14 +499,6 @@ const MICROSOFT_SUITE_APPS = [
     badge: 'TM',
     badgeClass: 'bg-indigo-600 text-white',
   },
-  {
-    id: 'g_maps',
-    name: 'Google Maps',
-    subtitle: 'Search, GPS & Directions',
-    url: MAPS_INTERNAL_URL,
-    badge: 'GM',
-    badgeClass: 'bg-emerald-600 text-white',
-  },
 ];
 
 const DEFAULT_SHORTCUTS: CustomShortcutItem[] = [
@@ -514,13 +508,6 @@ const DEFAULT_SHORTCUTS: CustomShortcutItem[] = [
     url: COPILOT_URL,
     badge: 'CP',
     badgeBg: 'bg-gradient-to-tr from-sky-500 via-blue-600 to-teal-400 text-white',
-  },
-  {
-    id: 'sc_maps',
-    name: 'Maps',
-    url: MAPS_INTERNAL_URL,
-    badge: 'GM',
-    badgeBg: 'bg-emerald-600 text-white',
   },
   {
     id: 'sc_m365',
@@ -586,7 +573,6 @@ const DEFAULT_BOOKMARKS: BrowserBookmarkItem[] = [
   { id: 'bm_outlook', url: OUTLOOK_URL, title: 'Outlook Mail', folder: 'AI & Microsoft', createdAt: 1700000000012 },
   { id: 'bm_onedrive', url: ONEDRIVE_URL, title: 'OneDrive', folder: 'AI & Microsoft', createdAt: 1700000000013 },
   { id: 'bm_teams', url: TEAMS_URL, title: 'Microsoft Teams', folder: 'AI & Microsoft', createdAt: 1700000000014 },
-  { id: 'bm_maps', url: MAPS_INTERNAL_URL, title: 'Google Maps', folder: 'Google Maps', pinned: true, createdAt: 1700000000015 },
   { id: 'bm_gmail', url: GMAIL_INBOX_URL, title: 'Gmail', folder: 'Saved Websites', createdAt: 1699999999998 },
   { id: 'bm_gmail_login', url: GMAIL_LOGIN_URL, title: 'Gmail Login', folder: 'Saved Websites', createdAt: 1699999999999 },
   { id: 'bm_yt', url: 'https://www.youtube.com', title: 'YouTube', folder: 'Saved Websites', createdAt: 1700000000000 },
@@ -643,6 +629,69 @@ function looksLikeDomainOrUrl(raw: string): string | null {
     return `https://${trimmed}`;
   }
   return null;
+}
+
+function extractGoogleSearchUrlQuery(rawUrl: string, depth = 0): string | null {
+  if (depth > 2) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    const isGoogleDomain = /(?:^|\.)google\.[a-z]{2,6}(?:\.[a-z]{2,3})?$/i.test(host);
+    if (!isGoogleDomain) return null;
+    const sub = host.split('.')[0];
+    if (
+      [
+        'mail',
+        'accounts',
+        'drive',
+        'docs',
+        'sheets',
+        'slides',
+        'calendar',
+        'meet',
+        'maps',
+        'play',
+        'photos',
+        'contacts',
+        'keep',
+        'tasks',
+        'gemini',
+        'aistudio',
+        'console',
+        'cloud',
+        'developers',
+        'support',
+        'policies',
+        'myaccount',
+        'pay',
+      ].includes(sub)
+    ) {
+      return null;
+    }
+
+    const path = parsed.pathname.toLowerCase();
+    if (
+      path.startsWith('/search') ||
+      path.startsWith('/httpservice/retry/enablejs') ||
+      path.startsWith('/sorry') ||
+      path === '/'
+    ) {
+      const q = parsed.searchParams.get('q') || parsed.searchParams.get('as_q');
+      if (q && q.trim() && !/^https?:\/\//i.test(q.trim())) {
+        return q.trim();
+      }
+      for (const nestedKey of ['continue', 'url', 'q']) {
+        const nested = parsed.searchParams.get(nestedKey);
+        if (nested && /^https?:\/\//i.test(nested)) {
+          const found = extractGoogleSearchUrlQuery(nested, depth + 1);
+          if (found) return found;
+        }
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 function clientResolveMedia(rawUrl: string): VideoEmbedSuggestion | null {
@@ -783,17 +832,15 @@ function createTab(
   const defaultTitle =
     kind === 'player'
       ? 'My Videos & Player'
-      : kind === 'maps'
-        ? 'Google Maps'
-        : kind === 'history'
-          ? 'History'
-          : kind === 'bookmarks'
-            ? 'Bookmarks'
-            : kind === 'discover'
-              ? 'News & Discover'
-              : kind === 'search'
-                ? title || 'Web Search'
-                : title || 'New Tab';
+      : kind === 'history'
+        ? 'History'
+        : kind === 'bookmarks'
+          ? 'Bookmarks'
+          : kind === 'discover'
+            ? 'News & Discover'
+            : kind === 'search'
+              ? title || 'Web Search'
+              : title || 'New Tab';
   return {
     id: makeUid('tab'),
     title: defaultTitle,
@@ -1047,12 +1094,14 @@ export function WebBrowserWorkspace({
       if (!raw) return DEFAULT_BOOKMARKS;
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_BOOKMARKS;
-      const merged: BrowserBookmarkItem[] = parsed.map((bm: BrowserBookmarkItem) => ({
-        ...bm,
-        folder: bm.folder || 'Saved Websites',
-        url: bm.id === 'bm_fb' && bm.url === 'https://m.facebook.com/' ? 'https://www.facebook.com/login/' : bm.url,
-      }));
-      for (const reqId of ['bm_copilot', 'bm_m365', 'bm_maps', 'bm_flipkart', 'bm_amazon']) {
+      const merged: BrowserBookmarkItem[] = parsed
+        .filter((bm: BrowserBookmarkItem) => bm.id !== 'bm_maps' && bm.url !== 'm2m://maps')
+        .map((bm: BrowserBookmarkItem) => ({
+          ...bm,
+          folder: bm.folder || 'Saved Websites',
+          url: bm.id === 'bm_fb' && bm.url === 'https://m.facebook.com/' ? 'https://www.facebook.com/login/' : bm.url,
+        }));
+      for (const reqId of ['bm_copilot', 'bm_m365', 'bm_flipkart', 'bm_amazon']) {
         if (!merged.some((bm) => bm.id === reqId)) {
           const defItem = DEFAULT_BOOKMARKS.find((d) => d.id === reqId);
           if (defItem) merged.unshift(defItem);
@@ -1069,12 +1118,14 @@ export function WebBrowserWorkspace({
       if (!raw) return DEFAULT_SHORTCUTS;
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_SHORTCUTS;
-      const merged: CustomShortcutItem[] = parsed.map((sc: CustomShortcutItem) =>
-        sc.id === 'sc_fb' && sc.url === 'https://m.facebook.com/'
-          ? { ...sc, url: 'https://www.facebook.com/login/' }
-          : sc
-      );
-      for (const reqId of ['sc_copilot', 'sc_maps', 'sc_m365', 'sc_flipkart', 'sc_amazon']) {
+      const merged: CustomShortcutItem[] = parsed
+        .filter((sc: CustomShortcutItem) => sc.id !== 'sc_maps' && sc.url !== 'm2m://maps')
+        .map((sc: CustomShortcutItem) =>
+          sc.id === 'sc_fb' && sc.url === 'https://m.facebook.com/'
+            ? { ...sc, url: 'https://www.facebook.com/login/' }
+            : sc
+        );
+      for (const reqId of ['sc_copilot', 'sc_m365', 'sc_flipkart', 'sc_amazon']) {
         if (!merged.some((sc) => sc.id === reqId)) {
           const defItem = DEFAULT_SHORTCUTS.find((d) => d.id === reqId);
           if (defItem) merged.unshift(defItem);
@@ -1278,6 +1329,7 @@ export function WebBrowserWorkspace({
               byUrl.set(bm.url, bm);
             }
             for (const cbm of cloudBookmarks) {
+              if (cbm.url === 'm2m://maps') continue;
               byUrl.set(cbm.url, {
                 id: cbm.id,
                 url: cbm.url,
@@ -1743,69 +1795,31 @@ export function WebBrowserWorkspace({
         forceWebProxy?: boolean;
       }
     ) => {
-      const trimmed = rawInput.trim();
+      let trimmed = rawInput.trim();
       if (!trimmed) return;
+      const proxyPathIdx = trimmed.indexOf('/api/browser/p?');
+      if (proxyPathIdx !== -1) {
+        try {
+          const parsedProxy = new URL(trimmed.slice(proxyPathIdx), 'https://proxy.local');
+          const innerTarget =
+            parsedProxy.searchParams.get('u') ||
+            parsedProxy.searchParams.get('__m2m_u') ||
+            '';
+          if (innerTarget.trim()) {
+            trimmed = innerTarget.trim();
+          }
+        } catch {
+          // Keep original trimmed input
+        }
+      }
       setOmniboxFocusedWinId(null);
       setHomeFocusedTabId(null);
-
-      // Handle integrated interactive Google Maps internal route (`m2m://maps`)
-      if (trimmed.toLowerCase() === MAPS_INTERNAL_URL) {
-        const targetWinMaps = windows.find((w) => w.id === windowId);
-        const isIncognitoMaps = Boolean(targetWinMaps?.isIncognito);
-        setAddressDrafts((prev) => ({ ...prev, [windowId]: MAPS_INTERNAL_URL }));
-        updateTabInWindow(windowId, tabId, (t) => {
-          const nextStack =
-            options?.pushHistory === false
-              ? t.historyStack
-              : [...t.historyStack.slice(0, t.historyIndex + 1), MAPS_INTERNAL_URL];
-          const nextIdx =
-            typeof options?.targetHistoryIndex === 'number'
-              ? options.targetHistoryIndex
-              : nextStack.length - 1;
-          return {
-            ...t,
-            kind: 'maps',
-            url: MAPS_INTERNAL_URL,
-            title: 'Google Maps',
-            faviconUrl: '',
-            historyStack: nextStack,
-            historyIndex: nextIdx,
-            loading: false,
-            error: null,
-            playerMediaId: null,
-            ytState: { ...t.ytState, activeVideo: null },
-          };
-        });
-        if (!isIncognitoMaps) {
-          setBrowsingHistory((prev) => {
-            const entry: BrowserHistoryEntry = {
-              id: makeUid('hist'),
-              url: MAPS_INTERNAL_URL,
-              title: 'Google Maps',
-              visitedAt: Date.now(),
-            };
-            const deduped = prev.filter(
-              (item) => !(item.url === entry.url && Date.now() - item.visitedAt < 60_000)
-            );
-            return [entry, ...deduped].slice(0, 120);
-          });
-          if (syncHistoryEnabled && firebaseUser?.uid) {
-            void recordBrowserHistoryEntry({
-              userId: firebaseUser.uid,
-              title: 'Google Maps',
-              url: MAPS_INTERNAL_URL,
-              engine: selectedEngine,
-            }).catch(() => {});
-          }
-        }
-        return;
-      }
 
       // Reject dangerous non-http protocols explicitly
       if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !/^https?:\/\//i.test(trimmed)) {
         updateTabInWindow(windowId, tabId, (t) => ({
           ...t,
-          error: 'Only valid http://, https://, m2m://maps, and search terms are supported.',
+          error: 'Only valid http://, https://, and search terms are supported.',
         }));
         return;
       }
@@ -1820,6 +1834,21 @@ export function WebBrowserWorkspace({
           options?.aiModeOverride
         );
         return;
+      }
+
+      // Route Google Search / retry / sorry URLs through M2M live web search to avoid anti-bot JS challenges
+      if (!options?.forceWebProxy) {
+        const googleSearchQuery = extractGoogleSearchUrlQuery(directUrl);
+        if (googleSearchQuery) {
+          await runSearchInTab(
+            windowId,
+            tabId,
+            googleSearchQuery,
+            'google',
+            options?.aiModeOverride ?? false
+          );
+          return;
+        }
       }
 
       // Detect YouTube domain navigation & render interactive playable YouTube Browser Mode inside app
@@ -2533,7 +2562,7 @@ export function WebBrowserWorkspace({
   const handleSaveBookmarkWithFolder = useCallback(
     (entry: { url: string; title: string; folder?: string; pinned?: boolean }) => {
       const cleanUrl = entry.url.trim();
-      if (!isSafeHttpUrl(cleanUrl) && cleanUrl !== MAPS_INTERNAL_URL) return;
+      if (!isSafeHttpUrl(cleanUrl)) return;
       const folder = entry.folder?.trim() || 'Saved Websites';
       const title = entry.title.trim() || cleanUrl;
       const faviconUrl = getFaviconForUrl(cleanUrl);
@@ -2575,7 +2604,7 @@ export function WebBrowserWorkspace({
   );
 
   const toggleBookmark = (url: string, title: string) => {
-    if (!isSafeHttpUrl(url) && url !== MAPS_INTERNAL_URL) return;
+    if (!isSafeHttpUrl(url)) return;
     const existing = bookmarks.find((b) => b.url === url);
     if (existing) {
       handleDeleteBookmarkById(existing.id);
@@ -2590,7 +2619,7 @@ export function WebBrowserWorkspace({
     setSplitWindowId(primaryWin.id);
   };
 
-  const handleApplySplitPreset = (preset: 'browser_video' | 'copilot_maps') => {
+  const handleApplySplitPreset = (preset: 'browser_video') => {
     const leftWin = primaryWin || windows[0];
     if (!leftWin) return;
     let rightWin = windows.find((w) => w.id !== leftWin.id) || null;
@@ -2617,25 +2646,6 @@ export function WebBrowserWorkspace({
             : w
         )
       );
-    } else {
-      const leftActive = leftWin.tabs.find((t) => t.id === leftWin.activeTabId) || leftWin.tabs[0];
-      const rightMapTab = createTab('maps', MAPS_INTERNAL_URL, 'Google Maps', rightWin.preferredEngine);
-      setWindows((prev) =>
-        prev.map((w) =>
-          w.id === rightWin.id
-            ? { ...w, tabs: [...w.tabs, rightMapTab], activeTabId: rightMapTab.id }
-            : w
-        )
-      );
-      setAddressDrafts((prev) => ({
-        ...prev,
-        [rightWin.id]: MAPS_INTERNAL_URL,
-      }));
-      if (leftActive) {
-        setTimeout(() => {
-          void navigateTabToUrl(leftWin.id, leftActive.id, COPILOT_URL);
-        }, 0);
-      }
     }
   };
 
@@ -2911,18 +2921,29 @@ export function WebBrowserWorkspace({
                   })}
                 </div>
 
-                {payload?.directEngineUrl && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void navigateTabToUrl(win.id, activeTab.id, payload.directEngineUrl)
-                    }
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-600/40 text-[11px] font-medium hover:bg-slate-800/40 whitespace-nowrap"
-                  >
-                    <span>Open {tabEngineMeta.shortLabel} Live</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </button>
-                )}
+                {payload?.directEngineUrl &&
+                  (activeTab.searchEngine === 'google' ? (
+                    <a
+                      href={payload.directEngineUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-600/40 text-[11px] font-medium hover:bg-slate-800/40 whitespace-nowrap"
+                    >
+                      <span>Open Google Tab</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void navigateTabToUrl(win.id, activeTab.id, payload.directEngineUrl)
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-600/40 text-[11px] font-medium hover:bg-slate-800/40 whitespace-nowrap"
+                    >
+                      <span>Open {tabEngineMeta.shortLabel} Live</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </button>
+                  ))}
               </div>
 
               <div className="flex items-center gap-4 overflow-x-auto text-xs font-semibold">
@@ -3812,7 +3833,7 @@ export function WebBrowserWorkspace({
                     setHomeFocusedTabId(tab.id);
                     setHomeSearchDrafts((prev) => ({ ...prev, [tab.id]: e.target.value }));
                   }}
-                  placeholder={`Ask ${winEngineMeta.name} or enter URL (copilot.microsoft.com, m2m://maps...)`}
+                  placeholder={`Ask ${winEngineMeta.name} or enter URL (copilot.microsoft.com, youtube.com...)`}
                   className="flex-1 min-w-0 bg-transparent text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none px-1"
                 />
                 <button
@@ -4013,23 +4034,15 @@ export function WebBrowserWorkspace({
               </button>
             </div>
 
-            {/* Microsoft Copilot, Microsoft Apps & Google Maps Hub */}
+            {/* Microsoft Copilot & Microsoft 365 Apps Hub */}
             <div className="w-full max-w-2xl rounded-2xl border border-white/15 bg-white/10 backdrop-blur-md p-3.5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Bot className="w-4 h-4 text-sky-400" />
                   <h4 className="text-xs font-bold tracking-tight">
-                    Microsoft Copilot, Microsoft Apps &amp; Google Maps
+                    Microsoft Copilot &amp; Microsoft 365 Apps
                   </h4>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleApplySplitPreset('copilot_maps')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sky-600/80 hover:bg-sky-500 text-white text-[11px] font-semibold"
-                >
-                  <Columns2 className="w-3 h-3" />
-                  <span>Split: Copilot + Maps</span>
-                </button>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {MICROSOFT_SUITE_APPS.map((app) => (
@@ -4123,10 +4136,6 @@ export function WebBrowserWorkspace({
           </div>
         </div>
       );
-    }
-
-    if (tab.kind === 'maps') {
-      return <BrowserMapTab isDark={!isLightTheme || win.isIncognito} />;
     }
 
     if (tab.kind === 'search' || tab.kind === 'discover') {
@@ -5162,12 +5171,55 @@ export function WebBrowserWorkspace({
                   </div>
                 ) : tab.inspected ? (
                   <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-                    <h3 className="text-base font-bold">{tab.inspected.title}</h3>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <h3 className="text-base font-bold">{tab.inspected.title}</h3>
+                      {typeof tab.inspected.responseTimeMs === 'number' && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-600 dark:text-emerald-300 text-[11px] font-mono font-semibold">
+                          {tab.inspected.responseTimeMs}ms Live Load
+                        </span>
+                      )}
+                    </div>
                     {tab.inspected.description && (
                       <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
                         {tab.inspected.description}
                       </p>
                     )}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-3 rounded-lg bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 text-[11px]">
+                      <div>
+                        <p className="text-slate-400 font-semibold uppercase tracking-wide text-[10px]">
+                          Indexability
+                        </p>
+                        <p className="font-semibold text-slate-800 dark:text-slate-200 truncate">
+                          {tab.inspected.robotsMeta || 'index, follow'}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-slate-400 font-semibold uppercase tracking-wide text-[10px]">
+                          Word Count
+                        </p>
+                        <p className="font-semibold text-slate-800 dark:text-slate-200">
+                          {typeof tab.inspected.wordCount === 'number'
+                            ? `${tab.inspected.wordCount.toLocaleString()} words`
+                            : `${tab.inspected.paragraphs.length} sections`}
+                        </p>
+                      </div>
+                      <div className="col-span-2 min-w-0">
+                        <p className="text-slate-400 font-semibold uppercase tracking-wide text-[10px]">
+                          Canonical SEO URL
+                        </p>
+                        <p className="font-mono text-[11px] text-blue-600 dark:text-cyan-400 truncate">
+                          {tab.inspected.canonicalUrl || tab.inspected.finalUrl}
+                        </p>
+                      </div>
+                      {tab.inspected.h1Text && (
+                        <div className="col-span-2 sm:col-span-4 min-w-0 pt-1 border-t border-slate-200 dark:border-slate-800">
+                          <span className="text-slate-400 font-semibold mr-1.5">H1:</span>
+                          <span className="text-slate-700 dark:text-slate-300 font-medium">
+                            {tab.inspected.h1Text}
+                          </span>
+                        </div>
+                      )}
+                    </div>
                     {tab.inspected.detectedVideoUrls.length > 0 && (
                       <div className="flex flex-wrap gap-2">
                         {tab.inspected.detectedVideoUrls.map((vidUrl, i) => (
@@ -5302,8 +5354,6 @@ export function WebBrowserWorkspace({
                     <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-blue-400" />
                   ) : isPlaying ? (
                     <Volume2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
-                  ) : tab.kind === 'maps' ? (
-                    <MapPin className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
                   ) : tab.faviconUrl ? (
                     <img
                       src={tab.faviconUrl}
@@ -5344,7 +5394,7 @@ export function WebBrowserWorkspace({
             <Plus className="w-4 h-4" />
           </button>
 
-          {/* Right Chrome Window Controls: Page AI, Google Maps, + Window, Split View, Full Screen */}
+          {/* Right Chrome Window Controls: Page AI, + Window, Split View, Full Screen */}
           <div className="ml-auto flex items-center gap-1.5 pb-1 shrink-0">
             <button
               type="button"
@@ -5357,16 +5407,6 @@ export function WebBrowserWorkspace({
             >
               <Sparkles className="w-3 h-3" />
               <span>Page AI</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void navigateTabToUrl(win.id, activeTab.id, MAPS_INTERNAL_URL)}
-              title="Open Interactive Google Maps"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/35 text-[11px] font-semibold whitespace-nowrap shrink-0"
-            >
-              <MapPin className="w-3 h-3" />
-              <span>Maps</span>
             </button>
 
             <button
@@ -5991,14 +6031,6 @@ export function WebBrowserWorkspace({
             </button>
             <button
               type="button"
-              onClick={() => void navigateTabToUrl(win.id, activeTab.id, MAPS_INTERNAL_URL)}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded hover:bg-white/10 whitespace-nowrap shrink-0"
-            >
-              <MapPin className="w-3 h-3 text-emerald-400" />
-              <span>Google Maps</span>
-            </button>
-            <button
-              type="button"
               onClick={() => void navigateTabToUrl(win.id, activeTab.id, GMAIL_INBOX_URL)}
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded hover:bg-white/10 whitespace-nowrap shrink-0"
             >
@@ -6270,14 +6302,6 @@ export function WebBrowserWorkspace({
             </button>
             <button
               type="button"
-              onClick={() => handleApplySplitPreset('copilot_maps')}
-              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-sky-700/80 hover:bg-sky-600 text-white font-semibold"
-            >
-              <Bot className="w-3 h-3" />
-              <span>Copilot + Maps</span>
-            </button>
-            <button
-              type="button"
               onClick={() => setSplitWindowId(null)}
               className="px-2 py-0.5 rounded border border-slate-700 hover:bg-slate-800 text-slate-300"
             >
@@ -6430,20 +6454,6 @@ export function WebBrowserWorkspace({
               <button
                 type="button"
                 onClick={() => {
-                  const activeTab =
-                    focusedWin.tabs.find((t) => t.id === focusedWin.activeTabId) ||
-                    focusedWin.tabs[0];
-                  setMenuDrawerOpen(false);
-                  if (activeTab) void navigateTabToUrl(focusedWin.id, activeTab.id, MAPS_INTERNAL_URL);
-                }}
-                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
-              >
-                <MapPin className="w-4 h-4 text-emerald-400" />
-                <span>Google Maps</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
                   handleApplySplitPreset('browser_video');
                   setMenuDrawerOpen(false);
                 }}
@@ -6451,17 +6461,6 @@ export function WebBrowserWorkspace({
               >
                 <Film className="w-4 h-4 text-rose-400" />
                 <span>Split: Browser + Video Player</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  handleApplySplitPreset('copilot_maps');
-                  setMenuDrawerOpen(false);
-                }}
-                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
-              >
-                <Columns2 className="w-4 h-4 text-sky-400" />
-                <span>Split: Copilot + Google Maps</span>
               </button>
               <button
                 type="button"

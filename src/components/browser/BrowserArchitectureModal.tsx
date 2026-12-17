@@ -45,7 +45,7 @@ export function BrowserArchitectureModal({ isOpen, onClose }: BrowserArchitectur
           <div className="p-3.5 rounded-xl border border-blue-800/50 bg-blue-950/30 space-y-1.5">
             <p className="font-bold text-blue-300">How Web M2M Browser Works</p>
             <p className="text-slate-300">
-              In a web app, browsers strictly enforce <code className="text-blue-200">X-Frame-Options</code> and Content Security Policy (<code className="text-blue-200">frame-ancestors</code>). M2M Browser does not pretend a standard <code className="text-blue-200">&lt;iframe&gt;</code> is a full browser engine: it uses an isolated SSRF-hardened web proxy, Reader Text Mode, integrated Google Maps JS SDK, and instant <strong>Open in New Tab</strong> handoff whenever a site (such as Microsoft login or banking sites) forbids embedding.
+              In a web app, browsers strictly enforce <code className="text-blue-200">X-Frame-Options</code> and Content Security Policy (<code className="text-blue-200">frame-ancestors</code>). M2M Browser does not pretend a standard <code className="text-blue-200">&lt;iframe&gt;</code> is a full browser engine: it uses an isolated SSRF-hardened web proxy, Reader Text Mode, and instant <strong>Open in New Tab</strong> handoff whenever a site (such as Microsoft login or banking sites) forbids embedding.
             </p>
           </div>
 

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   APIProvider,
   AdvancedMarker,
@@ -88,7 +88,7 @@ interface RoutesLibShape {
   };
 }
 
-interface BrowserMapTabProps {
+interface GoogleMapsTabProps {
   isDark: boolean;
   onOpenExternal?: (url: string) => void;
 }
@@ -324,7 +324,7 @@ function RoutePathLayer({
         const newPolylines = route.createPolylines();
         newPolylines.forEach((polyline: MapPolyline) => {
           polyline.setOptions({
-            strokeColor: '#2563eb',
+            strokeColor: '#8055F7',
             strokeOpacity: 0.92,
             strokeWeight: 5,
           });
@@ -377,7 +377,7 @@ function RoutePathLayer({
   return null;
 }
 
-function InteractiveMapContent({ isDark, onOpenExternal }: BrowserMapTabProps) {
+function InteractiveMapContent({ isDark, onOpenExternal }: GoogleMapsTabProps) {
   const map = useMap();
   const loadingStatus = useApiLoadingStatus();
 
@@ -510,21 +510,21 @@ function InteractiveMapContent({ isDark, onOpenExternal }: BrowserMapTabProps) {
 
   return (
     <div
-      className={`flex-1 min-h-0 flex flex-col overflow-hidden ${
-        isDark ? 'bg-[#10131a] text-slate-100' : 'bg-slate-50 text-slate-900'
+      className={`flex-1 min-h-0 h-full flex flex-col overflow-hidden ${
+        isDark ? 'bg-[#101629] text-slate-100' : 'bg-[#F4F6FB] text-slate-900'
       }`}
     >
       {/* Top Google Maps Search & Controls Strip */}
       <div
         className={`shrink-0 px-3 sm:px-4 py-2.5 border-b flex flex-wrap items-center gap-2 z-20 ${
-          isDark ? 'bg-[#161923] border-slate-800' : 'bg-white border-slate-200'
+          isDark ? 'bg-[#172038] border-slate-800' : 'bg-white border-slate-200'
         }`}
       >
         <div className="relative flex-1 min-w-[220px]">
           <div
             className={`flex items-center gap-2 px-3 py-1.5 rounded-full border ${
               isDark
-                ? 'bg-slate-950 border-slate-700 text-white'
+                ? 'bg-[#101629] border-slate-700 text-white'
                 : 'bg-slate-100 border-slate-300 text-slate-900'
             }`}
           >
@@ -540,7 +540,7 @@ function InteractiveMapContent({ isDark, onOpenExternal }: BrowserMapTabProps) {
               placeholder="Search Google Maps places, addresses, landmarks..."
               className="flex-1 min-w-0 bg-transparent text-xs sm:text-sm focus:outline-none"
             />
-            {autocompleteLoading && <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400 shrink-0" />}
+            {autocompleteLoading && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#16C7DF] shrink-0" />}
             {searchInput && (
               <button
                 type="button"
@@ -560,7 +560,7 @@ function InteractiveMapContent({ isDark, onOpenExternal }: BrowserMapTabProps) {
             <div
               className={`absolute left-0 right-0 top-11 z-40 rounded-2xl border shadow-2xl overflow-hidden max-h-72 overflow-y-auto ${
                 isDark
-                  ? 'bg-[#171b26] border-slate-700 text-slate-100'
+                  ? 'bg-[#172038] border-slate-700 text-slate-100'
                   : 'bg-white border-slate-200 text-slate-900'
               }`}
             >
@@ -570,7 +570,7 @@ function InteractiveMapContent({ isDark, onOpenExternal }: BrowserMapTabProps) {
                   <button
                     type="button"
                     onClick={retryAutocomplete}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-600 text-white font-semibold shrink-0"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#8055F7] text-white font-semibold shrink-0"
                   >
                     <RefreshCw className="w-3 h-3" />
                     <span>Retry</span>
@@ -604,7 +604,7 @@ function InteractiveMapContent({ isDark, onOpenExternal }: BrowserMapTabProps) {
           type="button"
           onClick={handleUseMyLocation}
           disabled={locating}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-60"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full m2m-gradient-primary hover:opacity-95 text-white text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-60"
         >
           {locating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Compass className="w-3.5 h-3.5" />}
           <span>My GPS</span>
@@ -617,7 +617,7 @@ function InteractiveMapContent({ isDark, onOpenExternal }: BrowserMapTabProps) {
             routeOpen
               ? 'bg-emerald-600 border-emerald-500 text-white'
               : isDark
-                ? 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200'
+                ? 'border-slate-700 bg-[#101629] hover:bg-slate-800 text-slate-200'
                 : 'border-slate-300 bg-white hover:bg-slate-100 text-slate-800'
           }`}
         >
@@ -649,7 +649,7 @@ function InteractiveMapContent({ isDark, onOpenExternal }: BrowserMapTabProps) {
       {/* Quick Camera Regions */}
       <div
         className={`shrink-0 px-3 sm:px-4 py-1.5 border-b flex items-center gap-1.5 overflow-x-auto text-[11px] ${
-          isDark ? 'bg-[#12151e] border-slate-800' : 'bg-slate-100 border-slate-200'
+          isDark ? 'bg-[#101629] border-slate-800' : 'bg-slate-100 border-slate-200'
         }`}
       >
         <span className="opacity-70 font-semibold shrink-0">Jump View:</span>
@@ -665,7 +665,7 @@ function InteractiveMapContent({ isDark, onOpenExternal }: BrowserMapTabProps) {
             }}
             className={`px-2.5 py-0.5 rounded-full font-medium whitespace-nowrap shrink-0 ${
               isDark
-                ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                ? 'bg-[#202B42] hover:bg-slate-700 text-slate-200'
                 : 'bg-white hover:bg-slate-200 text-slate-700 border border-slate-300'
             }`}
           >
@@ -680,11 +680,11 @@ function InteractiveMapContent({ isDark, onOpenExternal }: BrowserMapTabProps) {
       {routeOpen && (
         <div
           className={`shrink-0 px-3 sm:px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 text-xs ${
-            isDark ? 'bg-[#171b27] border-slate-800' : 'bg-blue-50/70 border-blue-200'
+            isDark ? 'bg-[#172038] border-slate-800' : 'bg-violet-50/60 border-violet-200'
           }`}
         >
           <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <span className="inline-flex items-center gap-1 font-bold text-blue-500">
+            <span className="inline-flex items-center gap-1 font-bold text-[#8055F7] dark:text-[#16C7DF]">
               <RouteIcon className="w-3.5 h-3.5" />
               <span>Route:</span>
             </span>
@@ -705,7 +705,7 @@ function InteractiveMapContent({ isDark, onOpenExternal }: BrowserMapTabProps) {
                   handleUseMyLocation();
                 }
               }}
-              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-medium"
+              className="px-2.5 py-1 rounded-lg bg-[#202B42] hover:bg-slate-700 text-white font-medium"
             >
               {originPlace ? `From: ${originPlace.name}` : 'Set Origin (GPS / Selected)'}
             </button>
@@ -717,7 +717,7 @@ function InteractiveMapContent({ isDark, onOpenExternal }: BrowserMapTabProps) {
                   setDestPlace(selectedPlace);
                 }
               }}
-              className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-medium"
+              className="px-2.5 py-1 rounded-lg bg-[#8055F7] hover:opacity-95 text-white font-medium"
             >
               {destPlace ? `To: ${destPlace.name}` : 'Set Selected Place as Destination'}
             </button>
@@ -741,7 +741,7 @@ function InteractiveMapContent({ isDark, onOpenExternal }: BrowserMapTabProps) {
                       travelMode === m.id
                         ? 'bg-emerald-600 text-white'
                         : isDark
-                          ? 'bg-slate-800 text-slate-300'
+                          ? 'bg-[#202B42] text-slate-300'
                           : 'bg-white text-slate-700 border border-slate-300'
                     }`}
                   >
@@ -755,7 +755,7 @@ function InteractiveMapContent({ isDark, onOpenExternal }: BrowserMapTabProps) {
 
           <div className="flex items-center gap-2">
             {routeSummary && (
-              <span className="px-2.5 py-1 rounded-lg bg-emerald-600/20 border border-emerald-500/40 text-emerald-400 font-semibold">
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-600/20 border border-emerald-500/40 text-emerald-400 font-semibold tabular-nums">
                 {routeSummary.distanceText} · {routeSummary.durationText}
               </span>
             )}
@@ -779,10 +779,10 @@ function InteractiveMapContent({ isDark, onOpenExternal }: BrowserMapTabProps) {
       )}
 
       {/* Map Viewport (Strict explicit height container for CF2 safety) */}
-      <div className="flex-1 min-h-[380px] h-full w-full relative">
+      <div className="flex-1 min-h-[420px] h-full w-full relative">
         {(loadingStatus === APILoadingStatus.FAILED || loadingStatus === APILoadingStatus.AUTH_FAILURE) && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center p-6 bg-slate-950/90 text-slate-100">
-            <div className="max-w-md text-center space-y-3 p-5 rounded-2xl border border-amber-500/40 bg-slate-900">
+          <div className="absolute inset-0 z-10 flex items-center justify-center p-6 bg-[#101629]/90 text-slate-100">
+            <div className="max-w-md text-center space-y-3 p-5 rounded-2xl border border-amber-500/40 bg-[#172038]">
               <AlertCircle className="w-8 h-8 text-amber-400 mx-auto" />
               <p className="text-sm font-bold">Google Maps could not finish loading</p>
               <p className="text-xs text-slate-400">
@@ -792,7 +792,7 @@ function InteractiveMapContent({ isDark, onOpenExternal }: BrowserMapTabProps) {
                 href={externalMapsUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-blue-600 text-white text-xs font-semibold"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full m2m-gradient-primary text-white text-xs font-semibold"
               >
                 <span>Open Google Maps</span>
                 <ExternalLink className="w-3.5 h-3.5" />
@@ -874,7 +874,7 @@ function InteractiveMapContent({ isDark, onOpenExternal }: BrowserMapTabProps) {
                           }
                           setRouteOpen(true);
                         }}
-                        className="px-2 py-1 rounded bg-blue-600 text-white text-[11px] font-semibold"
+                        className="px-2 py-1 rounded bg-[#8055F7] text-white text-[11px] font-semibold"
                       >
                         Directions Here
                       </button>
@@ -898,13 +898,13 @@ function InteractiveMapContent({ isDark, onOpenExternal }: BrowserMapTabProps) {
   );
 }
 
-export function BrowserMapTab({ isDark, onOpenExternal }: BrowserMapTabProps) {
+export function GoogleMapsTab({ isDark, onOpenExternal }: GoogleMapsTabProps) {
   const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
 
   if (!apiKey) {
     return (
-      <div className="flex-1 flex items-center justify-center p-6 bg-slate-950 text-slate-100">
-        <div className="max-w-md text-center space-y-3 p-6 rounded-2xl border border-slate-800 bg-slate-900">
+      <div className="flex-1 h-full min-h-[420px] flex items-center justify-center p-6 bg-[#101629] text-slate-100">
+        <div className="max-w-md text-center space-y-3 p-6 rounded-2xl border border-slate-800 bg-[#172038]">
           <MapPin className="w-8 h-8 text-rose-500 mx-auto" />
           <h3 className="text-sm font-bold">Google Maps Key Not Configured</h3>
           <p className="text-xs text-slate-400">
@@ -914,7 +914,7 @@ export function BrowserMapTab({ isDark, onOpenExternal }: BrowserMapTabProps) {
             href="https://www.google.com/maps"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-blue-600 text-white text-xs font-semibold"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full m2m-gradient-primary text-white text-xs font-semibold"
           >
             <span>Open Google Maps</span>
             <ExternalLink className="w-3.5 h-3.5" />

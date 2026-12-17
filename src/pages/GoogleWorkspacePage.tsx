@@ -6,6 +6,7 @@ import {
   ListTodo,
   LogOut,
   Mail,
+  MapPin,
   Presentation,
   ShieldCheck,
   Table2,
@@ -13,19 +14,21 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import { DriveTab } from '../components/workspace/DriveTab';
 import { SheetsTab } from '../components/workspace/SheetsTab';
 import { SlidesTab } from '../components/workspace/SlidesTab';
 import { TasksTab } from '../components/workspace/TasksTab';
 import { ContactsTab } from '../components/workspace/ContactsTab';
 import { GmailTab } from '../components/workspace/GmailTab';
+import { GoogleMapsTab } from '../components/workspace/GoogleMapsTab';
 import {
   GoogleSignInButton,
   WorkspaceConfirmModal,
   type WorkspaceConfirmRequest,
 } from '../components/workspace/WorkspaceConfirmModal';
 
-type WorkspaceAppTab = 'drive' | 'sheets' | 'slides' | 'tasks' | 'contacts' | 'gmail';
+type WorkspaceAppTab = 'drive' | 'sheets' | 'slides' | 'tasks' | 'contacts' | 'gmail' | 'maps';
 
 const WORKSPACE_TABS: Array<{
   id: WorkspaceAppTab;
@@ -38,6 +41,7 @@ const WORKSPACE_TABS: Array<{
   { id: 'tasks', label: 'Google Tasks', icon: ListTodo },
   { id: 'contacts', label: 'Contacts', icon: Users },
   { id: 'gmail', label: 'Gmail', icon: Mail },
+  { id: 'maps', label: 'Google Maps', icon: MapPin },
 ];
 
 export function GoogleWorkspacePage() {
@@ -51,6 +55,7 @@ export function GoogleWorkspacePage() {
     getIdToken,
   } = useAuth();
 
+  const { isDark } = useTheme();
   const [activeTab, setActiveTab] = useState<WorkspaceAppTab>('drive');
   const [connecting, setConnecting] = useState(false);
   const [toast, setToast] = useState<{ text: string; type: 'success' | 'error' } | null>(
@@ -150,7 +155,7 @@ export function GoogleWorkspacePage() {
             Google Workspace Hub
           </h1>
           <p className="mt-1 text-xs sm:text-sm text-[#525E7A] dark:text-[#A4ADC2]">
-            Access Google Drive, Sheets, Slides, Tasks, Contacts, and Gmail directly inside M2M AI with explicit confirmation before every change.
+            Access Google Drive, Sheets, Slides, Tasks, Contacts, Gmail, and Google Maps directly inside M2M AI with explicit confirmation before every change.
           </p>
         </div>
 
@@ -215,30 +220,62 @@ export function GoogleWorkspacePage() {
         </div>
       )}
 
-      {/* Connect Prompt when No OAuth Token in Memory */}
-      {!workspaceToken ? (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 sm:p-10">
+      {/* Segmented App Selector */}
+      <div className="flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-[#172038] border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto no-scrollbar">
+        {WORKSPACE_TABS.map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                active
+                  ? 'bg-white dark:bg-[#202B42] text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Google Maps Tab (Uses Maps JS SDK directly without requiring Workspace OAuth) */}
+      {activeTab === 'maps' ? (
+        <div className="h-[520px] sm:h-[700px] min-h-[440px] rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col">
+          <GoogleMapsTab isDark={isDark} />
+        </div>
+      ) : !workspaceToken ? (
+        /* Connect Prompt when No OAuth Token in Memory for Drive/Sheets/Slides/Tasks/Contacts/Gmail */
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#172038] p-8 sm:p-10">
           <div className="max-w-2xl space-y-5">
             <h2 className="text-xl font-bold text-slate-900 dark:text-white">
               Connect your Google Account
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              Sign in with Google to browse files, edit spreadsheets, inspect slide decks, manage tasks, search contacts, and read or send Gmail messages. Your OAuth token stays strictly in memory for this session and clears automatically when you sign out.
+              Sign in with Google to browse files, edit spreadsheets, inspect slide decks, manage tasks, search contacts, and read or send Gmail messages. Google Maps above works anytime without Workspace OAuth.
             </p>
 
             <div className="grid sm:grid-cols-3 gap-3 pt-1">
               {WORKSPACE_TABS.map((app) => {
                 const Icon = app.icon;
                 return (
-                  <div
+                  <button
                     key={app.id}
-                    className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex items-center gap-2.5"
+                    type="button"
+                    onClick={() => {
+                      if (app.id === 'maps') setActiveTab('maps');
+                    }}
+                    className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#101629] flex items-center gap-2.5 text-left hover:border-[#8055F7]/40 transition-colors"
                   >
-                    <Icon className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0" />
+                    <Icon className="w-4 h-4 text-[#8055F7] dark:text-[#16C7DF] shrink-0" />
                     <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
                       {app.label}
                     </span>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -254,29 +291,6 @@ export function GoogleWorkspacePage() {
         </div>
       ) : (
         <>
-          {/* Segmented App Selector */}
-          <div className="flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
-            {WORKSPACE_TABS.map((tab) => {
-              const Icon = tab.icon;
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                    active
-                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
-
           {/* Active Google Workspace App Panel */}
           {activeTab === 'drive' && (
             <DriveTab

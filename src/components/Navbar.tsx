@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Menu, Moon, Search, Smartphone, Sun, X } from 'lucide-react';
+import { LayoutGrid, Menu, Moon, Search, Smartphone, Sun, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { BrandMark } from './BrandMark';
@@ -9,6 +9,7 @@ import { AppDownloadShareModal } from './AppDownloadShareModal';
 export type AppRoute =
   | { view: 'home' }
   | { view: 'tool'; toolId: string }
+  | { view: 'games' }
   | { view: 'workspace' }
   | { view: 'dashboard' }
   | { view: 'billing'; preselectPlan?: 'basic' | 'pro' | 'enterprise'; preselectCycle?: 'monthly' | 'annual' }
@@ -21,9 +22,10 @@ interface NavbarProps {
   onNavigate: (route: AppRoute) => void;
   onOpenAuth: (mode: 'login' | 'signup') => void;
   onOpenSearch?: () => void;
+  onOpenApp?: () => void;
 }
 
-export function Navbar({ onNavigate, onOpenAuth, onOpenSearch }: NavbarProps) {
+export function Navbar({ onNavigate, onOpenAuth, onOpenSearch, onOpenApp }: NavbarProps) {
   const { firebaseUser, isVerified, isAdmin } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -77,6 +79,13 @@ export function Navbar({ onNavigate, onOpenAuth, onOpenSearch }: NavbarProps) {
             </button>
             <button
               type="button"
+              onClick={() => onNavigate({ view: 'games' })}
+              className="font-semibold text-[#8055F7] dark:text-[#16C7DF] hover:opacity-85 transition-opacity whitespace-nowrap shrink-0"
+            >
+              Games Hub
+            </button>
+            <button
+              type="button"
               onClick={() => onNavigate({ view: 'workspace' })}
               className="hover:text-[#101629] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
             >
@@ -126,13 +135,24 @@ export function Navbar({ onNavigate, onOpenAuth, onOpenSearch }: NavbarProps) {
               <span className="hidden xl:inline">Search Tools</span>
             </button>
 
+            {onOpenApp && (
+              <button
+                type="button"
+                onClick={onOpenApp}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#8055F7]/30 bg-[#8055F7]/10 text-[#6A3EE8] dark:text-[#C5B0FF] hover:bg-[#8055F7]/18 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>Open App</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setShareOpen(true)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#16C7DF]/35 bg-[#16C7DF]/10 text-[#0B8294] dark:text-[#7CE8F7] hover:bg-[#16C7DF]/18 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#16C7DF]/35 bg-[#16C7DF]/10 text-[#0B8294] dark:text-[#7CE8F7] hover:bg-[#16C7DF]/18 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
             >
               <Smartphone className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Phone App / APK</span>
+              <span className="hidden md:inline">Phone App / APK</span>
             </button>
 
             <span className="hidden xl:inline-flex">
@@ -189,6 +209,19 @@ export function Navbar({ onNavigate, onOpenAuth, onOpenSearch }: NavbarProps) {
         {/* Mobile Navigation Drawer */}
         {mobileOpen && (
           <div className="lg:hidden border-b border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#172038] px-4 py-4 space-y-1.5 shadow-xl">
+            {onOpenApp && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOpen(false);
+                  onOpenApp();
+                }}
+                className="flex items-center gap-2 w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold m2m-gradient-primary text-white"
+              >
+                <LayoutGrid className="w-4 h-4" />
+                <span>Switch to Mobile App View (All 18 Tools)</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={focusGlobalSearch}
@@ -213,6 +246,16 @@ export function Navbar({ onNavigate, onOpenAuth, onOpenSearch }: NavbarProps) {
               className="block w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#0B8294] dark:text-[#16C7DF] hover:bg-[#E8ECF5] dark:hover:bg-[#202B42]"
             >
               Phone App, APK &amp; Share
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOpen(false);
+                onNavigate({ view: 'games' });
+              }}
+              className="block w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#8055F7] dark:text-[#16C7DF] hover:bg-[#E8ECF5] dark:hover:bg-[#202B42]"
+            >
+              M2M Games Hub (2D, 3D &amp; Multiplayer)
             </button>
             <button
               type="button"

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   CreditCard,
+  Gamepad2,
   Home,
   Layers,
   LayoutDashboard,
@@ -38,7 +39,7 @@ type CommandEntry =
       subtitle: string;
       keywords: string;
       route: AppRoute;
-      icon: 'home' | 'dashboard' | 'workspace' | 'billing';
+      icon: 'home' | 'dashboard' | 'workspace' | 'billing' | 'games';
     }
   | {
       kind: 'theme';
@@ -76,6 +77,15 @@ export function CommandPaletteModal({
         keywords: 'home landing overview pricing',
         route: { view: 'home' },
         icon: 'home',
+      },
+      {
+        kind: 'route',
+        id: 'nav-games',
+        title: 'M2M Games Hub',
+        subtitle: 'Phaser 2D, Three.js 3D, Chess Multiplayer, Developer Studio',
+        keywords: 'games hub gaming phaser threejs 3d chess arcade kids puzzle developer',
+        route: { view: 'games' },
+        icon: 'games',
       },
       {
         kind: 'route',
@@ -251,6 +261,8 @@ export function CommandPaletteModal({
                         )
                       ) : entry.icon === 'home' ? (
                         <Home className="w-4 h-4" />
+                      ) : entry.icon === 'games' ? (
+                        <Gamepad2 className="w-4 h-4" />
                       ) : entry.icon === 'dashboard' ? (
                         <LayoutDashboard className="w-4 h-4" />
                       ) : entry.icon === 'workspace' ? (

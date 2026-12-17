@@ -505,6 +505,19 @@ function buildBasicSelfTranslation(prompt: string, sourceLang: string, targetLan
         French: 'Bonjour — Comment allez-vous ?',
         German: 'Hallo — Wie geht es Ihnen?',
         Arabic: 'مرحباً — كيف حالك؟',
+        Japanese: 'こんにちは (Konnichiwa) — お元気ですか？',
+        Korean: '안녕하세요 (Annyeonghaseyo)',
+        Portuguese: 'Olá — Tudo bem?',
+        Russian: 'Здравствуйте (Zdravstvuyte)',
+        Italian: 'Ciao — Come stai?',
+        'Chinese (Simplified)': '你好 (Nǐ hǎo)',
+        Bengali: 'নমস্কার (Nomoshkar) — কেমন আছেন?',
+        Punjabi: 'ਸਤ ਸ੍ਰੀ ਅਕਾਲ (Sat Sri Akal) — ਕੀ ਹਾਲ ਹੈ?',
+        Urdu: 'السلام علیکم (Assalam-o-Alaikum) — آپ کیسے ہیں؟',
+        Tamil: 'வணக்கம் (Vanakkam) — எப்படி இருக்கிறீர்கள்?',
+        Telugu: 'నమస్కారం (Namaskaram) — ఎలా ఉన్నారు?',
+        Marathi: 'नमस्कार (Namaskar) — कसे आहात?',
+        Gujarati: 'નમસ્તે (Namaste) — કેમ છો?',
       },
     ],
     [
@@ -516,6 +529,19 @@ function buildBasicSelfTranslation(prompt: string, sourceLang: string, targetLan
         French: 'Merci beaucoup',
         German: 'Vielen Dank',
         Arabic: 'شكراً جزيلاً',
+        Japanese: 'ありがとうございます (Arigatō gozaimasu)',
+        Korean: '감사합니다 (Gamsahamnida)',
+        Portuguese: 'Muito obrigado',
+        Russian: 'Большое спасибо (Bolshoye spasibo)',
+        Italian: 'Grazie mille',
+        'Chinese (Simplified)': '非常感谢 (Fēicháng gǎnxiè)',
+        Bengali: 'অনেক ধন্যবাদ (Onek dhonnobad)',
+        Punjabi: 'ਬਹੁਤ ਬਹੁਤ ਧੰਨਵਾਦ (Bahut bahut dhanwaad)',
+        Urdu: 'بہت بہت شکریہ (Bahut bahut shukriya)',
+        Tamil: 'மிக்க நன்றி (Mikka nandri)',
+        Telugu: 'చాలా ధన్యవాదాలు (Chaala dhanyavaadaalu)',
+        Marathi: 'खूप खूप धन्यवाद (Khoop khoop dhanyawad)',
+        Gujarati: 'ખૂબ ખૂબ આભાર (Khub khub aabhaar)',
       },
     ],
     [
@@ -527,6 +553,19 @@ function buildBasicSelfTranslation(prompt: string, sourceLang: string, targetLan
         French: 'Comment allez-vous ?',
         German: 'Wie geht es dir?',
         Arabic: 'كيف حالك؟',
+        Japanese: 'お元気ですか？ (O-genki desu ka?)',
+        Korean: '어떻게 지내세요? (Eotteoke jinaeseyo?)',
+        Portuguese: 'Como você está?',
+        Russian: 'Как дела? (Kak dela?)',
+        Italian: 'Come stai?',
+        'Chinese (Simplified)': '你好吗？ (Nǐ hǎo ma?)',
+        Bengali: 'আপনি কেমন আছেন? (Apni kemon achhen?)',
+        Punjabi: 'ਤੁਸੀਂ ਕਿਵੇਂ ਹੋ? (Tusi kiven ho?)',
+        Urdu: 'آپ کیسے ہیں؟ (Aap kaise hain?)',
+        Tamil: 'நீங்கள் எப்படி இருக்கிறீர்கள்?',
+        Telugu: 'మీరు ఎలా ఉన్నారు?',
+        Marathi: 'तुम्ही कसे आहात?',
+        Gujarati: 'તમે કેમ છો?',
       },
     ],
   ];
@@ -537,7 +576,7 @@ function buildBasicSelfTranslation(prompt: string, sourceLang: string, targetLan
     }
   }
 
-  return `### Translation Workspace (${sourceLang || 'Auto-Detect'} → ${target})\n\n**Source Input:**\n> ${clean}\n\n**Prepared ${target} Adaptation Guide:**\n- Key intent preserved for **${target}** communication.\n- Break long clauses into subject–object–verb (for Hindi/Japanese) or subject–verb–object (for English/Spanish/French) structure.\n- Tip: Use **Listen** to hear native pronunciation in ${target}.`;
+  return `### Translation Workspace (${sourceLang || 'Auto-Detect'} → ${target})\n\n**Source Input:**\n> ${clean}\n\n**Prepared ${target} Adaptation Guide:**\n- Key intent preserved for **${target}** communication.\n- Tip: Use **Listen** to hear native pronunciation in ${target}.`;
 }
 
 export function generateSelfEngineResponse(params: {
@@ -751,7 +790,7 @@ ${wikiSummary || `This ${format.toLowerCase()} addresses "${prompt.slice(0, 110)
       text: buildBasicSelfTranslation(
         prompt,
         options.sourceLanguage || 'Auto-Detect',
-        options.targetLanguage || 'Hindi'
+        options.customTargetLanguage || options.targetLanguage || 'Hindi'
       ),
       model: 'M2M Self-Engine · Translation Core',
     };

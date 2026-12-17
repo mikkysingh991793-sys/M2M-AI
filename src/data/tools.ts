@@ -1,3 +1,5 @@
+import { KNOWN_TRANSLATION_LANGUAGES } from './languages';
+
 export type ToolCategory = 'productivity' | 'engineering' | 'creative';
 
 export interface ToolOptionField {
@@ -400,37 +402,35 @@ export const AI_TOOLS: AiToolDefinition[] = [
     engineStatus: 'active',
     engineLabel: 'Text AI Active',
     description:
-      'Accurate, natural-sounding multilingual translation with regional phrasing guidance for global teams and worldwide customers.',
-    placeholder: 'Paste the text you want translated and note any audience context...',
+      'Accurate, natural-sounding translation across 140+ known world languages, Indian & regional scripts, and custom dialects with cultural phrasing notes.',
+    placeholder: 'Paste or type text in any language to translate (or specify a dialect)...',
     starterPrompts: [
-      'Translate our SaaS onboarding welcome message into natural Spanish and French.',
-      'Localize this customer support apology into polite Japanese business phrasing.',
-      'Translate this technical product spec into German while keeping UI terms clear.',
+      'Translate our onboarding welcome message into natural Hindi, Spanish, and Japanese.',
+      'Localize this customer support message into polite Arabic and French phrasing.',
+      'Translate this paragraph into Punjabi, Tamil, and German with pronunciation guide.',
     ],
     options: [
       {
         key: 'sourceLanguage',
         label: 'From',
-        choices: ['Auto-detect', 'English', 'Spanish', 'French', 'German', 'Hindi', 'Japanese'],
+        choices: ['Auto-detect', ...KNOWN_TRANSLATION_LANGUAGES],
       },
       {
         key: 'targetLanguage',
         label: 'To',
-        choices: [
-          'Spanish',
-          'French',
-          'German',
-          'English',
-          'Hindi',
-          'Japanese',
-          'Portuguese',
-          'Arabic',
-        ],
+        choices: KNOWN_TRANSLATION_LANGUAGES,
       },
       {
         key: 'tone',
         label: 'Register',
-        choices: ['Natural & Idiomatic', 'Formal Business', 'Friendly Casual', 'Technical Precise'],
+        choices: [
+          'Natural & Idiomatic',
+          'Formal Business',
+          'Friendly Casual',
+          'Technical Precise',
+          'Literary & Poetic',
+          'Simple & Clear',
+        ],
       },
     ],
   },
@@ -514,12 +514,12 @@ export const AI_TOOLS: AiToolDefinition[] = [
     name: 'M2M Browser · Split-Screen & Player',
     shortName: 'M2M Browser',
     category: 'creative',
-    categoryLabel: 'Browser, Maps & Media',
+    categoryLabel: 'Browser & Media',
     engineStatus: 'active',
-    engineLabel: 'Chrome-Style Tabs, Maps, Copilot & Split Windows',
+    engineLabel: 'Chrome-Style Tabs, Copilot & Split Windows',
     description:
-      'Chrome-inspired multi-window split-screen browser with Incognito mode, Google/Bing/DuckDuckGo search, Microsoft Copilot & 365 apps, interactive Google Maps, AI Page Assistant (Hindi & English), ad-tracker shield, Firebase cloud sync, and an integrated HTML5 video player.',
-    placeholder: 'Search Google, Bing, DuckDuckGo or enter URL (copilot.microsoft.com, maps...)...',
+      'Chrome-inspired multi-window split-screen browser with Incognito mode, Google/Bing/DuckDuckGo search, Microsoft Copilot & 365 apps, AI Page Assistant (Hindi & English), ad-tracker shield, Firebase cloud sync, and an integrated HTML5 video player.',
+    placeholder: 'Search Google, Bing, DuckDuckGo or enter URL (copilot.microsoft.com, youtube.com...)...',
     starterPrompts: [],
     options: [],
   },

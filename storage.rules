@@ -1,0 +1,49 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // Global Safety Net
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.email == 'mikkysingh991793@gmail.com';
+    }
+
+    // Approved public game assets (thumbnails, icons, verified web bundles)
+    match /games/approved/{gameId}/{fileName} {
+      allow read: if true;
+      allow write: if isAdmin() && request.resource.size <= 50 * 1024 * 1024;
+    }
+
+    // Third-party developer submission uploads (quarantined until admin approval)
+    // Strict MIME & 25MB limit for ZIP/HTML5 packages and 5MB limit for screenshots
+    match /games/submissions/{developerUid}/{submissionId}/screenshots/{fileName} {
+      allow read: if isAdmin() || (isSignedIn() && request.auth.uid == developerUid);
+      allow create, update: if isSignedIn()
+        && request.auth.uid == developerUid
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(png|jpeg|webp)');
+      allow delete: if isAdmin() || (isSignedIn() && request.auth.uid == developerUid);
+    }
+
+    match /games/submissions/{developerUid}/{submissionId}/packages/{fileName} {
+      allow read: if isAdmin() || (isSignedIn() && request.auth.uid == developerUid);
+      allow create, update: if isSignedIn()
+        && request.auth.uid == developerUid
+        && request.resource.size <= 25 * 1024 * 1024
+        && (
+          request.resource.contentType == 'application/zip' ||
+          request.resource.contentType == 'application/x-zip-compressed' ||
+          request.resource.contentType == 'text/html' ||
+          request.resource.contentType == 'application/json'
+        );
+      allow delete: if isAdmin() || (isSignedIn() && request.auth.uid == developerUid);
+    }
+  }
+}

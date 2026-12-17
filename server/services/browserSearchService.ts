@@ -87,6 +87,8 @@ export interface LiveWebAiGrounding {
 
 const LIVE_GROUNDING_CACHE = new Map<string, { expiresAt: number; data: LiveWebAiGrounding | null }>();
 const LIVE_GROUNDING_TTL_MS = 90_000;
+const SEARCH_CACHE = new Map<string, { expiresAt: number; payload: SearchResponsePayload }>();
+const SEARCH_CACHE_TTL_MS = 60_000;
 
 const ENGINE_META: Record<
   SearchEngineId,
@@ -900,6 +902,12 @@ export async function runAdvancedBrowserSearch(params: {
   const engineInfo = ENGINE_META[engine];
   const wantAiOverview = params.aiMode !== false;
 
+  const cacheKey = `${engine}:${wantAiOverview ? '1' : '0'}:${query.toLowerCase()}`;
+  const cached = SEARCH_CACHE.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.payload;
+  }
+
   // Fetch Wikipedia, Bing Web, Bing News, and Visual Media in parallel first
   const [wikipedia, webRss, newsRss, visualMedia] = await Promise.all([
     fetchWikipediaKnowledge(query),
@@ -981,7 +989,7 @@ export async function runAdvancedBrowserSearch(params: {
     }
   }
 
-  return {
+  const resultPayload: SearchResponsePayload = {
     query,
     engine,
     engineName: engineInfo.name,
@@ -994,6 +1002,17 @@ export async function runAdvancedBrowserSearch(params: {
     videos: visualMedia.videos || [],
     fetchedAt: new Date().toISOString(),
   };
+
+  if (SEARCH_CACHE.size >= 60) {
+    const oldest = SEARCH_CACHE.keys().next().value;
+    if (oldest) SEARCH_CACHE.delete(oldest);
+  }
+  SEARCH_CACHE.set(cacheKey, {
+    expiresAt: Date.now() + SEARCH_CACHE_TTL_MS,
+    payload: resultPayload,
+  });
+
+  return resultPayload;
 }
 
 export async function fetchBrowserSearchSuggestions(rawQuery: string): Promise<string[]> {

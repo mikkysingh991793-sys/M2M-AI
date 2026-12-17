@@ -79,6 +79,8 @@ import {
   getStudioEntitlements,
   runStudioAiAssist,
 } from './server/services/studioService.ts';
+import { createGamesRouter } from './server/routes/gamesRoutes.ts';
+import { createMultiplayerGamesHandler } from './server/services/multiplayerGameServer.ts';
 import {
   validateAiRequest,
   validateAttachmentsInput,
@@ -1196,6 +1198,9 @@ async function bootstrap() {
     }
   );
 
+  // M2M Games Hub REST API (session verification, anti-cheat scoring, package security scanner)
+  app.use('/api/games', createGamesRouter());
+
   // Ensure unmatched /api/* endpoints always return JSON 404 instead of falling through to SPA HTML
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });
@@ -1246,6 +1251,7 @@ async function bootstrap() {
   const httpServer = http.createServer(app);
   const handleVoiceUpgrade = createVoiceUpgradeHandler();
   const handleUltronBridgeUpgrade = createUltronBridgeHandler();
+  const handleGamesMultiplayerUpgrade = createMultiplayerGamesHandler();
 
   httpServer.on('upgrade', (request, socket, head) => {
     const pathname = (request.url || '').split('?')[0];
@@ -1255,6 +1261,10 @@ async function bootstrap() {
     }
     if (pathname === '/ws/ultron-bridge') {
       handleUltronBridgeUpgrade(request, socket, head);
+      return;
+    }
+    if (pathname === '/ws/games') {
+      handleGamesMultiplayerUpgrade(request, socket, head);
       return;
     }
     socket.destroy();

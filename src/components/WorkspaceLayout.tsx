@@ -1,10 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   ChevronRight,
   CreditCard,
+  Gamepad2,
+  Globe,
   Home,
   Layers,
   LayoutDashboard,
+  LayoutGrid,
   LogOut,
   MapPin,
   Maximize2,
@@ -17,6 +21,7 @@ import {
   Sparkles,
   Star,
   Sun,
+  User,
   X,
 } from 'lucide-react';
 import { AI_TOOLS, type AiToolDefinition } from '../data/tools';
@@ -45,6 +50,8 @@ import {
 interface WorkspaceLayoutProps {
   currentRoute: AppRoute;
   pageTitle: string;
+  surfaceMode?: 'app' | 'website';
+  onSwitchSurfaceMode?: (mode: 'app' | 'website') => void;
   onNavigate: (route: AppRoute) => void;
   onOpenAuth: (mode: 'login' | 'signup') => void;
   onOpenSearch?: () => void;
@@ -54,6 +61,8 @@ interface WorkspaceLayoutProps {
 export function WorkspaceLayout({
   currentRoute,
   pageTitle,
+  surfaceMode = 'website',
+  onSwitchSurfaceMode,
   onNavigate,
   onOpenAuth,
   onOpenSearch,
@@ -332,7 +341,41 @@ export function WorkspaceLayout({
               className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-[#525E7A] dark:text-[#A4ADC2] hover:text-[#101629] dark:hover:text-white hover:bg-[#E8ECF5]/70 dark:hover:bg-[#202B42]/70 transition-colors"
             >
               <Home className="w-4 h-4 shrink-0" />
-              <span className="truncate">Home Ecosystem</span>
+              <span className="truncate">
+                {surfaceMode === 'app' ? 'App Home (All 18 Apps)' : 'Home Ecosystem'}
+              </span>
+            </button>
+            {onSwitchSurfaceMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSidebarOpen(false);
+                  const next = surfaceMode === 'app' ? 'website' : 'app';
+                  onSwitchSurfaceMode(next);
+                  onNavigate({ view: 'home' });
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-[#8055F7] dark:text-[#16C7DF] hover:bg-[#8055F7]/10 dark:hover:bg-[#16C7DF]/10 transition-colors"
+              >
+                <Globe className="w-4 h-4 shrink-0" />
+                <span className="truncate">
+                  {surfaceMode === 'app' ? 'Switch to Website View' : 'Switch to Mobile App View'}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setSidebarOpen(false);
+                onNavigate({ view: 'games' });
+              }}
+              className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium transition-colors ${
+                currentRoute.view === 'games'
+                  ? 'bg-[#8055F7]/12 dark:bg-[#8055F7]/20 text-[#6A3EE8] dark:text-white font-semibold'
+                  : 'text-[#525E7A] dark:text-[#A4ADC2] hover:text-[#101629] dark:hover:text-white hover:bg-[#E8ECF5]/70 dark:hover:bg-[#202B42]/70'
+              }`}
+            >
+              <Gamepad2 className="w-4 h-4 shrink-0 text-[#16C7DF]" />
+              <span className="truncate">M2M Games Hub</span>
             </button>
             <button
               type="button"
@@ -390,6 +433,31 @@ export function WorkspaceLayout({
               <Smartphone className="w-4 h-4 shrink-0" />
               <span className="truncate">Phone App, APK &amp; Share</span>
             </button>
+            <div className="md:hidden pt-1 grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                disabled={locationBusy}
+                onClick={() => void handleOpenLocationPermission()}
+                className="flex items-center justify-center gap-1.5 px-2 py-2 rounded-xl border border-[#101629]/10 dark:border-white/10 text-[11px] font-medium text-[#525E7A] dark:text-[#A4ADC2]"
+              >
+                <MapPin className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  {locationState === 'granted' ? 'Location On' : 'Location'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void toggleFullscreenMode()}
+                className="flex items-center justify-center gap-1.5 px-2 py-2 rounded-xl border border-[#101629]/10 dark:border-white/10 text-[11px] font-medium text-[#525E7A] dark:text-[#A4ADC2]"
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="truncate">{isFullscreen ? 'Exit Full' : 'Full Screen'}</span>
+              </button>
+            </div>
             {isAdmin && (
               <button
                 type="button"
@@ -510,34 +578,44 @@ export function WorkspaceLayout({
         <div className="flex-1 min-w-0 min-h-0 flex flex-col">
           {/* Workspace Top Breadcrumb Header */}
           <header
-            className={`relative shrink-0 z-30 ${
-              isFullscreen ? 'h-11 px-3 sm:px-4' : 'h-13 px-3 sm:px-5'
-            } border-b border-[#101629]/10 dark:border-white/10 bg-white/92 dark:bg-[#101629]/92 backdrop-blur-xl flex items-center justify-between gap-3`}
+            className={`relative shrink-0 z-30 pt-safe ${
+              isFullscreen ? 'h-11 px-2.5 sm:px-4' : 'h-13 px-2.5 sm:px-5'
+            } border-b border-[#101629]/10 dark:border-white/10 bg-white/92 dark:bg-[#101629]/92 backdrop-blur-xl flex items-center justify-between gap-2 sm:gap-3`}
           >
             {activeToolTheme && (
               <div className={`absolute inset-x-0 top-0 h-0.5 ${activeToolTheme.accentBarClass}`} />
             )}
 
-            <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex items-center gap-1 sm:gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => onNavigate({ view: 'home' })}
+                aria-label="Back to App Home"
+                className="lg:hidden min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-[#101629] dark:text-white hover:bg-[#E8ECF5] dark:hover:bg-[#202B42] shrink-0"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+
               <button
                 type="button"
                 onClick={() => setSidebarOpen(true)}
                 aria-label="Open workspace navigation"
                 className={`${
                   isFullscreen ? '' : 'lg:hidden '
-                }p-1.5 -ml-1 rounded-lg text-[#101629] dark:text-white hover:bg-[#E8ECF5] dark:hover:bg-[#202B42]`}
+                }min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-[#525E7A] dark:text-[#A4ADC2] hover:text-[#101629] dark:hover:text-white hover:bg-[#E8ECF5] dark:hover:bg-[#202B42] shrink-0`}
               >
                 <Menu className="w-5 h-5" />
               </button>
-              <div className="flex items-center gap-1.5 text-xs sm:text-sm min-w-0">
+
+              <div className="flex items-center gap-1.5 text-sm min-w-0">
                 <button
                   type="button"
                   onClick={() => onNavigate({ view: 'home' })}
-                  className="text-[#525E7A] dark:text-[#A4ADC2] hover:text-[#101629] dark:hover:text-white whitespace-nowrap shrink-0 font-medium"
+                  className="hidden sm:inline text-[#525E7A] dark:text-[#A4ADC2] hover:text-[#101629] dark:hover:text-white whitespace-nowrap shrink-0 font-medium"
                 >
                   M2M AI
                 </button>
-                <ChevronRight className="w-3.5 h-3.5 text-[#525E7A] dark:text-[#A4ADC2] shrink-0" />
+                <ChevronRight className="hidden sm:inline w-3.5 h-3.5 text-[#525E7A] dark:text-[#A4ADC2] shrink-0" />
                 <span className="font-semibold text-[#101629] dark:text-white truncate">
                   {pageTitle}
                 </span>
@@ -551,9 +629,9 @@ export function WorkspaceLayout({
                   onClick={onOpenSearch}
                   title="Quick Switch Workspace (Ctrl / Cmd + K)"
                   aria-label="Quick Switch Workspace"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#101629]/12 dark:border-white/12 bg-white dark:bg-[#172038] text-[#525E7A] dark:text-[#E8ECF5] hover:bg-[#E8ECF5] dark:hover:bg-[#202B42] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                  className="min-w-[40px] min-h-[40px] md:min-w-0 md:min-h-0 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl md:rounded-lg border border-[#101629]/12 dark:border-white/12 bg-white dark:bg-[#172038] text-[#525E7A] dark:text-[#E8ECF5] hover:bg-[#E8ECF5] dark:hover:bg-[#202B42] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
                 >
-                  <Search className="w-3.5 h-3.5 shrink-0 text-[#8055F7] dark:text-[#16C7DF]" />
+                  <Search className="w-4 h-4 md:w-3.5 md:h-3.5 shrink-0 text-[#8055F7] dark:text-[#16C7DF]" />
                   <span className="hidden xl:inline">Switch Tool</span>
                 </button>
               )}
@@ -569,7 +647,7 @@ export function WorkspaceLayout({
                     : 'Allow / Open Device Location Permission')
                 }
                 aria-label="Open Location Permission"
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 ${
+                className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 ${
                   locationState === 'granted'
                     ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
                     : locationState === 'denied'
@@ -578,7 +656,7 @@ export function WorkspaceLayout({
                 }`}
               >
                 <MapPin className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden md:inline">
+                <span>
                   {locationBusy
                     ? 'Locating...'
                     : locationState === 'granted'
@@ -592,7 +670,7 @@ export function WorkspaceLayout({
                 onClick={() => void toggleFullscreenMode()}
                 title={isFullscreen ? 'Exit Full Screen' : 'Expand Full Screen'}
                 aria-label={isFullscreen ? 'Exit Full Screen' : 'Expand Full Screen'}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   isFullscreen
                     ? 'border-[#8055F7] m2m-gradient-primary text-white'
                     : 'border-[#101629]/12 dark:border-white/12 bg-white dark:bg-[#172038] text-[#525E7A] dark:text-[#E8ECF5] hover:bg-[#E8ECF5] dark:hover:bg-[#202B42]'
@@ -603,22 +681,20 @@ export function WorkspaceLayout({
                 ) : (
                   <Maximize2 className="w-3.5 h-3.5" />
                 )}
-                <span className="hidden sm:inline">
-                  {isFullscreen ? 'Exit Full' : 'Full Screen'}
-                </span>
+                <span>{isFullscreen ? 'Exit Full' : 'Full Screen'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setShareModalOpen(true)}
                 title="Download Phone App, Android APK & Share Publicly"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#16C7DF]/35 bg-[#16C7DF]/10 text-[#0B8294] dark:text-[#7CE8F7] hover:bg-[#16C7DF]/18 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#16C7DF]/35 bg-[#16C7DF]/10 text-[#0B8294] dark:text-[#7CE8F7] hover:bg-[#16C7DF]/18 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
               >
                 <Smartphone className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">Phone App / APK</span>
+                <span>Phone App / APK</span>
               </button>
 
-              <span className="hidden sm:inline-flex">
+              <span className="hidden lg:inline-flex">
                 <PWAInstallButton compact />
               </span>
 
@@ -626,15 +702,15 @@ export function WorkspaceLayout({
                 <button
                   type="button"
                   onClick={() => onNavigate({ view: 'dashboard' })}
-                  className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#101629]/12 dark:border-white/12 bg-white dark:bg-[#172038] hover:bg-[#E8ECF5] dark:hover:bg-[#202B42] transition-colors max-w-[130px] truncate"
+                  className="min-h-[40px] md:min-h-0 px-2.5 py-1.5 text-xs font-medium rounded-xl md:rounded-lg border border-[#101629]/12 dark:border-white/12 bg-white dark:bg-[#172038] hover:bg-[#E8ECF5] dark:hover:bg-[#202B42] transition-colors max-w-[100px] sm:max-w-[130px] truncate"
                 >
-                  {userProfile?.displayName || firebaseUser.email}
+                  {userProfile?.displayName?.split(' ')[0] || firebaseUser.email}
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => onOpenAuth('login')}
-                  className="px-3 py-1.5 text-xs font-semibold rounded-lg m2m-gradient-primary text-white hover:opacity-95 transition-opacity whitespace-nowrap shrink-0"
+                  className="min-h-[40px] md:min-h-0 px-3 py-1.5 text-xs font-semibold rounded-xl md:rounded-lg m2m-gradient-primary text-white hover:opacity-95 transition-opacity whitespace-nowrap shrink-0"
                 >
                   Sign In
                 </button>
@@ -644,66 +720,68 @@ export function WorkspaceLayout({
 
           <main
             className={`flex-1 min-w-0 min-h-0 flex flex-col ${
-              isToolRoute ? 'overflow-hidden' : 'overflow-y-auto pb-16 lg:pb-0'
+              isToolRoute ? 'overflow-hidden' : 'overflow-y-auto pb-20 lg:pb-0'
             }`}
           >
             {children}
           </main>
 
-          {/* Compact Mobile Bottom Navigation on Workspace Dashboard / Billing / Admin Routes */}
+          {/* Compact Mobile Bottom Navigation on Workspace Dashboard / Billing / Google / Admin Routes */}
           {!isFullscreen && !isToolRoute && (
             <nav
               aria-label="Mobile workspace navigation"
-              className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-14 border-t border-[#101629]/10 dark:border-white/10 bg-white/95 dark:bg-[#101629]/95 backdrop-blur-xl grid grid-cols-5 px-1"
+              className="lg:hidden fixed bottom-0 inset-x-0 z-30 pb-safe border-t border-[#101629]/10 dark:border-white/10 bg-white/95 dark:bg-[#101629]/95 backdrop-blur-xl"
             >
-              <button
-                type="button"
-                onClick={() => onNavigate({ view: 'home' })}
-                className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-[#525E7A] dark:text-[#A4ADC2]"
-              >
-                <Home className="w-4 h-4" />
-                <span>Home</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setSidebarOpen(true)}
-                className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-[#525E7A] dark:text-[#A4ADC2]"
-              >
-                <Layers className="w-4 h-4" />
-                <span>18 Tools</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate({ view: 'tool', toolId: 'chat' })}
-                className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold text-[#8055F7] dark:text-[#16C7DF]"
-              >
-                <Sparkles className="w-4 h-4" />
-                <span>AI Chat</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate({ view: 'billing' })}
-                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
-                  currentRoute.view === 'billing'
-                    ? 'text-[#8055F7] dark:text-[#16C7DF] font-semibold'
-                    : 'text-[#525E7A] dark:text-[#A4ADC2]'
-                }`}
-              >
-                <CreditCard className="w-4 h-4" />
-                <span>Plans</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate({ view: 'dashboard' })}
-                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
-                  currentRoute.view === 'dashboard'
-                    ? 'text-[#8055F7] dark:text-[#16C7DF] font-semibold'
-                    : 'text-[#525E7A] dark:text-[#A4ADC2]'
-                }`}
-              >
-                <LayoutDashboard className="w-4 h-4" />
-                <span>Dashboard</span>
-              </button>
+              <div className="max-w-lg mx-auto h-15 grid grid-cols-5 items-center px-1">
+                <button
+                  type="button"
+                  onClick={() => onNavigate({ view: 'home' })}
+                  className="min-h-[44px] flex flex-col items-center justify-center gap-1 text-[10px] font-medium text-[#525E7A] dark:text-[#A4ADC2]"
+                >
+                  <LayoutGrid className="w-5 h-5" />
+                  <span>Apps</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSidebarOpen(true)}
+                  className="min-h-[44px] flex flex-col items-center justify-center gap-1 text-[10px] font-medium text-[#525E7A] dark:text-[#A4ADC2]"
+                >
+                  <Search className="w-5 h-5" />
+                  <span>18 Tools</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate({ view: 'tool', toolId: 'chat' })}
+                  className="min-h-[44px] flex flex-col items-center justify-center gap-1 text-[10px] font-semibold text-[#8055F7] dark:text-[#16C7DF]"
+                >
+                  <Sparkles className="w-5 h-5" />
+                  <span>AI Chat</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate({ view: 'workspace' })}
+                  className={`min-h-[44px] flex flex-col items-center justify-center gap-1 text-[10px] font-medium ${
+                    currentRoute.view === 'workspace'
+                      ? 'text-[#8055F7] dark:text-[#16C7DF] font-semibold'
+                      : 'text-[#525E7A] dark:text-[#A4ADC2]'
+                  }`}
+                >
+                  <Layers className="w-5 h-5" />
+                  <span>Google</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate({ view: 'dashboard' })}
+                  className={`min-h-[44px] flex flex-col items-center justify-center gap-1 text-[10px] font-medium ${
+                    currentRoute.view === 'dashboard'
+                      ? 'text-[#8055F7] dark:text-[#16C7DF] font-semibold'
+                      : 'text-[#525E7A] dark:text-[#A4ADC2]'
+                  }`}
+                >
+                  <User className="w-5 h-5" />
+                  <span>Profile</span>
+                </button>
+              </div>
             </nav>
           )}
         </div>
