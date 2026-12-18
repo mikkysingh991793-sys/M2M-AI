@@ -14,6 +14,7 @@ import {
   Plus,
   Radio,
   Scissors,
+  ShieldCheck,
   Shuffle,
   Sliders,
   Sparkles,
@@ -32,6 +33,8 @@ import { acquireMicrophoneStream, describeMicrophoneError } from '../lib/microph
 import {
   ALL_STUDIO_TRACKS,
   ArrangementSection,
+  BEAT_FUSION_GENRE_CHIPS,
+  BEAT_INSTRUMENT_FOCUS_TAGS,
   BeatProject,
   buildFullArrangementSections,
   buildProceduralBeatFromPrompt,
@@ -98,10 +101,17 @@ export function MusicStudioWorkspace({
   onOpenAuth,
   onReportStatus,
 }: MusicStudioWorkspaceProps) {
-  const { firebaseUser, userProfile, getIdToken } = useAuth();
+  const { firebaseUser, userProfile, isAdmin, getIdToken } = useAuth();
 
   const [project, setProject] = useState<BeatProject>(() => PRESET_PROJECTS[0]);
   const [promptInput, setPromptInput] = useState('');
+  const [showFusionBuilder, setShowFusionBuilder] = useState(true);
+  const [primaryGenreId, setPrimaryGenreId] = useState<string>('trap');
+  const [fusionGenreId, setFusionGenreId] = useState<string>('desi');
+  const [selectedInstruments, setSelectedInstruments] = useState<string[]>([
+    'Heavy 808 Bass',
+    'Desi Dhol & Perc',
+  ]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
@@ -809,27 +819,51 @@ export function MusicStudioWorkspace({
     }
   }, [selectedOptions]);
 
+  const hasPaidMusicAccess = Boolean(
+    isAdmin ||
+      (userProfile &&
+        (userProfile.role === 'admin' ||
+          userProfile.plan === 'basic' ||
+          userProfile.plan === 'pro' ||
+          userProfile.plan === 'enterprise'))
+  );
+
+  const syncPromptFromFusionBuilder = (
+    nextPrimary: string,
+    nextFusion: string,
+    nextInstruments: string[]
+  ) => {
+    const p1 = BEAT_FUSION_GENRE_CHIPS.find((g) => g.id === nextPrimary);
+    const p2 = nextFusion !== 'none' ? BEAT_FUSION_GENRE_CHIPS.find((g) => g.id === nextFusion) : null;
+    if (!p1) return;
+    const bpmTarget = p2 ? Math.round((p1.suggestedBpm + p2.suggestedBpm) / 2) : p1.suggestedBpm;
+    const instClause = nextInstruments.length ? ` featuring ${nextInstruments.join(', ')}` : '';
+    const builtPrompt = p2 && p2.id !== p1.id
+      ? `Create a 100% original zero-copyright Fusion Beat blending ${p1.label} x ${p2.label}${instClause} at ${bpmTarget} BPM in ${project.musicalKey}`
+      : `Create a 100% original zero-copyright ${p1.label} beat (${p1.promptHint})${instClause} at ${bpmTarget} BPM in ${project.musicalKey}`;
+    setPromptInput(builtPrompt);
+  };
+
   const handleGenerateAiBeat = async (overridePrompt?: string) => {
     const prompt = (overridePrompt ?? promptInput).trim();
     if (!prompt) {
-      setErrorBanner('Enter a beat, orchestra, DJ mix, or song idea first.');
+      setErrorBanner('Tell AI what kind of beat or fusion beat to create first.');
+      return;
+    }
+
+    if (!firebaseUser) {
+      onOpenAuth('login');
+      return;
+    }
+    if (!hasPaidMusicAccess) {
+      setErrorBanner(
+        'AI Music & Beats Assistant is reserved exclusively for paid subscription plan members (Basic, Pro, or Enterprise).'
+      );
       return;
     }
 
     setErrorBanner(null);
     setStatusNotice(null);
-
-    // If signed out, run instant client-side Studio Composer seamlessly so user is never blocked
-    if (!firebaseUser) {
-      const instant = buildProceduralBeatFromPrompt(prompt, selectedOptions, project);
-      setProject(instant);
-      setAiNotes('');
-      setStatusNotice(
-        `Composed "${instant.title}" locally (${instant.bpm} BPM · ${instant.musicalKey}). Sign in anytime to unlock Gemini AI Orchestrator & Cloud Credits.`
-      );
-      return;
-    }
-
     setIsGenerating(true);
 
     try {
@@ -1132,8 +1166,23 @@ export function MusicStudioWorkspace({
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-white dark:bg-slate-900 overflow-y-auto">
-      {/* Top AI Prompt Composer & Studio Transport Bar */}
+      {/* Top AI Beat & Fusion Prompt Composer + Studio Transport Bar */}
       <div className="shrink-0 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-5 py-3 space-y-2.5 bg-slate-50/90 dark:bg-slate-950/90">
+        {/* Paid Access + Zero Copyright License Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <div className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-400">
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              Unlimited All-Genre &amp; Fusion Beats · 100% Original &amp; Zero-Copyright Commercial Safe
+            </span>
+          </div>
+          <span className="px-2 py-0.5 rounded bg-violet-100 dark:bg-violet-950/60 text-violet-700 dark:text-violet-300 font-bold uppercase tracking-wider text-[10px]">
+            {isAdmin
+              ? 'Admin Studio Access'
+              : `${(userProfile?.plan || 'paid').toUpperCase()} Paid Plan Active`}
+          </span>
+        </div>
+
         <div className="flex flex-col xl:flex-row gap-2">
           <div className="relative flex-1">
             <input
@@ -1145,7 +1194,7 @@ export function MusicStudioWorkspace({
                   void handleGenerateAiBeat();
                 }
               }}
-              placeholder="Describe any orchestral score, 10-min song, Trap 808 beat, Punjabi Dhol, or DJ club mix..."
+              placeholder="Tell AI what kind of beat or fusion beat to make (e.g. 'Punjabi Dhol x UK Drill 140 BPM in F minor' or 'Strings x Trap 808')..."
               className="w-full h-10 pl-3.5 pr-4 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
@@ -1162,24 +1211,26 @@ export function MusicStudioWorkspace({
               ) : (
                 <Sparkles className="w-3.5 h-3.5" />
               )}
-              <span>{isGenerating ? 'Composing...' : firebaseUser ? 'AI Compose Track' : 'Instant Compose'}</span>
+              <span>{isGenerating ? 'Composing...' : 'AI Compose Beat / Fusion'}</span>
             </button>
 
-            {!firebaseUser && (
-              <button
-                type="button"
-                onClick={() => onOpenAuth('login')}
-                className="inline-flex items-center justify-center h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                Sign In for Gemini AI
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setShowFusionBuilder((v) => !v)}
+              className={`inline-flex items-center justify-center h-10 px-3 rounded-lg border text-xs font-semibold ${
+                showFusionBuilder
+                  ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
+                  : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              {showFusionBuilder ? 'Hide Fusion Builder' : 'Fusion Prompt Builder'}
+            </button>
 
             <button
               type="button"
               onClick={handleRandomizeGroove}
               className="inline-flex items-center gap-1.5 h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
-              title="Generate fresh musical pattern variation"
+              title="Generate fresh unlimited musical variation"
             >
               <Shuffle className="w-3.5 h-3.5" />
               <span>Vary Groove</span>
@@ -1228,6 +1279,108 @@ export function MusicStudioWorkspace({
             </button>
           </div>
         </div>
+
+        {/* Interactive Beat & Fusion Prompt Designer */}
+        {showFusionBuilder && (
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 space-y-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+              <label className="sm:col-span-4 space-y-1 text-[11px]">
+                <span className="font-bold text-slate-700 dark:text-slate-200">
+                  1. Primary Beat Style (All Genres)
+                </span>
+                <select
+                  value={primaryGenreId}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setPrimaryGenreId(next);
+                    syncPromptFromFusionBuilder(next, fusionGenreId, selectedInstruments);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-semibold"
+                >
+                  {BEAT_FUSION_GENRE_CHIPS.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.label} ({g.suggestedBpm} BPM)
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="sm:col-span-4 space-y-1 text-[11px]">
+                <span className="font-bold text-slate-700 dark:text-slate-200">
+                  2. Fusion Mix-In Genre (Unlimited Hybrids)
+                </span>
+                <select
+                  value={fusionGenreId}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setFusionGenreId(next);
+                    syncPromptFromFusionBuilder(primaryGenreId, next, selectedInstruments);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-semibold"
+                >
+                  <option value="none">Pure Single Genre (No Fusion)</option>
+                  {BEAT_FUSION_GENRE_CHIPS.map((g) => (
+                    <option key={`fus-${g.id}`} value={g.id}>
+                      + Fuse With {g.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="sm:col-span-4 flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isGenerating}
+                  onClick={() => {
+                    const p1 = BEAT_FUSION_GENRE_CHIPS.find((g) => g.id === primaryGenreId);
+                    const p2 = fusionGenreId !== 'none' ? BEAT_FUSION_GENRE_CHIPS.find((g) => g.id === fusionGenreId) : null;
+                    const bpmTarget = p2 && p1 ? Math.round((p1.suggestedBpm + p2.suggestedBpm) / 2) : p1?.suggestedBpm || project.bpm;
+                    const instClause = selectedInstruments.length ? ` featuring ${selectedInstruments.join(', ')}` : '';
+                    const finalPrompt = promptInput.trim() || (p2 && p1
+                      ? `Create a 100% original zero-copyright Fusion Beat blending ${p1.label} x ${p2.label}${instClause} at ${bpmTarget} BPM in ${project.musicalKey}`
+                      : `Create a 100% original zero-copyright ${p1?.label || 'Trap'} beat${instClause} at ${bpmTarget} BPM in ${project.musicalKey}`);
+                    setPromptInput(finalPrompt);
+                    setActiveTab('sequencer');
+                    void handleGenerateAiBeat(finalPrompt);
+                  }}
+                  className="w-full h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold disabled:opacity-60"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Generate Custom / Fusion Beat</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-slate-500 mr-1">
+                Instruments:
+              </span>
+              {BEAT_INSTRUMENT_FOCUS_TAGS.map((tag) => {
+                const active = selectedInstruments.includes(tag);
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => {
+                      const next = active
+                        ? selectedInstruments.filter((t) => t !== tag)
+                        : [...selectedInstruments, tag];
+                      setSelectedInstruments(next);
+                      syncPromptFromFusionBuilder(primaryGenreId, fusionGenreId, next);
+                    }}
+                    className={`px-2 py-0.5 rounded text-[11px] font-semibold border transition-colors ${
+                      active
+                        ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white'
+                        : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-400'
+                    }`}
+                  >
+                    {active ? `✓ ${tag}` : `+ ${tag}`}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Transport Controls + Clock + Genre Presets + Drum Kit + Spectrum */}
         <div className="flex flex-wrap items-center justify-between gap-2.5">

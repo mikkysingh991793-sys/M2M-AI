@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertCircle,
   ArrowLeft,
   ArrowLeftRight,
@@ -28,6 +29,8 @@ import {
   History,
   Home,
   Image as ImageIcon,
+  KeyRound,
+  Layers,
   LayoutGrid,
   Loader2,
   Lock,
@@ -44,17 +47,22 @@ import {
   MoreVertical,
   Newspaper,
   Palette,
+  PanelLeft,
   Pencil,
   Play,
   Plus,
+  QrCode,
   RefreshCw,
+  RotateCcw,
   Search,
   Settings,
   Shield,
+  ShieldAlert,
   ShieldCheck,
   Smartphone,
   Sparkles,
   Star,
+  StickyNote,
   Sun,
   Trash2,
   Tv,
@@ -63,6 +71,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import QRCode from 'qrcode';
 import { useAuth } from '../context/AuthContext';
 import {
   IntegratedVideoPlayer,
@@ -91,6 +100,11 @@ import {
   type SitePermissionsState,
 } from './browser/BrowserPermissionsModal';
 import { BrowserArchitectureModal } from './browser/BrowserArchitectureModal';
+import {
+  BrowserProductivityModal,
+  type ClosedTabEntry,
+  type ProductivityModalTab,
+} from './browser/BrowserProductivityModals';
 
 export type SearchEngineId =
   | 'google'
@@ -358,6 +372,9 @@ interface BrowserTab {
   reloadNonce: number;
   playerMediaId: string | null;
   ytState: YouTubeTabState;
+  suspended?: boolean;
+  lastActiveAt?: number;
+  responseTimeMs?: number;
 }
 
 interface BrowserWindowState {
@@ -440,6 +457,7 @@ interface WebBrowserWorkspaceProps {
   userLabel?: string;
   onOpenTool?: (toolId: string) => void;
   onOpenAuth?: (mode: 'login' | 'signup') => void;
+  onOpenBilling?: () => void;
 }
 
 const HISTORY_STORAGE_KEY = 'm2m_browser_history_v1';
@@ -862,6 +880,8 @@ function createTab(
     reloadNonce: 0,
     playerMediaId: null,
     ytState: createDefaultYouTubeState(),
+    suspended: false,
+    lastActiveAt: Date.now(),
   };
 }
 
@@ -965,6 +985,7 @@ export function WebBrowserWorkspace({
   userLabel = 'M2M User',
   onOpenTool,
   onOpenAuth,
+  onOpenBilling,
 }: WebBrowserWorkspaceProps) {
   const { firebaseUser, signInWithGoogle, signOut } = useAuth();
   const [selectedEngine, setSelectedEngine] = useState<SearchEngineId>('google');
@@ -1014,6 +1035,22 @@ export function WebBrowserWorkspace({
   const [bookmarksModalOpen, setBookmarksModalOpen] = useState(false);
   const [permissionsModalOpen, setPermissionsModalOpen] = useState(false);
   const [architectureModalOpen, setArchitectureModalOpen] = useState(false);
+  const [productivityOpen, setProductivityOpen] = useState(false);
+  const [productivityTab, setProductivityTab] = useState<ProductivityModalTab>('workspaces');
+  const [closedTabs, setClosedTabs] = useState<ClosedTabEntry[]>([]);
+  const [verticalTabs, setVerticalTabs] = useState(false);
+  const [autoSuspendMinutes, setAutoSuspendMinutes] = useState(0);
+  const [lowDataMode, setLowDataMode] = useState(false);
+  const [dohEnabled, setDohEnabled] = useState(true);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState('');
+  const [urlSafetyInfo, setUrlSafetyInfo] = useState<{
+    status: 'safe' | 'caution' | 'unsafe';
+    warnings: string[];
+    protocol: string;
+  } | null>(null);
   const [omniboxSuggestions, setOmniboxSuggestions] = useState<string[]>([]);
   const [omniboxFocusedWinId, setOmniboxFocusedWinId] = useState<string | null>(null);
   const [homeSuggestions, setHomeSuggestions] = useState<string[]>([]);
@@ -2252,6 +2289,21 @@ export function WebBrowserWorkspace({
     for (const k of Object.keys(iframeSrcCacheRef.current)) {
       if (k.startsWith(`${tabId}:`)) delete iframeSrcCacheRef.current[k];
     }
+    const targetWin = windows.find((w) => w.id === windowId);
+    const closingTab = targetWin?.tabs.find((t) => t.id === tabId);
+    if (targetWin && !targetWin.isIncognito && closingTab && closingTab.url) {
+      setClosedTabs((prev) =>
+        [
+          {
+            id: closingTab.id,
+            title: closingTab.title || closingTab.url,
+            url: closingTab.url,
+            closedAt: new Date().toISOString(),
+          },
+          ...prev.filter((c) => c.url !== closingTab.url),
+        ].slice(0, 20)
+      );
+    }
     setWindows((prev) =>
       prev.map((w) => {
         if (w.id !== windowId) return w;
@@ -2270,7 +2322,13 @@ export function WebBrowserWorkspace({
           w.activeTabId === tabId
             ? remaining[Math.max(0, idx - 1)]?.id || remaining[0].id
             : w.activeTabId;
-        return { ...w, tabs: remaining, activeTabId: nextActive };
+        return {
+          ...w,
+          tabs: remaining.map((t) =>
+            t.id === nextActive ? { ...t, suspended: false, lastActiveAt: Date.now() } : t
+          ),
+          activeTabId: nextActive,
+        };
       })
     );
   };
@@ -2729,7 +2787,81 @@ export function WebBrowserWorkspace({
   const focusedWin =
     windows.find((w) => w.id === resolvedFocusedWindowId) || primaryWin;
 
-  // Browser Keyboard Shortcuts (New Tab, Close Tab, Split Toggle, History Back/Fwd, Fullscreen, Incognito)
+  const focusedActiveTab =
+    focusedWin?.tabs.find((t) => t.id === focusedWin.activeTabId) || focusedWin?.tabs[0];
+  const focusedActiveUrl = focusedActiveTab?.url || '';
+
+  // Auto-suspend background tabs when enabled
+  useEffect(() => {
+    if (autoSuspendMinutes <= 0) return;
+    const interval = window.setInterval(() => {
+      const cutoff = Date.now() - autoSuspendMinutes * 60_000;
+      setWindows((prev) =>
+        prev.map((w) => ({
+          ...w,
+          tabs: w.tabs.map((t) => {
+            if (t.id === w.activeTabId || tabHasActivePlayback(t) || t.suspended) return t;
+            if ((t.lastActiveAt || Date.now()) < cutoff && t.kind === 'web') {
+              return { ...t, suspended: true };
+            }
+            return t;
+          }),
+        }))
+      );
+    }, 30_000);
+    return () => window.clearInterval(interval);
+  }, [autoSuspendMinutes]);
+
+  // Safety check for active URL
+  useEffect(() => {
+    if (!focusedActiveUrl || !/^https?:\/\//i.test(focusedActiveUrl)) {
+      setUrlSafetyInfo(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(
+          `/api/browser/safety-check?url=${encodeURIComponent(focusedActiveUrl)}`
+        );
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        if (!cancelled) {
+          const level =
+            data.riskLevel === 'warning'
+              ? 'unsafe'
+              : data.riskLevel === 'caution'
+                ? 'caution'
+                : 'safe';
+          setUrlSafetyInfo({
+            status: level,
+            warnings: Array.isArray(data.warnings) ? data.warnings : [],
+            protocol: data.protocol || 'https:',
+          });
+        }
+      } catch {
+        // ignore background safety errors
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [focusedActiveUrl]);
+
+  // Generate QR code when QR modal opens
+  useEffect(() => {
+    if (!qrModalOpen) return;
+    const targetUrl = focusedActiveUrl || 'https://m2mai.online';
+    void QRCode.toDataURL(targetUrl, {
+      width: 240,
+      margin: 2,
+      color: { dark: '#0f172a', light: '#ffffff' },
+    })
+      .then(setQrDataUrl)
+      .catch(() => setQrDataUrl(''));
+  }, [qrModalOpen, focusedActiveUrl]);
+
+  // Browser Keyboard Shortcuts (New Tab, Close Tab, Reopen Closed Tab, Find on Page, Split Toggle, History Back/Fwd, Incognito)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!focusedWin) return;
@@ -2740,6 +2872,18 @@ export function WebBrowserWorkspace({
         if (key === 't' && !e.shiftKey) {
           e.preventDefault();
           handleOpenNewTab(focusedWin.id, 'newtab');
+          return;
+        }
+        if (key === 't' && e.shiftKey && closedTabs.length > 0) {
+          e.preventDefault();
+          const latest = closedTabs[0];
+          setClosedTabs((prev) => prev.slice(1));
+          handleOpenNewTab(focusedWin.id, 'web', latest.url);
+          return;
+        }
+        if (key === 'f' && !e.shiftKey) {
+          e.preventDefault();
+          setFindOpen((prev) => !prev);
           return;
         }
         if (key === 'w' && !e.shiftKey && activeTab) {
@@ -5341,7 +5485,19 @@ export function WebBrowserWorkspace({
                   onClick={() => {
                     setFocusedWindowId(win.id);
                     setWindows((prev) =>
-                      prev.map((w) => (w.id === win.id ? { ...w, activeTabId: tab.id } : w))
+                      prev.map((w) =>
+                        w.id === win.id
+                          ? {
+                              ...w,
+                              activeTabId: tab.id,
+                              tabs: w.tabs.map((t) =>
+                                t.id === tab.id
+                                  ? { ...t, suspended: false, lastActiveAt: Date.now() }
+                                  : t
+                              ),
+                            }
+                          : w
+                      )
                     );
                     setAddressDrafts((prev) => ({
                       ...prev,
@@ -5371,7 +5527,9 @@ export function WebBrowserWorkspace({
                   ) : (
                     <Globe className="w-3.5 h-3.5 shrink-0 opacity-80" />
                   )}
-                  <span className="truncate">{tab.title}</span>
+                  <span className={`truncate ${tab.suspended ? 'opacity-50 italic' : ''}`}>
+                    {tab.suspended ? `💤 ${tab.title}` : tab.title}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -5394,7 +5552,7 @@ export function WebBrowserWorkspace({
             <Plus className="w-4 h-4" />
           </button>
 
-          {/* Right Chrome Window Controls: Page AI, + Window, Split View, Full Screen */}
+          {/* Right Chrome Window Controls: Page AI, Suite, Vertical Tabs, + Window, Split View, Full Screen */}
           <div className="ml-auto flex items-center gap-1.5 pb-1 shrink-0">
             <button
               type="button"
@@ -5407,6 +5565,31 @@ export function WebBrowserWorkspace({
             >
               <Sparkles className="w-3 h-3" />
               <span>Page AI</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setFocusedWindowId(win.id);
+                setProductivityTab('workspaces');
+                setProductivityOpen(true);
+              }}
+              title="Workspaces, Reading List, Encrypted Vault & Performance"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-blue-600/20 hover:bg-blue-600/35 text-blue-200 text-[11px] font-semibold whitespace-nowrap border border-blue-500/30 shrink-0"
+            >
+              <Layers className="w-3.5 h-3.5 text-sky-400" />
+              <span>Suite</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setVerticalTabs((v) => !v)}
+              title={verticalTabs ? 'Switch to Top Tabs' : 'Enable Vertical Sidebar Tabs'}
+              className={`p-1.5 rounded-md shrink-0 ${
+                verticalTabs ? 'bg-blue-600/30 text-sky-300' : 'hover:bg-white/10'
+              }`}
+            >
+              <PanelLeft className="w-3.5 h-3.5" />
             </button>
 
             <button
@@ -5792,6 +5975,22 @@ export function WebBrowserWorkspace({
                 </button>
               )}
 
+              {/* QR Share / Open Button */}
+              {activeTab.url && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFocusedWindowId(win.id);
+                    setQrModalOpen(true);
+                  }}
+                  title="Open Website QR Code"
+                  aria-label="QR Code for page"
+                  className="hidden lg:inline-flex p-1.5 rounded-full hover:bg-white/10 shrink-0"
+                >
+                  <QrCode className="w-3.5 h-3.5 opacity-75" />
+                </button>
+              )}
+
               {/* AI Mode Pill inside Omnibox */}
               <button
                 type="button"
@@ -5816,23 +6015,53 @@ export function WebBrowserWorkspace({
             </div>
           </form>
 
-          {/* Right Chrome Icons (Incognito, Tab Counter Grid [N], Shield, Downloads, Cookies, Video Player, 3-Dot Menu) */}
+          {/* Right Chrome Icons (Safety Shield, Vault, Incognito, Tab Counter Grid [N], Downloads, Cookies, Video Player, 3-Dot Menu) */}
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => {
                 setFocusedWindowId(win.id);
-                setPermissionsModalOpen(true);
-                void loadSiteDataForSession(win.isIncognito);
+                setProductivityTab('safety');
+                setProductivityOpen(true);
               }}
-              title={`Privacy, Website Permissions & Ad Shield (${blockedTrackerCount} blocked)`}
-              aria-label="Permissions and Ad Shield"
+              title={
+                urlSafetyInfo?.status === 'unsafe'
+                  ? 'Unsafe URL Warning — Inspect Safety Shield'
+                  : urlSafetyInfo?.status === 'caution'
+                    ? 'Caution Notice — Click to inspect'
+                    : `Privacy, Safety Shield & DoH (${blockedTrackerCount} blocked)`
+              }
+              aria-label="Safety Shield and DoH"
               className={`hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-bold hover:bg-white/10 ${
-                adBlockEnabled ? 'text-emerald-400' : 'text-slate-400'
+                urlSafetyInfo?.status === 'unsafe'
+                  ? 'text-red-400'
+                  : urlSafetyInfo?.status === 'caution'
+                    ? 'text-amber-400'
+                    : adBlockEnabled
+                      ? 'text-emerald-400'
+                      : 'text-slate-400'
               }`}
             >
-              <Shield className="w-3.5 h-3.5" />
+              {urlSafetyInfo?.status === 'unsafe' ? (
+                <ShieldAlert className="w-3.5 h-3.5" />
+              ) : (
+                <Shield className="w-3.5 h-3.5" />
+              )}
               {blockedTrackerCount > 0 && <span>{blockedTrackerCount}</span>}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setFocusedWindowId(win.id);
+                setProductivityTab('vault');
+                setProductivityOpen(true);
+              }}
+              title="Encrypted Password & Passkey Vault (AES-256-GCM)"
+              aria-label="Encrypted Vault"
+              className="hidden md:inline-flex p-1.5 rounded-full hover:bg-white/10 text-sky-300"
+            >
+              <KeyRound className="w-4 h-4" />
             </button>
 
             <button
@@ -6093,8 +6322,132 @@ export function WebBrowserWorkspace({
           </div>
         )}
 
-        {/* TAB VIEWPORT CONTENT — ALL TABS STAY MOUNTED SO BACKGROUND AUDIO/VIDEO NEVER STOPS */}
-        <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative">
+        {/* FIND IN PAGE BAR (Ctrl+F) */}
+        {findOpen && isWinFocused && (
+          <div className="px-3 py-1.5 bg-slate-900 border-b border-slate-700 flex items-center gap-2 text-xs text-slate-100 shrink-0">
+            <Search className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            <input
+              type="text"
+              value={findQuery}
+              onChange={(e) => setFindQuery(e.target.value)}
+              placeholder="Find text on current page / reader / AI summary..."
+              autoFocus
+              className="flex-1 bg-slate-950 border border-slate-700 rounded-md px-2.5 py-1 text-xs focus:outline-none focus:border-blue-500"
+            />
+            {findQuery.trim() && (
+              <span className="text-[11px] font-mono tabular-nums text-sky-300 shrink-0">
+                {(() => {
+                  const hay = [
+                    activeTab.title,
+                    activeTab.inspected?.description || '',
+                    ...(activeTab.inspected?.paragraphs || []),
+                    activeTab.searchData?.aiOverview?.summary || '',
+                  ]
+                    .join(' ')
+                    .toLowerCase();
+                  const needle = findQuery.trim().toLowerCase();
+                  if (!needle) return '0 matches';
+                  let count = 0;
+                  let idx = hay.indexOf(needle);
+                  while (idx !== -1 && count < 99) {
+                    count++;
+                    idx = hay.indexOf(needle, idx + needle.length);
+                  }
+                  return `${count}${count >= 99 ? '+' : ''} matches`;
+                })()}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setFindOpen(false);
+                setFindQuery('');
+              }}
+              className="p-1 rounded hover:bg-slate-800 text-slate-400"
+              aria-label="Close find bar"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* TAB VIEWPORT CONTENT WITH OPTIONAL VERTICAL TABS SIDEBAR */}
+        <div className="flex-1 min-h-0 flex overflow-hidden relative">
+          {verticalTabs && !isFullHalfScreen && (
+            <aside className="hidden md:flex w-52 shrink-0 flex-col border-r border-slate-800 bg-[#0c1120] text-slate-200 overflow-y-auto p-2 gap-1">
+              <div className="flex items-center justify-between px-1.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                <span>Vertical Tabs ({win.tabs.length})</span>
+                <button
+                  type="button"
+                  onClick={() => handleOpenNewTab(win.id, 'newtab')}
+                  className="p-0.5 rounded hover:bg-slate-800 text-sky-400"
+                  title="New Tab"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              {win.tabs.map((tab) => {
+                const isTabActive = tab.id === activeTab.id;
+                return (
+                  <div
+                    key={tab.id}
+                    className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs cursor-pointer ${
+                      isTabActive
+                        ? 'bg-blue-600/25 text-white border border-blue-500/40 font-semibold'
+                        : 'hover:bg-slate-800/70 text-slate-300'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFocusedWindowId(win.id);
+                        setWindows((prev) =>
+                          prev.map((w) =>
+                            w.id === win.id
+                              ? {
+                                  ...w,
+                                  activeTabId: tab.id,
+                                  tabs: w.tabs.map((t) =>
+                                    t.id === tab.id
+                                      ? { ...t, suspended: false, lastActiveAt: Date.now() }
+                                      : t
+                                  ),
+                                }
+                              : w
+                          )
+                        );
+                      }}
+                      className="flex-1 min-w-0 text-left truncate"
+                    >
+                      {tab.suspended ? `💤 ${tab.title}` : tab.title}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleCloseTab(win.id, tab.id)}
+                      className="p-0.5 rounded hover:bg-slate-700 opacity-70 hover:opacity-100"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                );
+              })}
+              {closedTabs.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const latest = closedTabs[0];
+                    setClosedTabs((prev) => prev.slice(1));
+                    handleOpenNewTab(win.id, 'web', latest.url);
+                  }}
+                  className="mt-auto inline-flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:border-slate-700 text-[11px] text-sky-300"
+                >
+                  <RotateCcw className="w-3 h-3 shrink-0" />
+                  <span className="truncate">Reopen {closedTabs[0].title}</span>
+                </button>
+              )}
+            </aside>
+          )}
+          <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden relative">
           {win.tabs.map((tab) => {
             const isTabActive = tab.id === activeTab.id;
             return (
@@ -6157,6 +6510,7 @@ export function WebBrowserWorkspace({
               />
             </button>
           )}
+          </div>
         </div>
 
         {/* MOBILE BOTTOM NAVIGATION BAR (hidden during active webpage browsing so phone screen opens full-height) */}
@@ -6513,6 +6867,67 @@ export function WebBrowserWorkspace({
                   </span>
                 )}
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuDrawerOpen(false);
+                  setProductivityTab('workspaces');
+                  setProductivityOpen(true);
+                }}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
+              >
+                <Layers className="w-4 h-4 text-sky-400" />
+                <span>Workspaces, Reading &amp; Performance</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuDrawerOpen(false);
+                  setProductivityTab('vault');
+                  setProductivityOpen(true);
+                }}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
+              >
+                <KeyRound className="w-4 h-4 text-blue-400" />
+                <span>Encrypted Password &amp; Passkey Vault</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuDrawerOpen(false);
+                  setFindOpen(true);
+                }}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
+              >
+                <Search className="w-4 h-4 text-slate-300" />
+                <span>Find text on page (Ctrl+F)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuDrawerOpen(false);
+                  setQrModalOpen(true);
+                }}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
+              >
+                <QrCode className="w-4 h-4 text-sky-400" />
+                <span>QR Code Website Share</span>
+              </button>
+              {closedTabs.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const latest = closedTabs[0];
+                    setClosedTabs((prev) => prev.slice(1));
+                    setMenuDrawerOpen(false);
+                    handleOpenNewTab(focusedWin.id, 'web', latest.url);
+                  }}
+                  className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 text-left"
+                >
+                  <RotateCcw className="w-4 h-4 text-emerald-400" />
+                  <span>Reopen closed tab ({closedTabs.length})</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -7488,7 +7903,18 @@ export function WebBrowserWorkspace({
             }
             return '';
           })()}
+          openTabs={focusedWin.tabs
+            .filter((t) => t.url || t.inspected || t.searchData?.aiOverview?.summary)
+            .map((t) => ({
+              id: t.id,
+              title: t.title,
+              url: t.url || '',
+              excerpt: t.inspected
+                ? [t.inspected.description, ...t.inspected.paragraphs.slice(0, 2)].join(' ')
+                : t.searchData?.aiOverview?.summary || '',
+            }))}
           onOpenAuth={onOpenAuth}
+          onOpenBilling={onOpenBilling}
         />
       )}
 
@@ -7553,6 +7979,107 @@ export function WebBrowserWorkspace({
           }}
           onClearDownloads={() => setDownloadsList([])}
         />
+      )}
+
+      {/* PRODUCTIVITY SUITE, VAULT, READING/PDF, PERFORMANCE & SAFETY MODAL */}
+      {focusedWin && (
+        <BrowserProductivityModal
+          isOpen={productivityOpen}
+          initialTab={productivityTab}
+          onClose={() => setProductivityOpen(false)}
+          activeUrl={focusedActiveUrl}
+          activeTitle={focusedActiveTab?.title || 'M2M Browser'}
+          activeTextExcerpt={
+            focusedActiveTab?.inspected
+              ? [focusedActiveTab.inspected.description, ...focusedActiveTab.inspected.paragraphs].join('\n\n')
+              : focusedActiveTab?.searchData?.aiOverview?.summary || ''
+          }
+          openTabs={focusedWin.tabs.map((t) => ({
+            id: t.id,
+            title: t.title,
+            url: t.url || '',
+            suspended: t.suspended,
+            responseTimeMs: t.responseTimeMs,
+          }))}
+          closedTabs={closedTabs}
+          verticalTabs={verticalTabs}
+          onToggleVerticalTabs={() => setVerticalTabs((v) => !v)}
+          autoSuspendMinutes={autoSuspendMinutes}
+          onChangeAutoSuspendMinutes={setAutoSuspendMinutes}
+          lowDataMode={lowDataMode}
+          onToggleLowDataMode={() => {
+            setLowDataMode((prev) => {
+              const next = !prev;
+              setTextModeOnly(next);
+              return next;
+            });
+          }}
+          blockedTrackerCount={blockedTrackerCount}
+          dohEnabled={dohEnabled}
+          onToggleDoh={() => setDohEnabled((d) => !d)}
+          bookmarksForExport={bookmarks.map((b) => ({
+            title: b.title,
+            url: b.url,
+            folder: b.folder || 'Saved Websites',
+          }))}
+          onRestoreClosedTab={(entry) => {
+            setClosedTabs((prev) => prev.filter((c) => c.id !== entry.id));
+            handleOpenNewTab(focusedWin.id, 'web', entry.url);
+          }}
+          onLoadWorkspaceTabs={(tabs) => {
+            tabs.forEach((t, idx) => {
+              if (idx === 0 && focusedActiveTab && !focusedActiveTab.url) {
+                void navigateTabToUrl(focusedWin.id, focusedActiveTab.id, t.url);
+              } else {
+                handleOpenNewTab(focusedWin.id, 'web', t.url);
+              }
+            });
+          }}
+          onImportBookmarks={async (items) => {
+            items.slice(0, 60).forEach((item) => {
+              handleSaveBookmarkWithFolder(item);
+            });
+          }}
+          onClearLocalAndSessionData={async () => {
+            setBrowsingHistory([]);
+            setDownloadsList([]);
+            setClosedTabs([]);
+            if (firebaseUser?.uid) {
+              await clearCloudBrowserHistory(firebaseUser.uid).catch(() => {});
+            }
+            await clearSiteDataEntry({ clearCookies: true, clearStorage: true });
+          }}
+          onOpenUrlInTab={(url) => handleOpenNewTab(focusedWin.id, 'web', url)}
+        />
+      )}
+
+      {/* QR CODE WEBSITE OPENER MODAL */}
+      {qrModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-xs rounded-2xl border border-slate-700 bg-[#0b1020] text-slate-100 p-5 text-center space-y-3 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold flex items-center gap-2">
+                <QrCode className="w-4 h-4 text-sky-400" />
+                <span>Open on Phone / Tablet</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setQrModalOpen(false)}
+                className="p-1 rounded hover:bg-slate-800 text-slate-400"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {qrDataUrl && (
+              <div className="bg-white p-3 rounded-xl inline-block mx-auto">
+                <img src={qrDataUrl} alt="Website QR Code" className="w-44 h-44" />
+              </div>
+            )}
+            <p className="text-[11px] text-slate-400 break-all line-clamp-2">
+              {focusedActiveUrl || 'https://m2mai.online'}
+            </p>
+          </div>
+        </div>
       )}
 
       {/* BROWSER ENGINE & NATIVE ARCHITECTURE MODAL */}

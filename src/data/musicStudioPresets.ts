@@ -648,49 +648,212 @@ export const PRESET_PROJECTS: BeatProject[] = [
   },
 ];
 
+export interface FusionGenreOption {
+  id: string;
+  label: string;
+  promptHint: string;
+  suggestedBpm: number;
+}
+
+export const BEAT_FUSION_GENRE_CHIPS: FusionGenreOption[] = [
+  { id: 'trap', label: 'Trap / 808', promptHint: 'Trap 808 heavy sub & rolling hi-hats', suggestedBpm: 138 },
+  { id: 'drill', label: 'UK / NY Drill', promptHint: 'UK Drill sliding 808s & syncopated snare bounce', suggestedBpm: 142 },
+  { id: 'desi', label: 'Desi / Punjabi Dhol', promptHint: 'Punjabi Dhol & tabla Bollywood club percussion', suggestedBpm: 102 },
+  { id: 'afro', label: 'Afrobeats / Amapiano', promptHint: 'Afrobeats log-drum & Amapiano shaker groove', suggestedBpm: 110 },
+  { id: 'orchestral', label: 'Orchestral / Cinematic', promptHint: 'Epic orchestral strings, brass horns, timpani & choir', suggestedBpm: 112 },
+  { id: 'edm', label: 'EDM / Festival House', promptHint: 'EDM 4-on-floor festival kick & supersaw drops', suggestedBpm: 128 },
+  { id: 'techno', label: 'Techno / Acid 909', promptHint: 'Warehouse 909 techno & acid sub bass', suggestedBpm: 132 },
+  { id: 'lofi', label: 'Lo-Fi / Jazz Chill', promptHint: 'Warm dusty lo-fi boom-bap & jazz piano chords', suggestedBpm: 84 },
+  { id: 'boombap', label: 'Boom Bap Hip-Hop', promptHint: 'Classic 90s boom-bap crispy snare & soulful chops', suggestedBpm: 92 },
+  { id: 'phonk', label: 'Phonk / Memphis Drift', promptHint: 'Hard drift phonk cowbell & distorted 808 bass', suggestedBpm: 126 },
+  { id: 'dnb', label: 'Liquid DnB / Jungle', promptHint: '174 BPM liquid drum and bass breakbeat', suggestedBpm: 174 },
+  { id: 'reggaeton', label: 'Reggaeton / Latin', promptHint: 'Reggaeton DemBow rhythm & Latin percussion', suggestedBpm: 96 },
+  { id: 'synthwave', label: 'Synthwave 80s', promptHint: '1984 retro analog synthwave arps & punchy snare', suggestedBpm: 116 },
+  { id: 'acoustic', label: 'Acoustic / Pop Rock', promptHint: 'Acoustic guitar strums, live studio drums & piano', suggestedBpm: 104 },
+  { id: 'rnb', label: 'R&B / Neo-Soul', promptHint: 'Silky R&B slow jam 7th chords & deep pocket', suggestedBpm: 78 },
+  { id: 'classical', label: 'Classical / Ambient', promptHint: 'Grand piano concert suite & emotional violin', suggestedBpm: 88 },
+];
+
+export const BEAT_INSTRUMENT_FOCUS_TAGS: string[] = [
+  'Heavy 808 Bass',
+  'Desi Dhol & Perc',
+  'Orchestral Strings',
+  'Grand Piano',
+  'Acoustic Guitar',
+  'Brass Horns',
+  'Synth Arp',
+  'Cathedral Choir',
+  'Rolling Hi-Hats',
+  'Orch Timpani',
+];
+
+function parsePromptKeyOverride(prompt: string): string | null {
+  const m = prompt.match(
+    /\b([A-G][#b]?)\s*(harmonic\s*minor|major|minor|maj|min|dorian)\b/i
+  );
+  if (!m) return null;
+  const noteRaw = m[1].charAt(0).toUpperCase() + m[1].slice(1);
+  const modeRaw = m[2].toLowerCase();
+  if (modeRaw.startsWith('maj')) return `${noteRaw} major`;
+  if (modeRaw.includes('harm')) return `${noteRaw} minor`;
+  if (modeRaw.includes('dor')) return `${noteRaw} dorian`;
+  return `${noteRaw} minor`;
+}
+
+function mergePatternOr(a: number[], b: number[]): number[] {
+  return a.map((v, idx) => (v > 0 || (b[idx] ?? 0) > 0 ? 1 : 0));
+}
+
+function buildFreshScalePattern(
+  steps: number,
+  scale: number[],
+  density: number,
+  emphasisEvery: number
+): number[] {
+  const out = new Array<number>(steps).fill(0);
+  for (let i = 0; i < steps; i++) {
+    const onBeat = i % emphasisEvery === 0;
+    if (onBeat || Math.random() < density) {
+      out[i] = scale[Math.floor(Math.random() * Math.min(scale.length, 6))];
+    }
+  }
+  return out;
+}
+
 function extractQuotedStyleKeyBpm(
   prompt: string,
   options: Record<string, string>,
   fallbackProject: BeatProject
-) {
-  const lower = prompt.toLowerCase();
-  const bpmMatch = prompt.match(/\b(6\d|7\d|8\d|9\d|1\d{2}|20\d)\s*bpm\b/i);
-  const parsedBpm = bpmMatch
-    ? Math.min(200, Math.max(60, Number(bpmMatch[1])))
-    : Number(options.bpm) || fallbackProject.bpm;
+): BeatProject {
+  const combinedText = `${prompt} ${options.style || ''}`.toLowerCase();
+  const bpmMatch = combinedText.match(/\b(6\d|7\d|8\d|9\d|1\d{2}|20\d)\s*bpm\b/i);
 
   let durationMode: DurationPresetMode = fallbackProject.durationMode;
-  if (/infinite|endless|non-?stop|forever/i.test(lower) || /infinite/i.test(options.duration || '')) {
+  if (/infinite|endless|non-?stop|forever/i.test(combinedText) || /infinite/i.test(options.duration || '')) {
     durationMode = 'infinite';
-  } else if (/10\s*min|ten\s*min|epic|suite|symphony/i.test(lower) || /10:00/i.test(options.duration || '')) {
+  } else if (/10\s*min|ten\s*min|epic|suite|symphony/i.test(combinedText) || /10:00/i.test(options.duration || '')) {
     durationMode = '10min';
-  } else if (/5\s*min|five\s*min|club/i.test(lower) || /05:00/i.test(options.duration || '')) {
+  } else if (/5\s*min|five\s*min|club/i.test(combinedText) || /05:00/i.test(options.duration || '')) {
     durationMode = '5min';
-  } else if (/3\s*min|radio/i.test(lower) || /03:30/i.test(options.duration || '')) {
+  } else if (/3\s*min|radio/i.test(combinedText) || /03:30/i.test(options.duration || '')) {
     durationMode = '3min';
   }
 
-  let matchedPreset = PRESET_PROJECTS[0];
-  if (/techno|rave|house|edm|club|dj|festival/i.test(lower) || /techno|edm|house/i.test(options.style || '')) {
-    matchedPreset = PRESET_PROJECTS[2];
-  } else if (/trap|808|hip-?hop|drill|rap/i.test(lower) || /trap/i.test(options.style || '')) {
-    matchedPreset = PRESET_PROJECTS[1];
-  } else if (/punjabi|bollywood|dhol|bhangra|desi|indian|sitar/i.test(lower) || /punjabi|bollywood/i.test(options.style || '')) {
-    matchedPreset = PRESET_PROJECTS[3];
-  } else if (/lo-?fi|jazz|chill|acoustic|neo-?soul|relax/i.test(lower) || /lo-?fi|jazz/i.test(options.style || '')) {
-    matchedPreset = PRESET_PROJECTS[4];
-  } else if (/dnb|drum\s*&\s*bass|jungle|174/i.test(lower) || /drum & bass/i.test(options.style || '')) {
-    matchedPreset = PRESET_PROJECTS[5];
-  } else if (/orchestr|symphon|cinematic|classical|epic|brass|strings|choir|violin|cello/i.test(lower)) {
-    matchedPreset = PRESET_PROJECTS[0];
-  }
+  // Detect ALL matched genres simultaneously so Fusion Beats genuinely layer multiple styles
+  const matchedTags: string[] = [];
+  if (/trap|808/i.test(combinedText)) matchedTags.push('trap');
+  if (/drill|uk\s*drill|ny\s*drill|slide/i.test(combinedText)) matchedTags.push('drill');
+  if (/punjabi|bollywood|dhol|bhangra|desi|tabla|sitar|sufi|hindi|bhojpuri/i.test(combinedText)) matchedTags.push('desi');
+  if (/afro|amapiano|log[\s-]*drum/i.test(combinedText)) matchedTags.push('afro');
+  if (/orchestr|symphon|cinematic|classical|epic|violin|cello/i.test(combinedText)) matchedTags.push('orchestral');
+  if (/edm|house|festival|club|dj|progressive/i.test(combinedText)) matchedTags.push('edm');
+  if (/techno|rave|acid|909/i.test(combinedText)) matchedTags.push('techno');
+  if (/lo-?fi|chill|study|relax|vinyl|neo-?soul|jazz|r&b|rnb/i.test(combinedText)) matchedTags.push('lofi');
+  if (/boom\s*bap|old\s*school|90s|hip-?hop|rap/i.test(combinedText)) matchedTags.push('boombap');
+  if (/phonk|memphis|cowbell|drift/i.test(combinedText)) matchedTags.push('phonk');
+  if (/dnb|drum\s*&\s*bass|jungle|174/i.test(combinedText)) matchedTags.push('dnb');
+  if (/reggaeton|latin|dembow/i.test(combinedText)) matchedTags.push('reggaeton');
+  if (/synthwave|retrowave|1984|80s/i.test(combinedText)) matchedTags.push('synthwave');
+  if (/acoustic|guitar|rock|folk|pop|ballad|unplugged/i.test(combinedText)) matchedTags.push('acoustic');
 
-  const keyChoice = options.key || matchedPreset.musicalKey;
-  const semiShift = keyRootSemitone(keyChoice) - keyRootSemitone(matchedPreset.musicalKey);
+  const isFusion = matchedTags.length > 1 || /\b(fusion|hybrid|blend|mix|mashup|crossover|\bx\b|\+)\b/i.test(combinedText);
+
+  let primaryPreset = PRESET_PROJECTS[1];
+  if (matchedTags.includes('techno') || matchedTags.includes('edm')) primaryPreset = PRESET_PROJECTS[2];
+  else if (matchedTags.includes('desi')) primaryPreset = PRESET_PROJECTS[3];
+  else if (matchedTags.includes('lofi')) primaryPreset = PRESET_PROJECTS[4];
+  else if (matchedTags.includes('dnb')) primaryPreset = PRESET_PROJECTS[5];
+  else if (matchedTags.includes('orchestral')) primaryPreset = PRESET_PROJECTS[0];
+
+  const defaultMatchedBpm =
+    matchedTags.includes('dnb')
+      ? 174
+      : matchedTags.includes('drill')
+        ? 142
+        : matchedTags.includes('trap')
+          ? 136
+          : matchedTags.includes('techno')
+            ? 132
+            : matchedTags.includes('edm')
+              ? 128
+              : matchedTags.includes('phonk')
+                ? 124
+                : matchedTags.includes('synthwave')
+                  ? 116
+                  : matchedTags.includes('afro')
+                    ? 110
+                    : matchedTags.includes('desi')
+                      ? 104
+                      : matchedTags.includes('lofi')
+                        ? 84
+                        : Number(options.bpm) || primaryPreset.bpm;
+
+  const parsedBpm = bpmMatch
+    ? Math.min(200, Math.max(60, Number(bpmMatch[1])))
+    : Number(options.bpm) || defaultMatchedBpm;
+
+  const promptKey = parsePromptKeyOverride(prompt);
+  const keyChoice = promptKey || options.key || primaryPreset.musicalKey;
+  const semiShift = keyRootSemitone(keyChoice) - keyRootSemitone(primaryPreset.musicalKey);
   const shiftNote = (n: number) => (n > 0 ? n + semiShift : 0);
 
-  const wantsOrchestra = /orchestr|strings|brass|choir|piano|timpani|cinematic|symphon/i.test(lower);
-  const wantsGuitar = /guitar|acoustic|rock|pop|ballad|afro/i.test(lower);
+  // Build layered fusion drum grooves so multi-genre prompts sound genuinely fused & original
+  const kick = [...primaryPreset.drums.kick];
+  const snare = [...primaryPreset.drums.snare];
+  const clap = [...primaryPreset.drums.clap];
+  const hihat = [...primaryPreset.drums.hihat];
+  const openhat = [...primaryPreset.drums.openhat];
+  const perc = [...primaryPreset.drums.perc];
+  const timpani = [...primaryPreset.drums.timpani];
+
+  if (matchedTags.includes('edm') || matchedTags.includes('techno')) {
+    const fourFloor = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
+    for (let i = 0; i < 16; i++) {
+      if (fourFloor[i]) kick[i] = 1;
+      if (i % 4 === 2) openhat[i] = 1;
+    }
+  }
+  if (matchedTags.includes('trap') || matchedTags.includes('drill') || matchedTags.includes('phonk')) {
+    for (let i = 0; i < 16; i++) {
+      hihat[i] = 1;
+      if (matchedTags.includes('drill') && (i === 4 || i === 10 || i === 15)) snare[i] = 1;
+    }
+  }
+  if (matchedTags.includes('desi')) {
+    const dholBounce = [1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 1, 0];
+    for (let i = 0; i < 16; i++) {
+      if (dholBounce[i]) perc[i] = 1;
+    }
+  }
+  if (matchedTags.includes('afro') || matchedTags.includes('reggaeton')) {
+    const afroLog = [1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0];
+    for (let i = 0; i < 16; i++) {
+      if (afroLog[i]) perc[i] = 1;
+      if (i === 3 || i === 6 || i === 11 || i === 14) clap[i] = 1;
+    }
+  }
+  if (matchedTags.includes('orchestral')) {
+    const timpSteps = [1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0];
+    for (let i = 0; i < 16; i++) {
+      if (timpSteps[i]) timpani[i] = 1;
+    }
+  }
+
+  // Inject subtle unique groove variation so every prompt run creates an unlimited original beat
+  const ghostStep = [2, 7, 11, 14, 15][Math.floor(Math.random() * 5)];
+  if (Math.random() < 0.75) clap[ghostStep] = 1;
+  if (Math.random() < 0.65) perc[Math.floor(Math.random() * 16)] = 1;
+
+  const bassScale = buildScaleMidiNotes(keyChoice, 36);
+  const midScale = buildScaleMidiNotes(keyChoice, 48);
+  const leadScale = buildScaleMidiNotes(keyChoice, 60);
+
+  const wantsOrchestra =
+    matchedTags.includes('orchestral') || /orchestr|strings|brass|choir|piano|timpani|violin|cello|cinematic/i.test(combinedText);
+  const wantsGuitar =
+    matchedTags.includes('acoustic') || matchedTags.includes('afro') || /guitar|acoustic|rock|pop|ballad|afro/i.test(combinedText);
+  const wantsArp =
+    matchedTags.includes('synthwave') || matchedTags.includes('edm') || matchedTags.includes('techno') || matchedTags.includes('trap') || /arp|synth/i.test(combinedText);
 
   const primaryTracks: StudioTrackId[] = [
     'kick',
@@ -702,40 +865,87 @@ function extractQuotedStyleKeyBpm(
     'bass',
     'chords',
     'lead',
-    'arp',
     'piano',
+    ...(wantsArp ? (['arp'] as StudioTrackId[]) : []),
     ...(wantsOrchestra ? (['timpani', 'strings', 'brass', 'choir'] as StudioTrackId[]) : (['strings'] as StudioTrackId[])),
     ...(wantsGuitar ? (['guitar'] as StudioTrackId[]) : []),
   ];
 
   const uniqueTracks = Array.from(new Set(primaryTracks));
+  const drumKit: DrumKitModel = matchedTags.includes('desi') || matchedTags.includes('afro')
+    ? 'Desi & Afro'
+    : matchedTags.includes('techno') || matchedTags.includes('edm') || matchedTags.includes('dnb')
+      ? '909 Club'
+      : matchedTags.includes('lofi') || matchedTags.includes('boombap')
+        ? 'Lo-Fi Crispy'
+        : matchedTags.includes('acoustic')
+          ? 'Acoustic Studio'
+          : '808 Trap';
+
+  const styleLabel = isFusion && matchedTags.length > 1
+    ? `${matchedTags.slice(0, 3).map((t) => t.toUpperCase()).join(' x ')} Original Fusion`
+    : options.style || primaryPreset.style;
+
   const cleanTitle =
-    prompt.trim().length > 6
+    prompt.trim().length > 5
       ? prompt
           .trim()
           .replace(/^(create|produce|compose|make|generate|build)\s+(a|an|me)?\s*/i, '')
-          .slice(0, 44)
-      : matchedPreset.title;
+          .slice(0, 48)
+      : styleLabel;
+
+  const mix = { ...primaryPreset.mix };
+  if (/808|sub|bass|phonk|drill/i.test(combinedText)) mix.bass = 0.94;
+  if (/dhol|tabla|perc/i.test(combinedText)) mix.perc = 0.88;
+  if (/string|violin|cello/i.test(combinedText)) mix.strings = 0.86;
+  if (/brass|horn|trumpet/i.test(combinedText)) mix.brass = 0.84;
+  if (/piano|keys/i.test(combinedText)) mix.piano = 0.86;
+  if (/guitar|acoustic/i.test(combinedText)) mix.guitar = 0.86;
+  if (/choir/i.test(combinedText)) mix.choir = 0.78;
+
+  const freshBass = isFusion
+    ? buildFreshScalePattern(16, bassScale, 0.34, 4)
+    : primaryPreset.bass.map(shiftNote);
+  const freshLead = isFusion
+    ? buildFreshScalePattern(16, leadScale, 0.42, 4)
+    : primaryPreset.lead.map(shiftNote);
+  const freshGuitar = wantsGuitar
+    ? buildFreshScalePattern(16, midScale.map((n) => n + 12), 0.48, 2)
+    : primaryPreset.guitar.map(shiftNote);
+  const freshArp = wantsArp
+    ? buildFreshScalePattern(16, leadScale, 0.75, 2)
+    : primaryPreset.arp.map(shiftNote);
 
   return {
-    ...matchedPreset,
+    ...primaryPreset,
     title: cleanTitle.charAt(0).toUpperCase() + cleanTitle.slice(1),
     bpm: parsedBpm,
     musicalKey: keyChoice,
-    style: options.style || matchedPreset.style,
-    durationMode,
-    bass: matchedPreset.bass.map(shiftNote),
-    lead: matchedPreset.lead.map(shiftNote),
-    arp: matchedPreset.arp.map(shiftNote),
-    strings: matchedPreset.strings.map(shiftNote),
-    brass: matchedPreset.brass.map(shiftNote),
-    piano: matchedPreset.piano.map(shiftNote),
-    guitar: matchedPreset.guitar.map(shiftNote),
-    choir: matchedPreset.choir.map(shiftNote),
-    chords: matchedPreset.chords.map((c) => ({
+    style: styleLabel,
+    drumKit,
+    drums: {
+      kick: mergePatternOr(kick, [1, ...new Array(15).fill(0)]),
+      snare,
+      clap,
+      hihat,
+      openhat,
+      perc,
+      timpani,
+    },
+    bass: freshBass,
+    lead: freshLead,
+    arp: freshArp,
+    strings: primaryPreset.strings.map(shiftNote),
+    brass: wantsOrchestra ? primaryPreset.brass.map(shiftNote) : zero16(),
+    piano: primaryPreset.piano.map(shiftNote),
+    guitar: freshGuitar,
+    choir: wantsOrchestra ? primaryPreset.choir.map(shiftNote) : zero16(),
+    chords: primaryPreset.chords.map((c) => ({
       ...c,
       notes: c.notes.map(shiftNote),
     })),
+    mix,
+    durationMode,
     arrangement: buildFullArrangementSections(parsedBpm, durationMode, uniqueTracks),
   };
 }

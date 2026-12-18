@@ -8,6 +8,7 @@ import { AppDownloadShareModal } from './AppDownloadShareModal';
 
 export type AppRoute =
   | { view: 'home' }
+  | { view: 'browser_portal' }
   | { view: 'tool'; toolId: string }
   | { view: 'games' }
   | { view: 'store'; initialTab?: 'apps' | 'games' }
@@ -92,6 +93,13 @@ export function Navbar({ onNavigate, onOpenAuth, onOpenSearch, onOpenApp }: Navb
               className="font-semibold text-[#8055F7] dark:text-[#16C7DF] hover:opacity-85 transition-opacity whitespace-nowrap shrink-0"
             >
               Games Hub
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate({ view: 'browser_portal' })}
+              className="font-semibold text-[#2563EB] dark:text-[#16C7DF] hover:opacity-85 transition-opacity whitespace-nowrap shrink-0"
+            >
+              M2M Browser
             </button>
             <button
               type="button"

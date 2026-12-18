@@ -59,3 +59,13 @@
 31. **Rating Boundary / Cross-User Review Tampering**: User creates `/appReviews/r1` with `rating: 99` or modifies another user's review -> **DENIED**
 32. **Support Ticket & Report Scraping**: Non-admin calls `getDocs('/supportTickets')` or `getDocs('/reports')` without owner filter -> **DENIED**
 
+
+## 4. M2M Browser Workspaces, Encrypted Vault, & Admin Governance
+20. **Browser Workspaces & Encrypted Notes Isolation**: `/users/{userId}/browserWorkspaces/{workspaceId}` and `/users/{userId}/browserReadingNotes/{itemId}` enforce verified `isOwner(userId)` + parent `/users/{userId}` document existence, `isValidBrowserUrl(data.url)` (blocking `javascript:` / `data:` URLs), strict `hasAll`/`hasOnly` field sets, and bounded `tabsJson` (`<= 32,000` chars) / `contentPayload` (`<= 16,000` chars). Client-side password vault secrets must be encrypted with AES-256-GCM before syncing (`isEncrypted: true`).
+21. **Browser Platform Config Protection**: `/browserConfig/public` permits public `get` for release checks and safety lists while strictly limiting `create`, `update`, and `delete` to `isAdmin()`.
+22. **Browser Telemetry & Feedback Isolation**: `/browserTelemetry/{logId}` permits `isVerifiedUser()` creation strictly for `incoming().userId == request.auth.uid`, and restricts `get`, `list`, and `delete` exclusively to `isAdmin()`.
+
+33. **Cross-User Browser Workspace Theft**: User A reads or modifies `/users/userB/browserWorkspaces/ws1` -> **DENIED**
+34. **Unsafe URL in Reading List / Page Notes**: User A writes `/users/userA/browserReadingNotes/n1` with `url: "javascript:alert(1)"` -> **DENIED**
+35. **Non-Admin Browser Config Tampering**: Non-admin user updates `/browserConfig/public` to disable safe browsing or alter release version -> **DENIED**
+36. **Browser Telemetry Scraping**: Non-admin user calls `getDocs('/browserTelemetry')` -> **DENIED**

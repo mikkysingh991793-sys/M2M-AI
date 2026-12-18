@@ -2011,3 +2011,342 @@ export async function fetchCloudStudioVersions(
   }
 }
 
+// --- M2M Browser Workspaces, Reading List, Encrypted Vault & Admin Telemetry ---
+
+export type BrowserWorkspaceColor = 'blue' | 'violet' | 'emerald' | 'amber' | 'rose' | 'slate';
+
+export interface BrowserWorkspaceRecord {
+  id: string;
+  userId: string;
+  name: string;
+  color: BrowserWorkspaceColor;
+  tabsJson: string;
+  activeTabId: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export type BrowserReadingNoteKind = 'reading_list' | 'page_note' | 'encrypted_vault';
+
+export interface BrowserReadingNoteRecord {
+  id: string;
+  userId: string;
+  kind: BrowserReadingNoteKind;
+  title: string;
+  url: string;
+  tagsCsv: string;
+  contentPayload: string;
+  isEncrypted: boolean;
+  isRead: boolean;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface BrowserPlatformConfigRecord {
+  id: string;
+  latestVersion: string;
+  minSupportedVersion: string;
+  blockedDomainsCsv: string;
+  dohEndpoint: string;
+  aiSidebarEnabled: boolean;
+  crashReportingEnabled: boolean;
+  gdprConsentRequired: boolean;
+  maintenanceNotice: string;
+  updatedAt?: Timestamp;
+}
+
+export interface BrowserTelemetryLogRecord {
+  id: string;
+  userId: string;
+  kind: 'crash' | 'error' | 'security_alert' | 'feedback';
+  platform: 'web' | 'windows' | 'macos' | 'linux' | 'android' | 'ios';
+  appVersion: string;
+  summary: string;
+  createdAt?: Timestamp;
+}
+
+export const DEFAULT_BROWSER_PLATFORM_CONFIG: BrowserPlatformConfigRecord = {
+  id: 'public',
+  latestVersion: '2.4.0',
+  minSupportedVersion: '2.0.0',
+  blockedDomainsCsv: '',
+  dohEndpoint: 'https://cloudflare-dns.com/dns-query',
+  aiSidebarEnabled: true,
+  crashReportingEnabled: true,
+  gdprConsentRequired: true,
+  maintenanceNotice: '',
+};
+
+const VALID_WS_COLORS = new Set<BrowserWorkspaceColor>([
+  'blue',
+  'violet',
+  'emerald',
+  'amber',
+  'rose',
+  'slate',
+]);
+
+export async function fetchBrowserWorkspaces(
+  userId: string
+): Promise<BrowserWorkspaceRecord[]> {
+  if (!userId) return [];
+  const path = `users/${userId}/browserWorkspaces`;
+  try {
+    const q = query(
+      collection(db, 'users', userId, 'browserWorkspaces'),
+      where('userId', '==', userId),
+      limit(25)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as BrowserWorkspaceRecord)
+      .sort((a, b) => (b.updatedAt?.toMillis() ?? 0) - (a.updatedAt?.toMillis() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveBrowserWorkspace(params: {
+  userId: string;
+  id?: string;
+  name: string;
+  color: BrowserWorkspaceColor;
+  tabsJson: string;
+  activeTabId: string;
+}): Promise<string> {
+  if (!params.userId) throw new Error('Sign in required.');
+  if (params.tabsJson.length < 2 || params.tabsJson.length > 31500) {
+    throw new Error('Workspace tab snapshot exceeds 31 KB limit.');
+  }
+  const wsId =
+    params.id && /^[a-zA-Z0-9_-]{1,128}$/.test(params.id)
+      ? params.id
+      : generateSafeId('bws');
+  const safeColor: BrowserWorkspaceColor = VALID_WS_COLORS.has(params.color)
+    ? params.color
+    : 'blue';
+  const safeName = params.name.replace(/\s+/g, ' ').trim().slice(0, 80) || 'Workspace';
+  const safeActiveId = params.activeTabId.trim().slice(0, 128);
+  const path = `users/${params.userId}/browserWorkspaces/${wsId}`;
+  const ref = doc(db, 'users', params.userId, 'browserWorkspaces', wsId);
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        name: safeName,
+        color: safeColor,
+        tabsJson: params.tabsJson,
+        activeTabId: safeActiveId,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: wsId,
+        userId: params.userId,
+        name: safeName,
+        color: safeColor,
+        tabsJson: params.tabsJson,
+        activeTabId: safeActiveId,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return wsId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteBrowserWorkspace(
+  userId: string,
+  workspaceId: string
+): Promise<void> {
+  if (!userId || !/^[a-zA-Z0-9_-]{1,128}$/.test(workspaceId)) return;
+  const path = `users/${userId}/browserWorkspaces/${workspaceId}`;
+  try {
+    await deleteDoc(doc(db, 'users', userId, 'browserWorkspaces', workspaceId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchBrowserReadingNotes(
+  userId: string
+): Promise<BrowserReadingNoteRecord[]> {
+  if (!userId) return [];
+  const path = `users/${userId}/browserReadingNotes`;
+  try {
+    const q = query(
+      collection(db, 'users', userId, 'browserReadingNotes'),
+      where('userId', '==', userId),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as BrowserReadingNoteRecord)
+      .sort((a, b) => (b.updatedAt?.toMillis() ?? 0) - (a.updatedAt?.toMillis() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveBrowserReadingNote(params: {
+  userId: string;
+  id?: string;
+  kind: BrowserReadingNoteKind;
+  title: string;
+  url: string;
+  tagsCsv?: string;
+  contentPayload: string;
+  isEncrypted: boolean;
+  isRead?: boolean;
+}): Promise<string | null> {
+  const safeUrl = normalizeSyncBrowserUrl(params.url) || 'https://m2mai.online/';
+  if (!params.userId) return null;
+  if (params.contentPayload.length > 15800) {
+    throw new Error('Note or encrypted vault payload exceeds 15.8 KB limit.');
+  }
+  const itemId =
+    params.id && /^[a-zA-Z0-9_-]{1,128}$/.test(params.id)
+      ? params.id
+      : generateSafeId('brn');
+  const safeTitle = params.title.replace(/\s+/g, ' ').trim().slice(0, 200) || safeUrl.slice(0, 200);
+  const safeTags = (params.tagsCsv || '').trim().slice(0, 200);
+  const path = `users/${params.userId}/browserReadingNotes/${itemId}`;
+  const ref = doc(db, 'users', params.userId, 'browserReadingNotes', itemId);
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        title: safeTitle,
+        url: safeUrl,
+        tagsCsv: safeTags,
+        contentPayload: params.contentPayload.slice(0, 15800),
+        isEncrypted: Boolean(params.isEncrypted),
+        isRead: Boolean(params.isRead),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: itemId,
+        userId: params.userId,
+        kind: params.kind,
+        title: safeTitle,
+        url: safeUrl,
+        tagsCsv: safeTags,
+        contentPayload: params.contentPayload.slice(0, 15800),
+        isEncrypted: Boolean(params.isEncrypted),
+        isRead: Boolean(params.isRead),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return itemId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteBrowserReadingNote(
+  userId: string,
+  itemId: string
+): Promise<void> {
+  if (!userId || !/^[a-zA-Z0-9_-]{1,128}$/.test(itemId)) return;
+  const path = `users/${userId}/browserReadingNotes/${itemId}`;
+  try {
+    await deleteDoc(doc(db, 'users', userId, 'browserReadingNotes', itemId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchBrowserPlatformConfig(): Promise<BrowserPlatformConfigRecord> {
+  const path = 'browserConfig/public';
+  try {
+    const snap = await getDoc(doc(db, 'browserConfig', 'public'));
+    if (!snap.exists()) return DEFAULT_BROWSER_PLATFORM_CONFIG;
+    return {
+      ...DEFAULT_BROWSER_PLATFORM_CONFIG,
+      ...(snap.data() as Partial<BrowserPlatformConfigRecord>),
+    };
+  } catch {
+    return DEFAULT_BROWSER_PLATFORM_CONFIG;
+  }
+}
+
+export async function adminSaveBrowserPlatformConfig(
+  config: Omit<BrowserPlatformConfigRecord, 'id' | 'updatedAt'>
+): Promise<void> {
+  const path = 'browserConfig/public';
+  const ref = doc(db, 'browserConfig', 'public');
+  try {
+    await setDoc(ref, {
+      id: 'public',
+      latestVersion: config.latestVersion.trim().slice(0, 32) || '2.4.0',
+      minSupportedVersion: config.minSupportedVersion.trim().slice(0, 32) || '2.0.0',
+      blockedDomainsCsv: config.blockedDomainsCsv.trim().slice(0, 8000),
+      dohEndpoint: config.dohEndpoint.trim().slice(0, 300),
+      aiSidebarEnabled: Boolean(config.aiSidebarEnabled),
+      crashReportingEnabled: Boolean(config.crashReportingEnabled),
+      gdprConsentRequired: Boolean(config.gdprConsentRequired),
+      maintenanceNotice: config.maintenanceNotice.trim().slice(0, 500),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function recordBrowserTelemetryLog(params: {
+  userId: string;
+  kind: BrowserTelemetryLogRecord['kind'];
+  platform: BrowserTelemetryLogRecord['platform'];
+  appVersion: string;
+  summary: string;
+}): Promise<void> {
+  if (!params.userId || !params.summary.trim()) return;
+  const logId = generateSafeId('btl');
+  const path = `browserTelemetry/${logId}`;
+  try {
+    await setDoc(doc(db, 'browserTelemetry', logId), {
+      id: logId,
+      userId: params.userId,
+      kind: params.kind,
+      platform: params.platform,
+      appVersion: params.appVersion.trim().slice(0, 32) || '2.4.0',
+      summary: params.summary.trim().slice(0, 1200),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function adminListBrowserTelemetryLogs(): Promise<BrowserTelemetryLogRecord[]> {
+  const path = 'browserTelemetry';
+  try {
+    const q = query(
+      collection(db, 'browserTelemetry'),
+      orderBy('createdAt', 'desc'),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as BrowserTelemetryLogRecord);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function adminDeleteBrowserTelemetryLog(logId: string): Promise<void> {
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(logId)) return;
+  const path = `browserTelemetry/${logId}`;
+  try {
+    await deleteDoc(doc(db, 'browserTelemetry', logId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+

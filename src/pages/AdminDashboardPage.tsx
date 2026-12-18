@@ -35,6 +35,7 @@ import {
   type UserProfile,
   type UserRole,
 } from '../lib/firestoreService';
+import { BrowserAdminPanel } from '../components/browser/BrowserAdminPanel';
 
 function isSafeHttpUrl(raw: string): boolean {
   const trimmed = raw.trim();
@@ -80,7 +81,7 @@ interface SelfSystemStatusItem {
 
 export function AdminDashboardPage() {
   const { isAdmin, authReady, getIdToken } = useAuth();
-  const [tab, setTab] = useState<'users' | 'usage' | 'subscriptions' | 'payments' | 'systems' | 'contact'>(
+  const [tab, setTab] = useState<'users' | 'usage' | 'subscriptions' | 'payments' | 'systems' | 'browser' | 'contact'>(
     'users'
   );
   const [users, setUsers] = useState<UserProfile[]>([]);
@@ -446,6 +447,7 @@ export function AdminDashboardPage() {
             { id: 'subscriptions', label: 'Subscriptions' },
             { id: 'payments', label: 'Payment & QR Setup' },
             { id: 'systems', label: 'Self Systems' },
+            { id: 'browser', label: 'M2M Browser' },
             { id: 'contact', label: 'Contact Inbox' },
           ] as const
         ).map((t) => (
@@ -1272,6 +1274,8 @@ export function AdminDashboardPage() {
               </div>
             </div>
           )}
+
+          {tab === 'browser' && <BrowserAdminPanel />}
 
           {tab === 'contact' && (
             <div className="divide-y divide-slate-100 dark:divide-slate-800">

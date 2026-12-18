@@ -194,6 +194,87 @@ service cloud.firestore {
       && data.updatedAt is timestamp;
     }
 
+    function isValidBrowserWorkspace(data, workspaceId, userId) {
+      return data.keys().hasAll([
+        'id', 'userId', 'name', 'color', 'tabsJson', 'activeTabId', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'userId', 'name', 'color', 'tabsJson', 'activeTabId', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id)
+      && data.id == workspaceId
+      && isValidId(data.userId)
+      && data.userId == userId
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+      && data.color in ['blue', 'violet', 'emerald', 'amber', 'rose', 'slate']
+      && data.tabsJson is string && data.tabsJson.size() >= 2 && data.tabsJson.size() <= 32000
+      && data.activeTabId is string && data.activeTabId.size() <= 128
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidBrowserReadingNote(data, itemId, userId) {
+      return data.keys().hasAll([
+        'id', 'userId', 'kind', 'title', 'url', 'tagsCsv', 'contentPayload', 'isEncrypted', 'isRead', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'userId', 'kind', 'title', 'url', 'tagsCsv', 'contentPayload', 'isEncrypted', 'isRead', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id)
+      && data.id == itemId
+      && isValidId(data.userId)
+      && data.userId == userId
+      && data.kind in ['reading_list', 'page_note', 'encrypted_vault']
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+      && isValidBrowserUrl(data.url)
+      && data.tagsCsv is string && data.tagsCsv.size() <= 200
+      && data.contentPayload is string && data.contentPayload.size() <= 16000
+      && data.isEncrypted is bool
+      && data.isRead is bool
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidBrowserPlatformConfig(data, configId) {
+      return data.keys().hasAll([
+        'id', 'latestVersion', 'minSupportedVersion', 'blockedDomainsCsv',
+        'dohEndpoint', 'aiSidebarEnabled', 'crashReportingEnabled',
+        'gdprConsentRequired', 'maintenanceNotice', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'latestVersion', 'minSupportedVersion', 'blockedDomainsCsv',
+        'dohEndpoint', 'aiSidebarEnabled', 'crashReportingEnabled',
+        'gdprConsentRequired', 'maintenanceNotice', 'updatedAt'
+      ])
+      && data.id is string && data.id == configId && configId == 'public'
+      && data.latestVersion is string && data.latestVersion.size() >= 1 && data.latestVersion.size() <= 32
+      && data.minSupportedVersion is string && data.minSupportedVersion.size() >= 1 && data.minSupportedVersion.size() <= 32
+      && data.blockedDomainsCsv is string && data.blockedDomainsCsv.size() <= 8000
+      && data.dohEndpoint is string && data.dohEndpoint.size() <= 300
+      && data.aiSidebarEnabled is bool
+      && data.crashReportingEnabled is bool
+      && data.gdprConsentRequired is bool
+      && data.maintenanceNotice is string && data.maintenanceNotice.size() <= 500
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidBrowserTelemetryLog(data, logId) {
+      return data.keys().hasAll([
+        'id', 'userId', 'kind', 'platform', 'appVersion', 'summary', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'userId', 'kind', 'platform', 'appVersion', 'summary', 'createdAt'
+      ])
+      && isValidId(data.id)
+      && data.id == logId
+      && isValidId(data.userId)
+      && data.kind in ['crash', 'error', 'security_alert', 'feedback']
+      && data.platform in ['web', 'windows', 'macos', 'linux', 'android', 'ios']
+      && data.appVersion is string && data.appVersion.size() >= 1 && data.appVersion.size() <= 32
+      && data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 1200
+      && data.createdAt is timestamp;
+    }
+
     function isValidStudioWorkspace(ws) {
       return ws in [
         'photo_editor', 'video_editor', 'ai_photo_editor', 'ai_video_creator',
@@ -1137,6 +1218,54 @@ service cloud.firestore {
         allow delete: if isValidId(userId) && isValidId(prefId) && (isOwner(userId) || isAdmin());
       }
 
+      match /browserWorkspaces/{workspaceId} {
+        allow get: if isValidId(userId) && isValidId(workspaceId) && (isOwner(userId) || isAdmin());
+        allow list: if isAdmin() || (isOwner(userId) && existing().userId == request.auth.uid);
+        allow create: if isValidId(userId)
+          && isValidId(workspaceId)
+          && isOwner(userId)
+          && isValidBrowserWorkspace(incoming(), workspaceId, userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId)
+          && isValidId(workspaceId)
+          && isOwner(userId)
+          && isValidBrowserWorkspace(incoming(), workspaceId, userId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'color', 'tabsJson', 'activeTabId', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(workspaceId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /browserReadingNotes/{itemId} {
+        allow get: if isValidId(userId) && isValidId(itemId) && (isOwner(userId) || isAdmin());
+        allow list: if isAdmin() || (isOwner(userId) && existing().userId == request.auth.uid);
+        allow create: if isValidId(userId)
+          && isValidId(itemId)
+          && isOwner(userId)
+          && isValidBrowserReadingNote(incoming(), itemId, userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId)
+          && isValidId(itemId)
+          && isOwner(userId)
+          && isValidBrowserReadingNote(incoming(), itemId, userId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'url', 'tagsCsv', 'contentPayload', 'isEncrypted', 'isRead', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(itemId) && (isOwner(userId) || isAdmin());
+      }
+
       match /studioProjects/{projectId} {
         allow get: if isValidId(userId) && isValidId(projectId) && (isOwner(userId) || isAdmin());
         allow list: if isAdmin() || (isOwner(userId) && existing().userId == request.auth.uid);
@@ -1827,6 +1956,41 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
       allow delete: if isValidId(announcementId) && isAdmin();
+    }
+
+    // M2M Browser Global Release & Safety Configuration (Public Read, Admin Write)
+    match /browserConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'public';
+      allow list: if isAdmin();
+      allow create: if isValidId(configId)
+        && configId == 'public'
+        && isAdmin()
+        && isValidBrowserPlatformConfig(incoming(), configId)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(configId)
+        && configId == 'public'
+        && isAdmin()
+        && isValidBrowserPlatformConfig(incoming(), configId)
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'latestVersion', 'minSupportedVersion', 'blockedDomainsCsv',
+          'dohEndpoint', 'aiSidebarEnabled', 'crashReportingEnabled',
+          'gdprConsentRequired', 'maintenanceNotice', 'updatedAt'
+        ]);
+      allow delete: if isValidId(configId) && isAdmin();
+    }
+
+    // M2M Browser Opt-In Crash, Alert & Feedback Logs (Verified User Create, Admin Read/Delete)
+    match /browserTelemetry/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(logId)
+        && isVerifiedUser()
+        && isValidBrowserTelemetryLog(incoming(), logId)
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(logId) && isAdmin();
     }
   }
 }

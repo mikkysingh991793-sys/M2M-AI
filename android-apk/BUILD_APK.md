@@ -26,3 +26,11 @@ Open `https://m2m-ai.ai.studio` in Chrome on any Android phone, tap **⋮ Menu -
 ## M2M Studio Support
 This APK includes `CAMERA`, `RECORD_AUDIO`, `READ_MEDIA_*` permissions, hardware acceleration, and `.m2mst` project MIME handling (`application/vnd.m2m.studio+json`) so projects created in Web or Windows (`desktop-tauri/`) open smoothly in **M2M Studio** on Android.
 
+## M2M Browser Native Chromium WebView (`M2MBrowserActivity.kt`)
+`app/src/main/java/com/m2mai/app/M2MBrowserActivity.kt` provides a standalone Android **Chromium/Blink `WebView`** multi-tab browser registered as an `http`/`https` browser intent handler with:
+- Multi-tab container switching and hardware-accelerated navigation
+- Mobile / Desktop User-Agent switching
+- Native Android `DownloadManager` background file downloads
+- Android `BiometricPrompt` privacy lock (`USE_BIOMETRIC`) without storing plaintext secrets
+
+

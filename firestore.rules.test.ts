@@ -229,4 +229,37 @@ export const DIRTY_DOZEN_SECURITY_CASES: SecurityTestCase[] = [
     expected: 'PERMISSION_DENIED',
     description: 'Even admins cannot alter or delete historical audit logs in /gamesAuditLogs.',
   },
+  {
+    id: 28,
+    name: 'Cross-User Browser Workspace Theft',
+    collectionPath: '/users/user2/browserWorkspaces/ws1',
+    operation: 'get',
+    expected: 'PERMISSION_DENIED',
+    description: 'User1 attempts to read or modify User2 M2M Browser workspace tabs.',
+  },
+  {
+    id: 29,
+    name: 'Dangerous Reading Note URL Injection',
+    collectionPath: '/users/user1/browserReadingNotes/note_xss',
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+    description: 'Note or reading list entry with javascript: scheme URL is rejected.',
+  },
+  {
+    id: 30,
+    name: 'Non-Admin Browser Config Tampering',
+    collectionPath: '/browserConfig/public',
+    operation: 'update',
+    expected: 'PERMISSION_DENIED',
+    description: 'Non-admin user attempts to mutate M2M Browser release or safety rules.',
+  },
+  {
+    id: 31,
+    name: 'Browser Telemetry Scraping',
+    collectionPath: '/browserTelemetry',
+    operation: 'list',
+    expected: 'PERMISSION_DENIED',
+    description: 'Non-admin user attempts to list /browserTelemetry logs.',
+  },
 ];
+

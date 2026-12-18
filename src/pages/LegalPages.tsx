@@ -48,6 +48,14 @@ export function LegalPage({ page, onNavigate }: LegalPageProps) {
               All Gemini API calls execute exclusively on our Node.js backend server. API keys are kept strictly in server-side environment secrets and are never shipped to your browser.
             </p>
           </section>
+          <section className="space-y-2">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+              4. M2M Browser, Encrypted Vault &amp; Global Privacy (DPDP, GDPR &amp; CCPA)
+            </h2>
+            <p>
+              The M2M Browser Encrypted Vault uses client-side PBKDF2-SHA256 key derivation and AES-256-GCM encryption so passwords and secrets never leave your device in plaintext. Incognito windows discard local session cookies and browsing history upon close, while optional DNS-over-HTTPS (DoH) queries use Cloudflare/Google resolvers without modifying IP routing—Incognito is not an IP-masking VPN or Tor anonymizer. Under India DPDP Act 2023, GDPR, and CCPA, you may export bookmarks/notes or delete all browser history, workspaces, and reading notes anytime inside M2M Browser Suite.
+            </p>
+          </section>
         </article>
       )}
 

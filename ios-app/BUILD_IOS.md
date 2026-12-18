@@ -19,3 +19,8 @@ This folder is placed directly in the **Code** section (`ios-app/`) so you can b
 ## Option 3: Open Locally in Xcode on a Mac
 1. Install XcodeGen (`brew install xcodegen`) inside `ios-app/` and run `xcodegen generate`.
 2. Open `M2MAI.xcodeproj` in Xcode, select your Team under **Signing & Capabilities**, and press **Run** (`Cmd+R`) on your connected iPhone.
+
+## M2M Browser Native iOS/iPadOS Module (`M2MBrowserView.swift`)
+Per Apple App Store Review Guidelines (Section 2.5.6), iOS browsers use Apple's native **WebKit (`WKWebView`)** engine:
+- `M2MAIApp/M2MBrowserView.swift` provides native multi-tab `WKWebView` browsing, swipe back/forward gestures, Desktop Safari UA switching, Picture-in-Picture video support, `WKContentRuleListStore` ad/tracker blocking, native Share Sheet, and `LocalAuthentication` Face ID / Touch ID privacy locking.
+

@@ -58,6 +58,12 @@ import {
   updateBrowserProxySessionUa,
 } from './server/services/browserProxyService.ts';
 import {
+  checkBrowserUrlSafety,
+  normalizeBrowserAssistAction,
+  resolveDohHostname,
+  runBrowserAiAssist,
+} from './server/services/browserAiService.ts';
+import {
   handleM2MtubeDownloadRequest,
   handleM2MtubeStreamRequest,
   resolveM2MtubeUrl,
@@ -289,6 +295,22 @@ async function bootstrap() {
       return;
     }
 
+    if (toolId === 'music') {
+      const ent = await getStudioEntitlements(req.user!, req.rawIdToken);
+      const hasPaidPlan =
+        ent.role === 'admin' ||
+        ent.plan === 'basic' ||
+        ent.plan === 'pro' ||
+        ent.plan === 'enterprise';
+      if (!hasPaidPlan) {
+        res.status(403).json({
+          error:
+            'AI Music & Beats Assistant is restricted to paid M2M AI subscription plans (Basic, Pro, or Enterprise). Please upgrade your plan to compose beats.',
+        });
+        return;
+      }
+    }
+
     try {
       const [result, media] = await Promise.all([
         generateTextResponse({
@@ -340,6 +362,22 @@ async function bootstrap() {
         error: `Streaming text endpoint does not run ${toolId} generation.`,
       });
       return;
+    }
+
+    if (toolId === 'music') {
+      const ent = await getStudioEntitlements(req.user!, req.rawIdToken);
+      const hasPaidPlan =
+        ent.role === 'admin' ||
+        ent.plan === 'basic' ||
+        ent.plan === 'pro' ||
+        ent.plan === 'enterprise';
+      if (!hasPaidPlan) {
+        res.status(403).json({
+          error:
+            'AI Music & Beats Assistant is restricted to paid M2M AI subscription plans (Basic, Pro, or Enterprise). Please upgrade your plan to compose beats.',
+        });
+        return;
+      }
     }
 
     res.setHeader('Content-Type', 'text/event-stream');
@@ -425,7 +463,7 @@ async function bootstrap() {
   });
 
   // Detached Background AI Job Runner — keeps AI tools completing even when user leaves app/website
-  app.post('/api/ai/jobs', requireAiAccess, aiRateLimiter, (req: AuthenticatedRequest, res) => {
+  app.post('/api/ai/jobs', requireAiAccess, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
     const validation = validateAiRequest(req.body);
     if (!validation.ok) {
       res.status(400).json({ error: validation.error });
@@ -435,6 +473,21 @@ async function bootstrap() {
     if (toolId === 'image') {
       res.status(400).json({ error: 'Use /api/ai/image for image generation.' });
       return;
+    }
+    if (toolId === 'music') {
+      const ent = await getStudioEntitlements(req.user!, req.rawIdToken);
+      const hasPaidPlan =
+        ent.role === 'admin' ||
+        ent.plan === 'basic' ||
+        ent.plan === 'pro' ||
+        ent.plan === 'enterprise';
+      if (!hasPaidPlan) {
+        res.status(403).json({
+          error:
+            'AI Music & Beats Assistant is restricted to paid M2M AI subscription plans (Basic, Pro, or Enterprise). Please upgrade your plan to compose beats.',
+        });
+        return;
+      }
     }
     const rawConvId =
       req.body && typeof (req.body as { convId?: unknown }).convId === 'string'
@@ -988,7 +1041,7 @@ async function bootstrap() {
     }
   });
 
-  // M2M Browser AI Page Assistant (Summarize, Explain Selection, Translate Hindi/English, Page Q&A)
+  // M2M Browser Supersmart AI Sidebar (Prompt-Injection Sandboxed, Hindi/English, Multi-Tab, PDF, Study/Shop/Code)
   app.post('/api/browser/ai-assist', requireAiAccess, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
     const body = (req.body || {}) as {
       action?: unknown;
@@ -999,17 +1052,14 @@ async function bootstrap() {
       question?: unknown;
       targetLanguage?: unknown;
       responseLanguage?: unknown;
+      pdfFileName?: unknown;
+      tabs?: unknown;
     };
 
-    const action =
-      body.action === 'explain' ||
-      body.action === 'translate' ||
-      body.action === 'qa'
-        ? body.action
-        : 'summarize';
+    const action = normalizeBrowserAssistAction(body.action);
     const url = typeof body.url === 'string' ? body.url.trim().slice(0, 2000) : '';
-    let pageTitle = typeof body.pageTitle === 'string' ? body.pageTitle.trim().slice(0, 200) : '';
-    let pageText = typeof body.pageText === 'string' ? body.pageText.trim().slice(0, 12000) : '';
+    const pageTitle = typeof body.pageTitle === 'string' ? body.pageTitle.trim().slice(0, 200) : '';
+    const pageText = typeof body.pageText === 'string' ? body.pageText.trim().slice(0, 12000) : '';
     const selectedText = typeof body.selectedText === 'string' ? body.selectedText.trim().slice(0, 4000) : '';
     const question = typeof body.question === 'string' ? body.question.trim().slice(0, 1000) : '';
     const targetLanguage =
@@ -1020,76 +1070,34 @@ async function bootstrap() {
       typeof body.responseLanguage === 'string' && body.responseLanguage.trim()
         ? body.responseLanguage.trim().slice(0, 40)
         : 'English';
-
-    if (url && /^https?:\/\//i.test(url) && pageText.length < 180) {
-      try {
-        const inspected = await inspectWebPage(url);
-        if (!pageTitle && inspected.title) {
-          pageTitle = inspected.title;
-        }
-        const extracted = [
-          inspected.description,
-          ...inspected.paragraphs,
-        ]
-          .filter(Boolean)
-          .join('\n\n')
-          .slice(0, 11000);
-        if (extracted.length > pageText.length) {
-          pageText = extracted;
-        }
-      } catch {
-        // Proceed gracefully with provided title / selected text / URL
-      }
-    }
-
-    if (!pageText && !selectedText && !question && !url) {
-      res.status(400).json({
-        error: 'Open a webpage or paste text/question first so M2M Browser AI can assist.',
-      });
-      return;
-    }
-
-    const contextHeader = [
-      pageTitle ? `Page Title: ${pageTitle}` : '',
-      url ? `Page URL: ${url}` : '',
-      selectedText ? `Selected Text:\n"""\n${selectedText}\n"""` : '',
-      pageText ? `Webpage Content Excerpt:\n"""\n${pageText}\n"""` : '',
-    ]
-      .filter(Boolean)
-      .join('\n\n');
-
-    let taskPrompt = '';
-    if (action === 'explain') {
-      taskPrompt =
-        `Explain the following selected text or concept clearly in ${responseLanguage} (if the user prefers Hindi or Hinglish, adapt naturally).\n` +
-        `Provide: (1) Simple 2-sentence explanation, (2) Key terms or meaning, and (3) Practical takeaway.\n\n${contextHeader}`;
-    } else if (action === 'translate') {
-      taskPrompt =
-        `Translate the provided webpage excerpt or selected text accurately into natural, fluent ${targetLanguage}.\n` +
-        `Preserve headings, facts, numbers, and names. Output the clean translation first.\n\n${contextHeader}`;
-    } else if (action === 'qa') {
-      taskPrompt =
-        `Answer the user's question accurately in ${responseLanguage} based on the provided webpage context (or current verified web info if needed).\n` +
-        `User Question: "${question || 'What are the most important points on this page?'}"\n\n${contextHeader}`;
-    } else {
-      taskPrompt =
-        `Summarize this webpage concisely in ${responseLanguage}.\n` +
-        `Include: (1) One-line overview, (2) 4-6 bullet key takeaways, and (3) Important dates, links, or facts.\n\n${contextHeader}`;
-    }
+    const pdfFileName = typeof body.pdfFileName === 'string' ? body.pdfFileName.trim().slice(0, 140) : undefined;
+    const tabs = Array.isArray(body.tabs)
+      ? body.tabs
+          .filter((t): t is { title?: unknown; url?: unknown; excerpt?: unknown } => Boolean(t && typeof t === 'object'))
+          .slice(0, 5)
+          .map((t) => ({
+            title: typeof t.title === 'string' ? t.title.slice(0, 160) : '',
+            url: typeof t.url === 'string' ? t.url.slice(0, 1000) : '',
+            excerpt: typeof t.excerpt === 'string' ? t.excerpt.slice(0, 2600) : '',
+          }))
+      : undefined;
 
     try {
-      const result = await generateTextResponse({
-        toolId: 'chat',
-        prompt: taskPrompt,
-        history: [],
-        options: { mode: 'General Chat' },
-      });
-      res.json({
-        answer: result.text,
-        model: result.model,
+      const entitlements = await getStudioEntitlements(req.user!, req.rawIdToken);
+      const output = await runBrowserAiAssist({
         action,
-        pageTitle: pageTitle || url || 'Active Page',
+        url,
+        pageTitle,
+        pageText,
+        selectedText,
+        question,
+        targetLanguage,
+        responseLanguage,
+        tabs,
+        pdfFileName,
+        entitlements,
       });
+      res.json(output);
     } catch (error) {
       const statusCode =
         typeof (error as { statusCode?: unknown })?.statusCode === 'number'
@@ -1097,6 +1105,41 @@ async function bootstrap() {
           : 500;
       const message = error instanceof Error ? error.message : 'Unable to process page with AI.';
       res.status(statusCode).json({ error: message });
+    }
+  });
+
+  // M2M Browser Phishing, Homograph & URL Security Inspector
+  app.get('/api/browser/safety-check', aiRateLimiter, async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    const extraBlocked = typeof req.query.blocked === 'string' ? req.query.blocked.slice(0, 4000) : '';
+    if (!rawUrl || rawUrl.length > 2000) {
+      res.status(400).json({ error: 'Provide a valid http:// or https:// URL to verify.' });
+      return;
+    }
+    try {
+      const report = await checkBrowserUrlSafety(rawUrl, extraBlocked);
+      res.json(report);
+    } catch (error) {
+      res.status(400).json({
+        error: error instanceof Error ? error.message : 'Unable to evaluate URL safety.',
+      });
+    }
+  });
+
+  // M2M Browser DNS-over-HTTPS (DoH) Encrypted Host Resolver
+  app.get('/api/browser/doh', aiRateLimiter, async (req, res) => {
+    const host = typeof req.query.host === 'string' ? req.query.host.trim() : '';
+    if (!host) {
+      res.status(400).json({ error: 'Missing host parameter.' });
+      return;
+    }
+    try {
+      const resolution = await resolveDohHostname(host);
+      res.json(resolution);
+    } catch (error) {
+      res.status(400).json({
+        error: error instanceof Error ? error.message : 'DNS-over-HTTPS lookup failed.',
+      });
     }
   });
 

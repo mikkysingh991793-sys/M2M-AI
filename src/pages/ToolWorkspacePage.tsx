@@ -229,6 +229,8 @@ export function ToolWorkspacePage({
   const {
     firebaseUser,
     userProfile,
+    authReady,
+    isAdmin,
     isVerified,
     resendVerificationEmail,
     getIdToken,
@@ -1375,11 +1377,10 @@ export function ToolWorkspacePage({
     }
   };
 
-  // Unauthenticated or Unverified Gate (YouTube Player, Music Studio, PDF Studio offline tools & M2Mtube stay directly accessible)
+  // Unauthenticated or Unverified Gate (YouTube Player, PDF Studio offline tools & M2Mtube stay accessible; Music Studio requires sign-in + paid plan)
   if (
     (!firebaseUser || !isVerified) &&
     tool.id !== 'video' &&
-    tool.id !== 'music' &&
     tool.id !== 'pdf' &&
     tool.id !== 'm2mtube' &&
     tool.id !== 'studio' &&
@@ -1453,6 +1454,81 @@ export function ToolWorkspacePage({
         </div>
       </div>
     );
+  }
+
+  // Paid Subscription Gate for AI Music & Beats Assistant (public access requires active paid plan; admins always allowed)
+  if (tool.id === 'music') {
+    const waitingProfile = !authReady || (Boolean(firebaseUser) && isVerified && !userProfile);
+    if (waitingProfile) {
+      return <StudioChunkFallback label={tool.name} />;
+    }
+    const hasPaidMusicPlan = Boolean(
+      isAdmin ||
+        (userProfile &&
+          (userProfile.role === 'admin' ||
+            userProfile.plan === 'basic' ||
+            userProfile.plan === 'pro' ||
+            userProfile.plan === 'enterprise'))
+    );
+    if (!hasPaidMusicPlan) {
+      return (
+        <div className="max-w-2xl mx-auto px-4 py-14">
+          <div className="p-6 sm:p-8 rounded-2xl border border-violet-300/60 dark:border-violet-800/70 bg-white dark:bg-slate-900 shadow-lg space-y-5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="w-11 h-11 rounded-xl bg-violet-100 dark:bg-violet-950/60 text-violet-700 dark:text-violet-300 flex items-center justify-center shrink-0">
+                  <Lock className="w-5 h-5" />
+                </span>
+                <div>
+                  <span className="inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-violet-600 text-white mb-1">
+                    Paid Subscription Exclusive
+                  </span>
+                  <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+                    {tool.name}
+                  </h1>
+                </div>
+              </div>
+              <span className="text-xs font-mono px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                Current: {userProfile?.plan === 'free' ? 'Free Starter' : userProfile?.plan || 'Free'}
+              </span>
+            </div>
+
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              Public access to <strong>AI Music &amp; Beats Assistant</strong> is available exclusively on active paid subscription plans (<strong>M2M Basic, Pro, or Enterprise</strong>).
+            </p>
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-2 text-xs text-slate-700 dark:text-slate-200">
+              <p className="font-bold text-slate-900 dark:text-white">
+                Included With Any Paid Subscription Plan:
+              </p>
+              <ul className="space-y-1.5 list-disc list-inside">
+                <li>Unlimited all-genre beats &amp; multi-genre fusion beats — <strong>100% original &amp; copyright-free</strong></li>
+                <li>Custom AI Beat Prompt Composer (tell AI exact instruments, fusion genres, BPM &amp; vibe)</li>
+                <li>Pro AutoTuner &amp; AutoBeats Studio for Singers, Rappers &amp; Musicians</li>
+                <li>Full 18-channel DAW, DDJ Controller, AI Stem Splitter &amp; 10-minute commercial-safe WAV export</li>
+              </ul>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => onNavigate({ view: 'billing', preselectPlan: 'pro' })}
+                className="px-5 py-2.5 rounded-xl m2m-gradient-primary hover:opacity-95 text-white text-sm font-semibold shadow-sm"
+              >
+                Upgrade to Paid Plan (From ₹29 / ₹99)
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate({ view: 'home' })}
+                className="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                Back to Tools
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
   }
 
   const toolAccent =
@@ -1899,6 +1975,7 @@ export function ToolWorkspacePage({
             <WebBrowserWorkspace
               userLabel={userProfile?.displayName || firebaseUser?.displayName || userProfile?.email || firebaseUser?.email || 'Guest'}
               onOpenAuth={onOpenAuth}
+              onOpenBilling={() => onNavigate({ view: 'billing' })}
               onOpenTool={(targetToolId) =>
                 onNavigate({
                   view: 'tool',

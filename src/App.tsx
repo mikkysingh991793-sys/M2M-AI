@@ -49,6 +49,9 @@ const M2MStorePage = lazy(() =>
 const DeveloperConsolePage = lazy(() =>
   import('./pages/DeveloperConsolePage').then((m) => ({ default: m.DeveloperConsolePage }))
 );
+const M2MBrowserPortalPage = lazy(() =>
+  import('./pages/M2MBrowserPortalPage').then((m) => ({ default: m.M2MBrowserPortalPage }))
+);
 
 function RouteLoadingFallback() {
   return (
@@ -87,6 +90,9 @@ function M2MRouter() {
       }
       if (window.location.pathname.replace(/\/+$/, '') === '/architecture-studio') {
         return { view: 'tool', toolId: 'architecture' };
+      }
+      if (window.location.pathname.replace(/\/+$/, '') === '/m2m-browser') {
+        return { view: 'browser_portal' };
       }
       const requestedTool = (params.get('tool') || '').trim();
       if (requestedTool && AI_TOOLS.some((t) => t.id === requestedTool)) {
@@ -345,6 +351,14 @@ function M2MRouter() {
           <main className="flex-1">
             {route.view === 'home' && (
               <HomePage onNavigate={(r) => handleNavigate(r)} onOpenAuth={openAuth} />
+            )}
+            {route.view === 'browser_portal' && (
+              <Suspense fallback={<RouteLoadingFallback />}>
+                <M2MBrowserPortalPage
+                  onNavigate={(r) => handleNavigate(r)}
+                  onOpenAuth={openAuth}
+                />
+              </Suspense>
             )}
             {(route.view === 'privacy' ||
               route.view === 'terms' ||

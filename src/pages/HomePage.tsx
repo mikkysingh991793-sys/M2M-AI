@@ -311,6 +311,14 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
               <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-medium text-[#525E7A] dark:text-[#A4ADC2]">
                 <button
                   type="button"
+                  onClick={() => onNavigate({ view: 'browser_portal' })}
+                  className="inline-flex items-center gap-1.5 hover:text-[#101629] dark:hover:text-white transition-colors font-semibold text-[#2563EB] dark:text-[#16C7DF]"
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  <span>M2M Browser — Browse Beyond Limits.</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setShareOpen(true)}
                   className="inline-flex items-center gap-1.5 hover:text-[#101629] dark:hover:text-white transition-colors"
                 >

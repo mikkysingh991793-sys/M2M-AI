@@ -1437,6 +1437,77 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "title", "body", "severity", "active", "createdAt", "updatedAt"]
+    },
+    "BrowserWorkspace": {
+      "title": "BrowserWorkspace",
+      "description": "Cross-device synced M2M Browser workspace, tab group, and open tab metadata snapshot.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "color": { "type": "string", "enum": ["blue", "violet", "emerald", "amber", "rose", "slate"] },
+        "tabsJson": { "type": "string", "minLength": 2, "maxLength": 32000 },
+        "activeTabId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "name", "color", "tabsJson", "activeTabId", "createdAt", "updatedAt"]
+    },
+    "BrowserReadingNote": {
+      "title": "BrowserReadingNote",
+      "description": "User reading list item, webpage note, or client-side AES-GCM encrypted browser secret.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["reading_list", "page_note", "encrypted_vault"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "url": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "tagsCsv": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "contentPayload": { "type": "string", "minLength": 0, "maxLength": 16000 },
+        "isEncrypted": { "type": "boolean" },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "kind", "title", "url", "tagsCsv", "contentPayload", "isEncrypted", "isRead", "createdAt", "updatedAt"]
+    },
+    "BrowserPlatformConfig": {
+      "title": "BrowserPlatformConfig",
+      "description": "Admin-managed M2M Browser release metadata, blocked phishing/malware hosts, DoH endpoint, and compliance toggles.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "latestVersion": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "minSupportedVersion": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "blockedDomainsCsv": { "type": "string", "minLength": 0, "maxLength": 8000 },
+        "dohEndpoint": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "aiSidebarEnabled": { "type": "boolean" },
+        "crashReportingEnabled": { "type": "boolean" },
+        "gdprConsentRequired": { "type": "boolean" },
+        "maintenanceNotice": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "latestVersion", "minSupportedVersion", "blockedDomainsCsv", "dohEndpoint",
+        "aiSidebarEnabled", "crashReportingEnabled", "gdprConsentRequired", "maintenanceNotice", "updatedAt"
+      ]
+    },
+    "BrowserTelemetryLog": {
+      "title": "BrowserTelemetryLog",
+      "description": "Opt-in crash, security alert, or user feedback log for M2M Browser Administration.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["crash", "error", "security_alert", "feedback"] },
+        "platform": { "type": "string", "enum": ["web", "windows", "macos", "linux", "android", "ios"] },
+        "appVersion": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "summary": { "type": "string", "minLength": 2, "maxLength": 1200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "kind", "platform", "appVersion", "summary", "createdAt"]
     }
   },
   "firestore": {
@@ -1463,6 +1534,14 @@
     "/users/{userId}/browserPrefs/{prefId}": {
       "schema": { "$ref": "#/entities/BrowserPreferences" },
       "description": "User M2M Browser preferences document."
+    },
+    "/users/{userId}/browserWorkspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/BrowserWorkspace" },
+      "description": "Cross-device synced M2M Browser tab groups and workspace snapshots."
+    },
+    "/users/{userId}/browserReadingNotes/{itemId}": {
+      "schema": { "$ref": "#/entities/BrowserReadingNote" },
+      "description": "User reading list, webpage notes, and AES-GCM encrypted browser vault items."
     },
     "/users/{userId}/studioProjects/{projectId}": {
       "schema": { "$ref": "#/entities/StudioProject" },
@@ -1583,6 +1662,14 @@
     "/storeAnnouncements/{announcementId}": {
       "schema": { "$ref": "#/entities/StoreAnnouncementRecord" },
       "description": "Admin-managed announcements across Store and Developer Console."
+    },
+    "/browserConfig/{configId}": {
+      "schema": { "$ref": "#/entities/BrowserPlatformConfig" },
+      "description": "Public read / Admin-only write M2M Browser global release & safety configuration."
+    },
+    "/browserTelemetry/{logId}": {
+      "schema": { "$ref": "#/entities/BrowserTelemetryLog" },
+      "description": "Verified user opt-in crash/feedback telemetry readable & removable strictly by Admins."
     }
   }
 }

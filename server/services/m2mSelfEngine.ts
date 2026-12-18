@@ -370,126 +370,90 @@ draw();
 }
 
 function buildSelfMusicBeatBlock(prompt: string, options: Record<string, string>): string {
-  const lower = prompt.toLowerCase();
-  const isTrap = /\b(trap|drill|808|hip|rap)\b/.test(lower);
-  const isLofi = /\b(lofi|lo-fi|chill|ambient|study|relax)\b/.test(lower);
-  const isEdm = /\b(edm|house|techno|club|trance|dance)\b/.test(lower);
-  const isBollywood = /\b(bollywood|desi|tabla|dhol|hindi|bhangra|punjabi)\b/.test(lower);
+  const lower = `${prompt} ${options.style || ''}`.toLowerCase();
+  const isTrap = /\b(trap|drill|808|phonk|hip-?hop|rap)\b/.test(lower);
+  const isLofi = /\b(lofi|lo-fi|chill|ambient|study|relax|jazz|r&b)\b/.test(lower);
+  const isEdm = /\b(edm|house|techno|club|trance|dance|synthwave)\b/.test(lower);
+  const isDesi = /\b(bollywood|desi|tabla|dhol|hindi|bhangra|punjabi|sufi)\b/.test(lower);
+  const isAfro = /\b(afro|amapiano|reggaeton|latin|dembow)\b/.test(lower);
+  const isOrch = /\b(orchestr|symphon|cinematic|strings|brass|choir|violin|classical)\b/.test(lower);
 
-  const bpmMatch = prompt.match(/\b(\d{2,3})\s*bpm\b/i);
-  const parsedBpm = bpmMatch ? Math.max(60, Math.min(180, Number(bpmMatch[1]))) : null;
+  const bpmMatch = lower.match(/\b(6\d|7\d|8\d|9\d|1\d{2}|20\d)\s*bpm\b/i);
+  const parsedBpm = bpmMatch ? Math.max(60, Math.min(200, Number(bpmMatch[1]))) : null;
 
   const bpm =
     parsedBpm ||
-    (isTrap ? 140 : isLofi ? 84 : isEdm ? 126 : isBollywood ? 105 : 112);
+    Number(options.bpm) ||
+    (isTrap ? 138 : isLofi ? 84 : isEdm ? 128 : isDesi ? 104 : isAfro ? 110 : 114);
 
-  const kit = isTrap ? 'trap' : isLofi ? 'lofi' : isEdm ? 'edm' : isBollywood ? 'world' : 'pop';
-  const key = options.key || (isTrap ? 'F' : isLofi ? 'D' : isBollywood ? 'C#' : 'A');
-  const scale = isTrap || isLofi ? 'Minor' : isBollywood ? 'Harmonic Minor' : 'Minor';
+  const drumKit = isDesi || isAfro
+    ? 'Desi & Afro'
+    : isEdm
+      ? '909 Club'
+      : isLofi
+        ? 'Lo-Fi Crispy'
+        : '808 Trap';
+  const musicalKey = options.key || (isTrap ? 'F minor' : isLofi ? 'D minor' : isDesi ? 'C# minor' : 'A minor');
+
+  const kick = isEdm
+    ? [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]
+    : [1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0];
+  const snare = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, isTrap ? 1 : 0];
+  const clap = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1];
+  const hihat = isTrap || isEdm
+    ? [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+    : [1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 1];
+  const openhat = [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0];
+  const perc = isDesi || isAfro
+    ? [1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 1, 0]
+    : [0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+  const timpani = isOrch
+    ? [1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0]
+    : [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
   const beatSpec = {
-    title: prompt.trim().slice(0, 48) || 'M2M Self-Engine Studio Beat',
+    title: prompt.trim().slice(0, 48) || 'M2M Unlimited Fusion Beat',
     bpm,
-    swing: isLofi ? 0.18 : isTrap ? 0.08 : 0.04,
-    kit,
-    key,
-    scale,
-    durationSeconds: 32,
-    mastering: {
-      warmth: isLofi ? 0.65 : 0.4,
-      punch: isTrap || isEdm ? 0.78 : 0.55,
-      space: isLofi ? 0.55 : 0.35,
-      width: 0.5,
-      drive: isTrap ? 0.3 : 0.15,
-    },
-    tracks: {
-      kick: {
-        steps: isTrap
-          ? [1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0]
-          : isEdm
-            ? [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]
-            : [1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 0],
-        volume: 0.9,
-        muted: false,
-      },
-      snare: {
-        steps: [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1],
-        volume: 0.8,
-        muted: false,
-      },
-      hihat: {
-        steps: isTrap
-          ? [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
-          : [1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 1],
-        volume: 0.65,
-        muted: false,
-      },
-      perc: {
-        steps: isBollywood
-          ? [1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 1, 0]
-          : [0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0],
-        volume: 0.6,
-        muted: false,
-      },
-      bass: {
-        steps: [1, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0],
-        notes: [0, 0, 0, 3, 0, 0, 5, 0, 0, 0, 0, 0, 7, 0, 5, 0],
-        volume: 0.82,
-        muted: false,
-      },
-      chords: {
-        steps: [1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0],
-        notes: [0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0],
-        volume: 0.68,
-        muted: false,
-      },
-      lead: {
-        steps: [1, 0, 1, 0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1],
-        notes: [7, 0, 9, 0, 0, 12, 0, 0, 10, 0, 7, 0, 5, 0, 0, 3],
-        volume: 0.72,
-        muted: false,
-      },
-      arp: {
-        steps: [1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0],
-        notes: [0, 4, 7, 11, 0, 4, 7, 12, 3, 7, 10, 14, 5, 9, 12, 16],
-        volume: 0.52,
-        muted: false,
-      },
-      piano: {
-        steps: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0],
-        notes: [0, 0, 0, 0, 4, 0, 0, 0, 7, 0, 0, 0, 5, 0, 3, 0],
-        volume: 0.62,
-        muted: false,
-      },
-      strings: {
-        steps: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-        notes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-        volume: 0.45,
-        muted: isTrap,
-      },
-      fx: {
-        steps: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0],
-        volume: 0.45,
-        muted: false,
-      },
-    },
+    musicalKey,
+    style: options.style || 'Custom Zero-Copyright Fusion Beat',
+    steps: 16,
+    swing: isLofi ? 18 : isTrap ? 8 : 5,
+    targetMinutes: 4,
+    drumKit,
+    drums: { kick, snare, clap, hihat, openhat, perc, timpani },
+    bass: [41, 0, 0, 41, 0, 0, 44, 0, 41, 0, 0, 0, 48, 0, 46, 0],
+    chords: [
+      { step: 0, notes: [65, 68, 72], durationSteps: 4, label: 'i' },
+      { step: 4, notes: [61, 65, 68], durationSteps: 4, label: 'VI' },
+      { step: 8, notes: [68, 72, 75], durationSteps: 4, label: 'III' },
+      { step: 12, notes: [63, 67, 70], durationSteps: 4, label: 'VII' },
+    ],
+    lead: [77, 0, 75, 0, 72, 0, 75, 77, 80, 0, 79, 0, 75, 0, 72, 0],
+    arp: isEdm || isTrap ? [65, 68, 72, 77, 61, 65, 68, 73, 68, 72, 75, 80, 63, 67, 70, 75] : new Array(16).fill(0),
+    strings: isOrch ? [65, 0, 0, 0, 61, 0, 0, 0, 68, 0, 0, 0, 63, 0, 0, 0] : [65, 0, 0, 0, 0, 0, 0, 0, 68, 0, 0, 0, 0, 0, 0, 0],
+    brass: isOrch ? [53, 0, 0, 0, 0, 0, 0, 0, 56, 0, 0, 0, 55, 0, 0, 0] : new Array(16).fill(0),
+    piano: [65, 72, 68, 72, 61, 68, 65, 68, 68, 75, 72, 75, 63, 70, 67, 70],
+    guitar: isLofi || isAfro ? [65, 0, 72, 0, 61, 0, 68, 0, 68, 0, 75, 0, 63, 0, 70, 0] : new Array(16).fill(0),
+    choir: isOrch ? [65, 0, 0, 0, 0, 0, 0, 0, 68, 0, 0, 0, 0, 0, 0, 0] : new Array(16).fill(0),
+    fx: { cutoffHz: 6200, reverbMix: 0.28, delayMix: 0.2, punch: 0.38 },
+    mastering: { eqLowDb: 1.4, eqMidDb: 0, eqHighDb: 1.4, drive: 0.16, stereoWidth: 0.72, compThreshold: -14, limiterCeiling: -0.8 },
     arrangement: [
-      { name: 'Intro', bars: 2, activeTracks: ['chords', 'piano', 'hihat', 'fx'] },
-      { name: 'Main Groove', bars: 4, activeTracks: ['kick', 'snare', 'hihat', 'bass', 'chords', 'lead'] },
-      { name: 'Peak Drop', bars: 4, activeTracks: ['kick', 'snare', 'hihat', 'perc', 'bass', 'chords', 'lead', 'arp'] },
+      { name: 'Intro', bars: 4, intensity: 0.55, activeTracks: ['piano', 'strings', 'hihat', 'perc'] },
+      { name: 'Main Groove', bars: 8, intensity: 0.85, activeTracks: ['kick', 'snare', 'hihat', 'perc', 'bass', 'chords', 'piano', 'lead'] },
+      { name: 'Fusion Peak Drop', bars: 8, intensity: 1.0, activeTracks: ['kick', 'snare', 'clap', 'hihat', 'openhat', 'perc', 'timpani', 'bass', 'chords', 'lead', 'arp', 'strings', 'brass', 'guitar', 'choir'] },
     ],
   };
 
-  return `### M2M Self-Engine Studio Beat (${beatSpec.title})
+  return `### M2M 100% Original Zero-Copyright Beat (${beatSpec.title})
 
-- **Tempo:** ${bpm} BPM · **Key:** ${key} ${scale} · **Kit:** ${kit.toUpperCase()}
-- **Engine:** M2M Built-In 14-Track DAW & WebAudio Synthesizer
+- **Tempo:** ${bpm} BPM · **Key:** ${musicalKey} · **Kit:** ${drumKit}
+- **License:** 100% Original Procedural Synthesis · Zero Copyright Claims · Unlimited Commercial Use
 
 \`\`\`m2m-beat
 ${JSON.stringify(beatSpec, null, 2)}
 \`\`\`
 
-Click **Load Beat in Studio** or **Export WAV** inside Music Studio to play and customize every instrument live.`;
+Loaded into your 18-channel DAW — customize any track or export unlimited mastered WAV files.`;
 }
 
 function buildBasicSelfTranslation(prompt: string, sourceLang: string, targetLang: string): string {
