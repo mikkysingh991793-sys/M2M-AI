@@ -615,6 +615,281 @@ service cloud.firestore {
       && data.createdAt is timestamp;
     }
 
+    function isValidStoreDeveloperProfile(data, uid) {
+      return data.keys().hasAll([
+        'uid', 'developerId', 'studioName', 'contactEmail', 'countryCode',
+        'registrationPaid', 'status', 'totalApps', 'totalGames', 'totalDownloads', 'activeUsers',
+        'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'developerId', 'studioName', 'contactEmail', 'countryCode',
+        'websiteUrl', 'bio', 'registrationPaid', 'registrationPaymentId', 'registrationReceiptNo',
+        'status', 'totalApps', 'totalGames', 'totalDownloads', 'activeUsers',
+        'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.uid)
+      && data.uid == uid
+      && data.developerId is string && data.developerId.size() >= 6 && data.developerId.size() <= 32 && data.developerId.matches('^M2MDEV-[A-Z0-9]+$')
+      && data.studioName is string && data.studioName.size() >= 2 && data.studioName.size() <= 120
+      && data.contactEmail is string && data.contactEmail.size() >= 3 && data.contactEmail.size() <= 200
+      && data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 10
+      && (!('websiteUrl' in data) || (data.websiteUrl is string && data.websiteUrl.size() <= 300))
+      && (!('bio' in data) || (data.bio is string && data.bio.size() <= 600))
+      && data.registrationPaid is bool
+      && (!('registrationPaymentId' in data) || (data.registrationPaymentId is string && data.registrationPaymentId.size() <= 128))
+      && (!('registrationReceiptNo' in data) || (data.registrationReceiptNo is string && data.registrationReceiptNo.size() <= 64))
+      && data.status in ['pending', 'verified', 'suspended']
+      && data.totalApps is int && data.totalApps >= 0 && data.totalApps <= 10000
+      && data.totalGames is int && data.totalGames >= 0 && data.totalGames <= 10000
+      && data.totalDownloads is int && data.totalDownloads >= 0 && data.totalDownloads <= 1000000000
+      && data.activeUsers is int && data.activeUsers >= 0 && data.activeUsers <= 1000000000
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidDeveloperPayment(data, paymentId) {
+      return data.keys().hasAll([
+        'id', 'uid', 'developerId', 'email', 'countryCode', 'currency', 'amount',
+        'paymentMethod', 'paymentReference', 'receiptNumber', 'status', 'verifiedByServer',
+        'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'uid', 'developerId', 'email', 'countryCode', 'currency', 'amount',
+        'paymentMethod', 'paymentReference', 'receiptNumber', 'status', 'verifiedByServer',
+        'notes', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id)
+      && data.id == paymentId
+      && isValidId(data.uid)
+      && data.developerId is string && data.developerId.size() >= 6 && data.developerId.size() <= 32
+      && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+      && data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 10
+      && data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 5
+      && data.amount is number && data.amount > 0 && data.amount <= 500000
+      && data.paymentMethod is string && data.paymentMethod.size() >= 2 && data.paymentMethod.size() <= 40
+      && data.paymentReference is string && data.paymentReference.size() >= 3 && data.paymentReference.size() <= 120
+      && data.receiptNumber is string && data.receiptNumber.size() >= 5 && data.receiptNumber.size() <= 64
+      && data.status in ['pending', 'payment_submitted', 'verified', 'rejected']
+      && data.verifiedByServer is bool
+      && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreApplication(data, appId) {
+      return data.keys().hasAll([
+        'id', 'kind', 'slug', 'title', 'tagline', 'description', 'category',
+        'developerId', 'developerUid', 'developerName', 'version', 'ageRating',
+        'platformsCsv', 'productClass', 'iconUrl', 'status', 'isFeatured',
+        'downloadsCount', 'ratingAvg', 'ratingCount', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'kind', 'slug', 'title', 'tagline', 'description', 'category',
+        'developerId', 'developerUid', 'developerName', 'version', 'ageRating',
+        'platformsCsv', 'productClass', 'iconUrl', 'screenshotsCsv', 'packageUrl',
+        'playStoreUrl', 'appStoreUrl', 'packageFormatLabel', 'packageSizeBytes',
+        'packageSha256', 'status', 'isFeatured', 'isTrending', 'downloadsCount',
+        'ratingAvg', 'ratingCount', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id)
+      && data.id == appId
+      && data.kind in ['app', 'game']
+      && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 128
+      && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+      && data.tagline is string && data.tagline.size() >= 2 && data.tagline.size() <= 200
+      && data.description is string && data.description.size() >= 10 && data.description.size() <= 4000
+      && data.category is string && data.category.size() >= 2 && data.category.size() <= 60
+      && data.developerId is string && data.developerId.size() >= 4 && data.developerId.size() <= 32
+      && isValidId(data.developerUid)
+      && data.developerName is string && data.developerName.size() >= 1 && data.developerName.size() <= 120
+      && data.version is string && data.version.size() >= 1 && data.version.size() <= 40
+      && data.ageRating in ['3+', '7+', '12+', '16+', '18+']
+      && data.platformsCsv is string && data.platformsCsv.size() >= 1 && data.platformsCsv.size() <= 200
+      && data.productClass in ['android', 'ios', 'web', 'pc', 'game']
+      && data.iconUrl is string && data.iconUrl.size() <= 500
+      && (!('screenshotsCsv' in data) || (data.screenshotsCsv is string && data.screenshotsCsv.size() <= 2000))
+      && (!('packageUrl' in data) || (data.packageUrl is string && data.packageUrl.size() <= 500))
+      && (!('playStoreUrl' in data) || (data.playStoreUrl is string && data.playStoreUrl.size() <= 500))
+      && (!('appStoreUrl' in data) || (data.appStoreUrl is string && data.appStoreUrl.size() <= 500))
+      && (!('packageFormatLabel' in data) || (data.packageFormatLabel is string && data.packageFormatLabel.size() <= 80))
+      && (!('packageSizeBytes' in data) || (data.packageSizeBytes is int && data.packageSizeBytes >= 0 && data.packageSizeBytes <= 262144000))
+      && (!('packageSha256' in data) || (data.packageSha256 is string && data.packageSha256.size() <= 128))
+      && data.status in ['approved', 'suspended', 'removed']
+      && data.isFeatured is bool
+      && (!('isTrending' in data) || data.isTrending is bool)
+      && data.downloadsCount is int && data.downloadsCount >= 0 && data.downloadsCount <= 1000000000
+      && data.ratingAvg is number && data.ratingAvg >= 0 && data.ratingAvg <= 5
+      && data.ratingCount is int && data.ratingCount >= 0 && data.ratingCount <= 1000000000
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreSubmission(data, submissionId) {
+      return data.keys().hasAll([
+        'id', 'kind', 'submissionType', 'developerId', 'developerUid', 'developerName',
+        'productClass', 'title', 'tagline', 'description', 'category', 'version',
+        'ageRating', 'platformsCsv', 'iconUrl', 'packageFileName', 'packageSizeBytes',
+        'scanStatus', 'scanSummary', 'ipOwnershipDeclared', 'noRealMoneyDeclared',
+        'status', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'kind', 'submissionType', 'targetListingId', 'developerId', 'developerUid', 'developerName',
+        'productClass', 'title', 'tagline', 'description', 'category', 'version', 'changelog',
+        'ageRating', 'platformsCsv', 'compatibilityNote', 'iconUrl', 'screenshotsCsv',
+        'packageUrl', 'packageFileName', 'packageSizeBytes', 'packageSha256',
+        'scanStatus', 'scanSummary', 'ipOwnershipDeclared', 'noRealMoneyDeclared',
+        'status', 'reviewerNotes', 'publishedListingId', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id)
+      && data.id == submissionId
+      && data.kind in ['app', 'game']
+      && data.submissionType in ['new', 'update']
+      && (!('targetListingId' in data) || (data.targetListingId is string && data.targetListingId.size() <= 128))
+      && data.developerId is string && data.developerId.size() >= 4 && data.developerId.size() <= 32
+      && isValidId(data.developerUid)
+      && data.developerName is string && data.developerName.size() >= 1 && data.developerName.size() <= 120
+      && data.productClass in ['android', 'ios', 'web', 'pc', 'game']
+      && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+      && data.tagline is string && data.tagline.size() >= 2 && data.tagline.size() <= 200
+      && data.description is string && data.description.size() >= 10 && data.description.size() <= 4000
+      && data.category is string && data.category.size() >= 2 && data.category.size() <= 60
+      && data.version is string && data.version.size() >= 1 && data.version.size() <= 40
+      && (!('changelog' in data) || (data.changelog is string && data.changelog.size() <= 1000))
+      && data.ageRating in ['3+', '7+', '12+', '16+', '18+']
+      && data.platformsCsv is string && data.platformsCsv.size() >= 1 && data.platformsCsv.size() <= 200
+      && (!('compatibilityNote' in data) || (data.compatibilityNote is string && data.compatibilityNote.size() <= 300))
+      && data.iconUrl is string && data.iconUrl.size() <= 500
+      && (!('screenshotsCsv' in data) || (data.screenshotsCsv is string && data.screenshotsCsv.size() <= 2000))
+      && (!('packageUrl' in data) || (data.packageUrl is string && data.packageUrl.size() <= 500))
+      && data.packageFileName is string && data.packageFileName.size() >= 1 && data.packageFileName.size() <= 180
+      && data.packageSizeBytes is int && data.packageSizeBytes >= 0 && data.packageSizeBytes <= 262144000
+      && (!('packageSha256' in data) || (data.packageSha256 is string && data.packageSha256.size() <= 128))
+      && data.scanStatus in ['pending', 'passed', 'flagged']
+      && data.scanSummary is string && data.scanSummary.size() <= 1000
+      && data.ipOwnershipDeclared == true
+      && data.noRealMoneyDeclared == true
+      && data.status in ['pending_review', 'approved', 'rejected', 'changes_requested']
+      && (!('reviewerNotes' in data) || (data.reviewerNotes is string && data.reviewerNotes.size() <= 1000))
+      && (!('publishedListingId' in data) || (data.publishedListingId is string && data.publishedListingId.size() <= 128))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreVersion(data, versionId) {
+      return data.keys().hasAll([
+        'id', 'listingId', 'developerUid', 'version', 'changelog',
+        'packageFileName', 'packageSizeBytes', 'scanStatus', 'status',
+        'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'listingId', 'developerUid', 'version', 'changelog',
+        'packageFileName', 'packageSizeBytes', 'packageSha256', 'packageUrl',
+        'scanStatus', 'status', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id)
+      && data.id == versionId
+      && isValidId(data.listingId)
+      && isValidId(data.developerUid)
+      && data.version is string && data.version.size() >= 1 && data.version.size() <= 40
+      && data.changelog is string && data.changelog.size() >= 2 && data.changelog.size() <= 1500
+      && data.packageFileName is string && data.packageFileName.size() >= 1 && data.packageFileName.size() <= 180
+      && data.packageSizeBytes is int && data.packageSizeBytes >= 0 && data.packageSizeBytes <= 262144000
+      && (!('packageSha256' in data) || (data.packageSha256 is string && data.packageSha256.size() <= 128))
+      && (!('packageUrl' in data) || (data.packageUrl is string && data.packageUrl.size() <= 500))
+      && data.scanStatus in ['pending', 'passed', 'flagged']
+      && data.status in ['pending_review', 'approved', 'rejected']
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreReview(data, reviewId) {
+      return data.keys().hasAll([
+        'id', 'listingId', 'userId', 'displayName', 'rating', 'comment', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'listingId', 'userId', 'displayName', 'rating', 'comment', 'version', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id)
+      && data.id == reviewId
+      && data.listingId is string && data.listingId.size() >= 1 && data.listingId.size() <= 128
+      && isValidId(data.userId)
+      && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+      && data.rating is int && data.rating >= 1 && data.rating <= 5
+      && data.comment is string && data.comment.size() >= 3 && data.comment.size() <= 1200
+      && (!('version' in data) || (data.version is string && data.version.size() <= 40))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreReport(data, reportId) {
+      return data.keys().hasAll([
+        'id', 'listingId', 'listingTitle', 'kind', 'reporterUid', 'reporterEmail',
+        'reason', 'details', 'status', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'listingId', 'listingTitle', 'kind', 'reporterUid', 'reporterEmail',
+        'reason', 'details', 'status', 'resolutionNotes', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id)
+      && data.id == reportId
+      && data.listingId is string && data.listingId.size() >= 1 && data.listingId.size() <= 128
+      && data.listingTitle is string && data.listingTitle.size() >= 1 && data.listingTitle.size() <= 140
+      && data.kind in ['app', 'game']
+      && isValidId(data.reporterUid)
+      && data.reporterEmail is string && data.reporterEmail.size() >= 3 && data.reporterEmail.size() <= 200
+      && data.reason in ['copyright_ip', 'malware_security', 'inappropriate_content', 'gambling_violation', 'broken_package', 'other']
+      && data.details is string && data.details.size() >= 10 && data.details.size() <= 4000
+      && data.status in ['open', 'investigating', 'resolved', 'takedown_executed', 'dismissed']
+      && (!('resolutionNotes' in data) || (data.resolutionNotes is string && data.resolutionNotes.size() <= 1000))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreDownload(data, downloadId) {
+      return data.keys().hasAll(['id', 'listingId', 'kind', 'platform', 'userId', 'createdAt'])
+      && data.keys().hasOnly(['id', 'listingId', 'kind', 'platform', 'userId', 'createdAt'])
+      && isValidId(data.id)
+      && data.id == downloadId
+      && data.listingId is string && data.listingId.size() >= 1 && data.listingId.size() <= 128
+      && data.kind in ['app', 'game']
+      && data.platform is string && data.platform.size() >= 1 && data.platform.size() <= 32
+      && isValidId(data.userId)
+      && data.createdAt is timestamp;
+    }
+
+    function isValidStoreSupportTicket(data, ticketId) {
+      return data.keys().hasAll([
+        'id', 'uid', 'email', 'subject', 'category', 'message', 'status', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'uid', 'email', 'subject', 'category', 'message', 'status', 'adminReply', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id)
+      && data.id == ticketId
+      && isValidId(data.uid)
+      && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+      && data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 180
+      && data.category in ['payment_verification', 'submission_review', 'copyright_appeal', 'technical', 'general']
+      && data.message is string && data.message.size() >= 10 && data.message.size() <= 4000
+      && data.status in ['open', 'in_progress', 'resolved']
+      && (!('adminReply' in data) || (data.adminReply is string && data.adminReply.size() <= 2000))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreAnnouncement(data, announcementId) {
+      return data.keys().hasAll(['id', 'title', 'body', 'severity', 'active', 'createdAt', 'updatedAt'])
+      && data.keys().hasOnly(['id', 'title', 'body', 'severity', 'active', 'createdAt', 'updatedAt'])
+      && isValidId(data.id)
+      && data.id == announcementId
+      && data.title is string && data.title.size() >= 3 && data.title.size() <= 160
+      && data.body is string && data.body.size() >= 5 && data.body.size() <= 1200
+      && data.severity in ['info', 'release', 'policy']
+      && data.active is bool
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // Boot connectivity check doc
@@ -1239,5 +1514,320 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update, delete: if false;
     }
+
+    // --- M2M Developer Console + App Store + Games Store Collections ---
+
+    // Extended Developer Console Profiles (PII isolated to owner or admin)
+    match /developerProfiles/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid);
+      allow create: if isValidId(uid)
+        && isOwner(uid)
+        && isValidStoreDeveloperProfile(incoming(), uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (incoming().status == 'pending'
+            && incoming().registrationPaid == false
+            && incoming().totalApps == 0
+            && incoming().totalGames == 0
+            && incoming().totalDownloads == 0
+            && incoming().activeUsers == 0)
+        );
+      allow update: if isValidId(uid)
+        && isVerifiedUser()
+        && isValidStoreDeveloperProfile(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().developerId == existing().developerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'studioName', 'contactEmail', 'countryCode', 'websiteUrl', 'bio',
+            'registrationPaid', 'registrationPaymentId', 'registrationReceiptNo',
+            'status', 'totalApps', 'totalGames', 'totalDownloads', 'activeUsers', 'updatedAt'
+          ])) ||
+          (isOwner(uid)
+            && incoming().status == existing().status
+            && incoming().registrationPaid == existing().registrationPaid
+            && incoming().totalApps == existing().totalApps
+            && incoming().totalGames == existing().totalGames
+            && incoming().totalDownloads == existing().totalDownloads
+            && incoming().activeUsers == existing().activeUsers
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'studioName', 'contactEmail', 'countryCode', 'websiteUrl', 'bio', 'updatedAt'
+            ]))
+        );
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // One-Time Developer Registration Payments (₹49 INR / $0.99 USD)
+    match /developerPayments/{paymentId} {
+      allow get: if isValidId(paymentId) && (isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid);
+      allow create: if isValidId(paymentId)
+        && isVerifiedUser()
+        && isValidDeveloperPayment(incoming(), paymentId)
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (incoming().status in ['pending', 'payment_submitted'] && incoming().verifiedByServer == false)
+        );
+      allow update: if isValidId(paymentId)
+        && isAdmin()
+        && isValidDeveloperPayment(incoming(), paymentId)
+        && incoming().id == existing().id
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(paymentId) && isAdmin();
+    }
+
+    // Public M2M App Store & Games Store Approved Applications
+    match /applications/{appId} {
+      allow get: if isValidId(appId) && (
+        existing().status == 'approved' ||
+        isAdmin() ||
+        (isVerifiedUser() && existing().developerUid == request.auth.uid)
+      );
+      allow list: if isAdmin()
+        || existing().status == 'approved'
+        || (isVerifiedUser() && existing().developerUid == request.auth.uid);
+      allow create: if isValidId(appId)
+        && isAdmin()
+        && isValidStoreApplication(incoming(), appId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(appId)
+        && isAdmin()
+        && isValidStoreApplication(incoming(), appId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(appId) && isAdmin();
+    }
+
+    // Unified App & Game Submissions (Requires Verified Paid Developer Profile; Admin Approval Required)
+    match /submissions/{submissionId} {
+      allow get: if isValidId(submissionId) && (
+        isAdmin() || (isVerifiedUser() && existing().developerUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isVerifiedUser() && existing().developerUid == request.auth.uid);
+      allow create: if isValidId(submissionId)
+        && isVerifiedUser()
+        && isValidStoreSubmission(incoming(), submissionId)
+        && incoming().developerUid == request.auth.uid
+        && incoming().status == 'pending_review'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/developerProfiles/$(request.auth.uid))
+        && get(/databases/$(database)/documents/developerProfiles/$(request.auth.uid)).data.status == 'verified'
+        && get(/databases/$(database)/documents/developerProfiles/$(request.auth.uid)).data.registrationPaid == true;
+      allow update: if isValidId(submissionId)
+        && isAdmin()
+        && isValidStoreSubmission(incoming(), submissionId)
+        && incoming().id == existing().id
+        && incoming().developerUid == existing().developerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(submissionId) && isAdmin();
+    }
+
+    // App Version & Update History
+    match /appVersions/{versionId} {
+      allow get: if isValidId(versionId) && (
+        existing().status == 'approved' ||
+        isAdmin() ||
+        (isVerifiedUser() && existing().developerUid == request.auth.uid)
+      );
+      allow list: if existing().status == 'approved'
+        || isAdmin()
+        || (isVerifiedUser() && existing().developerUid == request.auth.uid);
+      allow create: if isValidId(versionId)
+        && isVerifiedUser()
+        && isValidStoreVersion(incoming(), versionId)
+        && incoming().developerUid == request.auth.uid
+        && incoming().status == 'pending_review'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/developerProfiles/$(request.auth.uid))
+        && get(/databases/$(database)/documents/developerProfiles/$(request.auth.uid)).data.status == 'verified';
+      allow update: if isValidId(versionId)
+        && isAdmin()
+        && isValidStoreVersion(incoming(), versionId)
+        && incoming().id == existing().id
+        && incoming().developerUid == existing().developerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(versionId) && isAdmin();
+    }
+
+    // Game Version & Update History
+    match /gameVersions/{versionId} {
+      allow get: if isValidId(versionId) && (
+        existing().status == 'approved' ||
+        isAdmin() ||
+        (isVerifiedUser() && existing().developerUid == request.auth.uid)
+      );
+      allow list: if existing().status == 'approved'
+        || isAdmin()
+        || (isVerifiedUser() && existing().developerUid == request.auth.uid);
+      allow create: if isValidId(versionId)
+        && isVerifiedUser()
+        && isValidStoreVersion(incoming(), versionId)
+        && incoming().developerUid == request.auth.uid
+        && incoming().status == 'pending_review'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/developerProfiles/$(request.auth.uid))
+        && get(/databases/$(database)/documents/developerProfiles/$(request.auth.uid)).data.status == 'verified';
+      allow update: if isValidId(versionId)
+        && isAdmin()
+        && isValidStoreVersion(incoming(), versionId)
+        && incoming().id == existing().id
+        && incoming().developerUid == existing().developerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(versionId) && isAdmin();
+    }
+
+    // Public App Reviews (zero PII)
+    match /appReviews/{reviewId} {
+      allow get: if isValidId(reviewId);
+      allow list: if true;
+      allow create: if isValidId(reviewId)
+        && isVerifiedUser()
+        && isValidStoreReview(incoming(), reviewId)
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(reviewId)
+        && isVerifiedUser()
+        && isValidStoreReview(incoming(), reviewId)
+        && incoming().id == existing().id
+        && incoming().listingId == existing().listingId
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'comment', 'version', 'updatedAt']))
+        );
+      allow delete: if isValidId(reviewId) && (isAdmin() || (isVerifiedUser() && existing().userId == request.auth.uid));
+    }
+
+    // Public Game Reviews (zero PII)
+    match /gameReviews/{reviewId} {
+      allow get: if isValidId(reviewId);
+      allow list: if true;
+      allow create: if isValidId(reviewId)
+        && isVerifiedUser()
+        && isValidStoreReview(incoming(), reviewId)
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(reviewId)
+        && isVerifiedUser()
+        && isValidStoreReview(incoming(), reviewId)
+        && incoming().id == existing().id
+        && incoming().listingId == existing().listingId
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'comment', 'version', 'updatedAt']))
+        );
+      allow delete: if isValidId(reviewId) && (isAdmin() || (isVerifiedUser() && existing().userId == request.auth.uid));
+    }
+
+    // Store Abuse / Copyright / Malware Reports
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && (isAdmin() || (isVerifiedUser() && existing().reporterUid == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && existing().reporterUid == request.auth.uid);
+      allow create: if isValidId(reportId)
+        && isVerifiedUser()
+        && isValidStoreReport(incoming(), reportId)
+        && incoming().reporterUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(reportId)
+        && isAdmin()
+        && isValidStoreReport(incoming(), reportId)
+        && incoming().id == existing().id
+        && incoming().reporterUid == existing().reporterUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolutionNotes', 'updatedAt']);
+      allow delete: if isValidId(reportId) && isAdmin();
+    }
+
+    // App & Game Download Records
+    match /downloads/{downloadId} {
+      allow get: if isValidId(downloadId) && (isAdmin() || (isVerifiedUser() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && existing().userId == request.auth.uid);
+      allow create: if isValidId(downloadId)
+        && isVerifiedUser()
+        && isValidStoreDownload(incoming(), downloadId)
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(downloadId) && isAdmin();
+    }
+
+    // Immutable Store & Developer Admin Audit Logs
+    match /auditLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(logId)
+        && isAdmin()
+        && isValidGamesAuditLog(incoming(), logId)
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // Developer & Store Support Tickets
+    match /supportTickets/{ticketId} {
+      allow get: if isValidId(ticketId) && (isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid);
+      allow create: if isValidId(ticketId)
+        && isVerifiedUser()
+        && isValidStoreSupportTicket(incoming(), ticketId)
+        && incoming().uid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(ticketId)
+        && isAdmin()
+        && isValidStoreSupportTicket(incoming(), ticketId)
+        && incoming().id == existing().id
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply', 'updatedAt']);
+      allow delete: if isValidId(ticketId) && isAdmin();
+    }
+
+    // Public Store & Developer Console Announcements
+    match /storeAnnouncements/{announcementId} {
+      allow get: if isValidId(announcementId) && (existing().active == true || isAdmin());
+      allow list: if existing().active == true || isAdmin();
+      allow create: if isValidId(announcementId)
+        && isAdmin()
+        && isValidStoreAnnouncement(incoming(), announcementId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(announcementId)
+        && isAdmin()
+        && isValidStoreAnnouncement(incoming(), announcementId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(announcementId) && isAdmin();
+    }
   }
 }
+

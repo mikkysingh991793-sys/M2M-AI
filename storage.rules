@@ -45,5 +45,38 @@ service firebase.storage {
         );
       allow delete: if isAdmin() || (isSignedIn() && request.auth.uid == developerUid);
     }
+
+    // Approved M2M App Store assets & binaries (Admin-promoted only)
+    match /apps/approved/{appId}/{fileName} {
+      allow read: if true;
+      allow write: if isAdmin() && request.resource.size <= 150 * 1024 * 1024;
+    }
+
+    // Developer App Store quarantined uploads (icons, screenshots, APK/AAB/ZIP/PC packages)
+    match /apps/submissions/{developerUid}/{submissionId}/media/{fileName} {
+      allow read: if isAdmin() || (isSignedIn() && request.auth.uid == developerUid);
+      allow create, update: if isSignedIn()
+        && request.auth.uid == developerUid
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(png|jpeg|webp)');
+      allow delete: if isAdmin() || (isSignedIn() && request.auth.uid == developerUid);
+    }
+
+    match /apps/submissions/{developerUid}/{submissionId}/packages/{fileName} {
+      allow read: if isAdmin() || (isSignedIn() && request.auth.uid == developerUid);
+      allow create, update: if isSignedIn()
+        && request.auth.uid == developerUid
+        && request.resource.size <= 150 * 1024 * 1024
+        && (
+          request.resource.contentType == 'application/vnd.android.package-archive' ||
+          request.resource.contentType == 'application/zip' ||
+          request.resource.contentType == 'application/x-zip-compressed' ||
+          request.resource.contentType == 'application/octet-stream' ||
+          request.resource.contentType == 'text/html' ||
+          request.resource.contentType == 'application/json'
+        );
+      allow delete: if isAdmin() || (isSignedIn() && request.auth.uid == developerUid);
+    }
   }
 }
+

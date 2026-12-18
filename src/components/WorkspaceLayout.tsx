@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ChevronRight,
+  Code2,
   CreditCard,
   Gamepad2,
   Globe,
@@ -20,6 +21,7 @@ import {
   Smartphone,
   Sparkles,
   Star,
+  Store,
   Sun,
   User,
   X,
@@ -366,6 +368,21 @@ export function WorkspaceLayout({
               type="button"
               onClick={() => {
                 setSidebarOpen(false);
+                onNavigate({ view: 'store', initialTab: 'apps' });
+              }}
+              className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium transition-colors ${
+                currentRoute.view === 'store'
+                  ? 'bg-[#8055F7]/12 dark:bg-[#8055F7]/20 text-[#6A3EE8] dark:text-white font-semibold'
+                  : 'text-[#525E7A] dark:text-[#A4ADC2] hover:text-[#101629] dark:hover:text-white hover:bg-[#E8ECF5]/70 dark:hover:bg-[#202B42]/70'
+              }`}
+            >
+              <Store className="w-4 h-4 shrink-0 text-[#8055F7] dark:text-[#16C7DF]" />
+              <span className="truncate">M2M App &amp; Games Store</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSidebarOpen(false);
                 onNavigate({ view: 'games' });
               }}
               className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium transition-colors ${
@@ -376,6 +393,21 @@ export function WorkspaceLayout({
             >
               <Gamepad2 className="w-4 h-4 shrink-0 text-[#16C7DF]" />
               <span className="truncate">M2M Games Hub</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSidebarOpen(false);
+                onNavigate({ view: 'developer' });
+              }}
+              className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium transition-colors ${
+                currentRoute.view === 'developer'
+                  ? 'bg-[#8055F7]/12 dark:bg-[#8055F7]/20 text-[#6A3EE8] dark:text-white font-semibold'
+                  : 'text-[#525E7A] dark:text-[#A4ADC2] hover:text-[#101629] dark:hover:text-white hover:bg-[#E8ECF5]/70 dark:hover:bg-[#202B42]/70'
+              }`}
+            >
+              <Code2 className="w-4 h-4 shrink-0 text-emerald-500" />
+              <span className="truncate">Developer Console</span>
             </button>
             <button
               type="button"

@@ -1183,6 +1183,260 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "actorUid", "actorEmail", "action", "targetType", "targetId", "summary", "createdAt"]
+    },
+    "StoreDeveloperProfile": {
+      "title": "StoreDeveloperProfile",
+      "description": "M2M Developer Console account with deterministic Developer ID and one-time registration payment flag.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "developerId": { "type": "string", "minLength": 6, "maxLength": 32, "pattern": "^M2MDEV-[A-Z0-9]+$" },
+        "studioName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "contactEmail": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "countryCode": { "type": "string", "minLength": 2, "maxLength": 10 },
+        "websiteUrl": { "type": "string", "maxLength": 300 },
+        "bio": { "type": "string", "maxLength": 600 },
+        "registrationPaid": { "type": "boolean" },
+        "registrationPaymentId": { "type": "string", "maxLength": 128 },
+        "registrationReceiptNo": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["pending", "verified", "suspended"] },
+        "totalApps": { "type": "integer" },
+        "totalGames": { "type": "integer" },
+        "totalDownloads": { "type": "integer" },
+        "activeUsers": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "developerId", "studioName", "contactEmail", "countryCode",
+        "registrationPaid", "status", "totalApps", "totalGames", "totalDownloads", "activeUsers",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "DeveloperPaymentRecord": {
+      "title": "DeveloperPaymentRecord",
+      "description": "One-time developer registration payment transaction and verification receipt.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "developerId": { "type": "string", "minLength": 6, "maxLength": 32 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "countryCode": { "type": "string", "minLength": 2, "maxLength": 10 },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 5 },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 40 },
+        "paymentReference": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "receiptNumber": { "type": "string", "minLength": 5, "maxLength": 64 },
+        "status": { "type": "string", "enum": ["pending", "payment_submitted", "verified", "rejected"] },
+        "verifiedByServer": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "uid", "developerId", "email", "countryCode", "currency", "amount",
+        "paymentMethod", "paymentReference", "receiptNumber", "status", "verifiedByServer",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "StoreApplicationRecord": {
+      "title": "StoreApplicationRecord",
+      "description": "Admin-approved M2M App Store & Games Store public listing.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["app", "game"] },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "tagline": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 4000 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "developerId": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "developerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "developerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "version": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "ageRating": { "type": "string", "enum": ["3+", "7+", "12+", "16+", "18+"] },
+        "platformsCsv": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "productClass": { "type": "string", "enum": ["android", "ios", "web", "pc", "game"] },
+        "iconUrl": { "type": "string", "maxLength": 500 },
+        "screenshotsCsv": { "type": "string", "maxLength": 2000 },
+        "packageUrl": { "type": "string", "maxLength": 500 },
+        "playStoreUrl": { "type": "string", "maxLength": 500 },
+        "appStoreUrl": { "type": "string", "maxLength": 500 },
+        "packageFormatLabel": { "type": "string", "maxLength": 80 },
+        "packageSizeBytes": { "type": "integer" },
+        "packageSha256": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["approved", "suspended", "removed"] },
+        "isFeatured": { "type": "boolean" },
+        "isTrending": { "type": "boolean" },
+        "downloadsCount": { "type": "integer" },
+        "ratingAvg": { "type": "number" },
+        "ratingCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "kind", "slug", "title", "tagline", "description", "category",
+        "developerId", "developerUid", "developerName", "version", "ageRating",
+        "platformsCsv", "productClass", "iconUrl", "status", "isFeatured",
+        "downloadsCount", "ratingAvg", "ratingCount", "createdAt", "updatedAt"
+      ]
+    },
+    "StoreSubmissionRecord": {
+      "title": "StoreSubmissionRecord",
+      "description": "Developer submission for a new app, game, or version update awaiting security scan & admin approval.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["app", "game"] },
+        "submissionType": { "type": "string", "enum": ["new", "update"] },
+        "targetListingId": { "type": "string", "maxLength": 128 },
+        "developerId": { "type": "string", "maxLength": 32 },
+        "developerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "developerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "productClass": { "type": "string", "enum": ["android", "ios", "web", "pc", "game"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "tagline": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 4000 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "version": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "changelog": { "type": "string", "maxLength": 1000 },
+        "ageRating": { "type": "string", "enum": ["3+", "7+", "12+", "16+", "18+"] },
+        "platformsCsv": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "compatibilityNote": { "type": "string", "maxLength": 300 },
+        "iconUrl": { "type": "string", "maxLength": 500 },
+        "screenshotsCsv": { "type": "string", "maxLength": 2000 },
+        "packageUrl": { "type": "string", "maxLength": 500 },
+        "packageFileName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "packageSizeBytes": { "type": "integer" },
+        "packageSha256": { "type": "string", "maxLength": 128 },
+        "scanStatus": { "type": "string", "enum": ["pending", "passed", "flagged"] },
+        "scanSummary": { "type": "string", "maxLength": 1000 },
+        "ipOwnershipDeclared": { "type": "boolean" },
+        "noRealMoneyDeclared": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["pending_review", "approved", "rejected", "changes_requested"] },
+        "reviewerNotes": { "type": "string", "maxLength": 1000 },
+        "publishedListingId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "kind", "submissionType", "developerId", "developerUid", "developerName",
+        "productClass", "title", "tagline", "description", "category", "version",
+        "ageRating", "platformsCsv", "iconUrl", "packageFileName", "packageSizeBytes",
+        "scanStatus", "scanSummary", "ipOwnershipDeclared", "noRealMoneyDeclared",
+        "status", "createdAt", "updatedAt"
+      ]
+    },
+    "StoreVersionRecord": {
+      "title": "StoreVersionRecord",
+      "description": "Version & update release history for published apps or games.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "developerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "version": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "changelog": { "type": "string", "minLength": 2, "maxLength": 1500 },
+        "packageFileName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "packageSizeBytes": { "type": "integer" },
+        "packageSha256": { "type": "string", "maxLength": 128 },
+        "packageUrl": { "type": "string", "maxLength": 500 },
+        "scanStatus": { "type": "string", "enum": ["pending", "passed", "flagged"] },
+        "status": { "type": "string", "enum": ["pending_review", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "listingId", "developerUid", "version", "changelog",
+        "packageFileName", "packageSizeBytes", "scanStatus", "status",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "StoreReviewRecord": {
+      "title": "StoreReviewRecord",
+      "description": "Public star rating and review submitted by a verified M2M Store user (zero PII).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "rating": { "type": "integer" },
+        "comment": { "type": "string", "minLength": 3, "maxLength": 1200 },
+        "version": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "listingId", "userId", "displayName", "rating", "comment", "createdAt", "updatedAt"]
+    },
+    "StoreReportRecord": {
+      "title": "StoreReportRecord",
+      "description": "Abuse, malware, child-safety, or copyright takedown report for Store listings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "listingTitle": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "kind": { "type": "string", "enum": ["app", "game"] },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reporterEmail": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "reason": { "type": "string", "enum": ["copyright_ip", "malware_security", "inappropriate_content", "gambling_violation", "broken_package", "other"] },
+        "details": { "type": "string", "minLength": 10, "maxLength": 4000 },
+        "status": { "type": "string", "enum": ["open", "investigating", "resolved", "takedown_executed", "dismissed"] },
+        "resolutionNotes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "listingId", "listingTitle", "kind", "reporterUid", "reporterEmail", "reason", "details", "status", "createdAt", "updatedAt"]
+    },
+    "StoreDownloadRecord": {
+      "title": "StoreDownloadRecord",
+      "description": "Recorded app/game install or launch telemetry entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "kind": { "type": "string", "enum": ["app", "game"] },
+        "platform": { "type": "string", "maxLength": 32 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "listingId", "kind", "platform", "userId", "createdAt"]
+    },
+    "StoreSupportTicket": {
+      "title": "StoreSupportTicket",
+      "description": "Developer or Store user support ticket with Admin resolution workflow.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "subject": { "type": "string", "minLength": 3, "maxLength": 180 },
+        "category": { "type": "string", "enum": ["payment_verification", "submission_review", "copyright_appeal", "technical", "general"] },
+        "message": { "type": "string", "minLength": 10, "maxLength": 4000 },
+        "status": { "type": "string", "enum": ["open", "in_progress", "resolved"] },
+        "adminReply": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "email", "subject", "category", "message", "status", "createdAt", "updatedAt"]
+    },
+    "StoreAnnouncementRecord": {
+      "title": "StoreAnnouncementRecord",
+      "description": "Admin-managed platform announcement displayed across M2M Store & Developer Console.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "body": { "type": "string", "minLength": 5, "maxLength": 1200 },
+        "severity": { "type": "string", "enum": ["info", "release", "policy"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "body", "severity", "active", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1277,6 +1531,59 @@
     "/gamesAuditLogs/{logId}": {
       "schema": { "$ref": "#/entities/GamesAuditLog" },
       "description": "Immutable admin & security audit logs for M2M Games Hub."
+    },
+    "/developerProfiles/{uid}": {
+      "schema": { "$ref": "#/entities/StoreDeveloperProfile" },
+      "description": "M2M Developer Console accounts with unique Developer ID and one-time fee verification."
+    },
+    "/developerPayments/{paymentId}": {
+      "schema": { "$ref": "#/entities/DeveloperPaymentRecord" },
+      "description": "One-time developer registration payment receipts & server verification records."
+    },
+    "/applications/{appId}": {
+      "schema": { "$ref": "#/entities/StoreApplicationRecord" },
+      "description": "Admin-approved M2M App Store public listings."
+    },
+    "/appVersions/{versionId}": {
+      "schema": { "$ref": "#/entities/StoreVersionRecord" },
+      "description": "App version release history & update submissions."
+    },
+    "/gameVersions/{versionId}": {
+      "schema": { "$ref": "#/entities/StoreVersionRecord" },
+      "description": "Game version release history & update submissions."
+    },
+    "/appReviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/StoreReviewRecord" },
+      "description": "Public star ratings and text reviews for M2M App Store apps."
+    },
+    "/gameReviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/StoreReviewRecord" },
+      "description": "Public star ratings and text reviews for M2M Games Store games."
+    },
+    "/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/StoreSubmissionRecord" },
+      "description": "Unified app & game submissions awaiting scan and admin approval."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/StoreReportRecord" },
+      "description": "Abuse, malware, and copyright takedown reports for Store listings."
+    },
+    "/downloads/{downloadId}": {
+      "schema": { "$ref": "#/entities/StoreDownloadRecord" },
+      "description": "App & game install/launch download records."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/GamesAuditLog" },
+      "description": "Immutable M2M Store & Developer Console security/admin audit logs."
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/StoreSupportTicket" },
+      "description": "Developer & user support tickets."
+    },
+    "/storeAnnouncements/{announcementId}": {
+      "schema": { "$ref": "#/entities/StoreAnnouncementRecord" },
+      "description": "Admin-managed announcements across Store and Developer Console."
     }
   }
 }
+

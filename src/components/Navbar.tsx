@@ -10,6 +10,8 @@ export type AppRoute =
   | { view: 'home' }
   | { view: 'tool'; toolId: string }
   | { view: 'games' }
+  | { view: 'store'; initialTab?: 'apps' | 'games' }
+  | { view: 'developer' }
   | { view: 'workspace' }
   | { view: 'dashboard' }
   | { view: 'billing'; preselectPlan?: 'basic' | 'pro' | 'enterprise'; preselectCycle?: 'monthly' | 'annual' }
@@ -79,10 +81,24 @@ export function Navbar({ onNavigate, onOpenAuth, onOpenSearch, onOpenApp }: Navb
             </button>
             <button
               type="button"
+              onClick={() => onNavigate({ view: 'store', initialTab: 'apps' })}
+              className="font-semibold text-[#101629] dark:text-white hover:text-[#8055F7] dark:hover:text-[#16C7DF] transition-colors whitespace-nowrap shrink-0"
+            >
+              App Store
+            </button>
+            <button
+              type="button"
               onClick={() => onNavigate({ view: 'games' })}
               className="font-semibold text-[#8055F7] dark:text-[#16C7DF] hover:opacity-85 transition-opacity whitespace-nowrap shrink-0"
             >
               Games Hub
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate({ view: 'developer' })}
+              className="hover:text-[#101629] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              Developers
             </button>
             <button
               type="button"
@@ -97,13 +113,6 @@ export function Navbar({ onNavigate, onOpenAuth, onOpenSearch, onOpenApp }: Navb
               className="hover:text-[#101629] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
             >
               Pricing
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('contact')}
-              className="hover:text-[#101629] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
-            >
-              Contact
             </button>
             <button
               type="button"
@@ -251,11 +260,31 @@ export function Navbar({ onNavigate, onOpenAuth, onOpenSearch, onOpenApp }: Navb
               type="button"
               onClick={() => {
                 setMobileOpen(false);
+                onNavigate({ view: 'store', initialTab: 'apps' });
+              }}
+              className="block w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#101629] dark:text-white hover:bg-[#E8ECF5] dark:hover:bg-[#202B42]"
+            >
+              M2M App Store &amp; Google Play Directory
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOpen(false);
                 onNavigate({ view: 'games' });
               }}
               className="block w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#8055F7] dark:text-[#16C7DF] hover:bg-[#E8ECF5] dark:hover:bg-[#202B42]"
             >
               M2M Games Hub (2D, 3D &amp; Multiplayer)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOpen(false);
+                onNavigate({ view: 'developer' });
+              }}
+              className="block w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#0B8294] dark:text-[#16C7DF] hover:bg-[#E8ECF5] dark:hover:bg-[#202B42]"
+            >
+              Developer Console (₹49 / $0.99 Publish)
             </button>
             <button
               type="button"

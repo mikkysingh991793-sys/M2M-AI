@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ChevronRight,
   Clock,
+  Code2,
   CreditCard,
   Gamepad2,
   Globe,
@@ -13,6 +14,7 @@ import {
   Smartphone,
   Sparkles,
   Star,
+  Store,
   Sun,
   User,
   X,
@@ -401,6 +403,44 @@ export function MobileAppShell({
             </h2>
 
             <div className="rounded-2xl border border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#172038] divide-y divide-[#101629]/8 dark:divide-white/8 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => onNavigate({ view: 'store', initialTab: 'apps' })}
+                className="w-full min-h-[58px] px-4 py-3 flex items-center justify-between gap-3 text-left active:bg-[#E8ECF5]/60 dark:active:bg-[#202B42]/60"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="w-9 h-9 rounded-xl bg-indigo-500/12 text-[#8055F7] dark:text-[#16C7DF] flex items-center justify-center shrink-0">
+                    <Store className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold truncate">M2M App &amp; Games Store</p>
+                    <p className="text-xs text-[#525E7A] dark:text-[#A4ADC2] truncate">
+                      Verified Android, iOS, Web, PC &amp; Google Play Directory
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-[#525E7A] dark:text-[#A4ADC2] shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigate({ view: 'developer' })}
+                className="w-full min-h-[58px] px-4 py-3 flex items-center justify-between gap-3 text-left active:bg-[#E8ECF5]/60 dark:active:bg-[#202B42]/60"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="w-9 h-9 rounded-xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                    <Code2 className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold truncate">Developer Console (₹49 / $0.99)</p>
+                    <p className="text-xs text-[#525E7A] dark:text-[#A4ADC2] truncate">
+                      Publish your own apps &amp; games globally
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-[#525E7A] dark:text-[#A4ADC2] shrink-0" />
+              </button>
+
               <button
                 type="button"
                 onClick={() => onNavigate({ view: 'games' })}

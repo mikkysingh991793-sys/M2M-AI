@@ -16,7 +16,7 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-setLogLevel('error');
+setLogLevel('silent');
 
 const app = initializeApp(firebaseConfig);
 const typedConfig = firebaseConfig as typeof firebaseConfig & {
@@ -62,7 +62,7 @@ function createFirestoreInstance(): Firestore {
     return initializeFirestore(
       app,
       {
-        experimentalForceLongPolling: true,
+        experimentalAutoDetectLongPolling: true,
         ignoreUndefinedProperties: true,
         localCache,
       },
@@ -83,35 +83,86 @@ googleProvider.setCustomParameters({ prompt: 'select_account' });
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 
 let onlineRecoveryAttached = false;
+let connectionProbePromise: Promise<boolean> | null = null;
 
-export async function testFirestoreConnection(): Promise<boolean> {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    return false;
-  }
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-    return true;
-  } catch (error) {
-    const code =
-      typeof error === 'object' && error !== null && 'code' in error
-        ? String((error as { code?: unknown }).code || '')
-        : '';
-    if (
-      code === 'unavailable' ||
-      (error instanceof Error && error.message.includes('the client is offline'))
-    ) {
-      if (typeof window !== 'undefined' && !onlineRecoveryAttached) {
-        onlineRecoveryAttached = true;
-        const onReconnect = () => {
-          void enableNetwork(db)
-            .then(() => getDocFromServer(doc(db, 'test', 'connection')))
-            .catch(() => {});
-        };
-        window.addEventListener('online', onReconnect, { once: true });
+function isTransientConnectionError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error || '').toLowerCase();
+  return (
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    msg.includes('the client is offline') ||
+    msg.includes('could not reach cloud firestore backend')
+  );
+}
+
+function attachNetworkRecoveryListeners() {
+  if (typeof window === 'undefined' || onlineRecoveryAttached) return;
+  onlineRecoveryAttached = true;
+
+  const recover = () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    void enableNetwork(db)
+      .then(() => getDocFromServer(doc(db, 'test', 'connection')))
+      .catch(() => {});
+  };
+
+  window.addEventListener('online', recover);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        recover();
       }
-    }
-    return false;
+    });
   }
 }
 
-void testFirestoreConnection();
+export async function testFirestoreConnection(): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    attachNetworkRecoveryListeners();
+    return false;
+  }
+  if (connectionProbePromise) {
+    return connectionProbePromise;
+  }
+
+  connectionProbePromise = (async () => {
+    const delays = [0, 900, 2200];
+    for (let attempt = 0; attempt < delays.length; attempt++) {
+      if (delays[attempt] > 0) {
+        await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        attachNetworkRecoveryListeners();
+        return false;
+      }
+      try {
+        if (attempt > 0) {
+          await enableNetwork(db).catch(() => {});
+        }
+        await getDocFromServer(doc(db, 'test', 'connection'));
+        return true;
+      } catch (error) {
+        if (!isTransientConnectionError(error)) {
+          return false;
+        }
+      }
+    }
+    attachNetworkRecoveryListeners();
+    return false;
+  })().finally(() => {
+    connectionProbePromise = null;
+  });
+
+  return connectionProbePromise;
+}
+
+if (typeof window !== 'undefined') {
+  attachNetworkRecoveryListeners();
+  window.setTimeout(() => {
+    void testFirestoreConnection();
+  }, 250);
+}

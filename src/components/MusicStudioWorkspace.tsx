@@ -9,20 +9,17 @@ import {
   Layers,
   Loader2,
   Mic,
-  MicOff,
   Music,
   Play,
   Plus,
   Radio,
-  RotateCcw,
   Scissors,
   Shuffle,
   Sliders,
   Sparkles,
   Square,
   Trash2,
-  Volume2,
-  VolumeX,
+  Wand2,
   Zap,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -72,10 +69,10 @@ import {
   triggerLeadOrArp,
   triggerStringsEnsemble,
 } from '../lib/musicAudioEngine';
-import { MarkdownMessage } from './MarkdownMessage';
 import { MusicStreamPlayerPanel } from './MusicStreamPlayerPanel';
 import { MusicStemSplitterPanel } from './MusicStemSplitterPanel';
 import { DdjControllerPanel } from './DdjControllerPanel';
+import { VocalAutoTuneStudioPanel } from './VocalAutoTuneStudioPanel';
 import type { DdjDeckTrack, StyleSuggestion } from './MusicStreamTypes';
 import { decodeAudioSourceToBuffer } from '../lib/musicStemSplitter';
 
@@ -143,9 +140,10 @@ export function MusicStudioWorkspace({
   const [djPitchOffsetPct, setDjPitchOffsetPct] = useState<number>(0); // -8% .. +8%
   const [djDeckBFilterHz, setDjDeckBFilterHz] = useState<number>(9000);
 
-  // Mic Vocal Recorder State
+  // Mic Vocal & AutoTuner State
   const [isRecordingVocal, setIsRecordingVocal] = useState(false);
   const [vocalTakeUrl, setVocalTakeUrl] = useState<string | null>(null);
+  const [activeVocalUrl, setActiveVocalUrl] = useState<string | null>(null);
   const [vocalTakeSeconds, setVocalTakeSeconds] = useState(0);
   const [vocalError, setVocalError] = useState<string | null>(null);
 
@@ -203,8 +201,11 @@ export function MusicStudioWorkspace({
   isPlayingRef.current = isPlaying;
 
   useEffect(() => {
-    onReportStatus?.({ isGenerating, hasAudio: isPlaying || Boolean(vocalTakeUrl) });
-  }, [isGenerating, isPlaying, vocalTakeUrl, onReportStatus]);
+    onReportStatus?.({
+      isGenerating,
+      hasAudio: isPlaying || Boolean(activeVocalUrl || vocalTakeUrl),
+    });
+  }, [isGenerating, isPlaying, activeVocalUrl, vocalTakeUrl, onReportStatus]);
 
   // Sync top-bar tool options when changed by user
   useEffect(() => {
@@ -490,9 +491,10 @@ export function MusicStudioWorkspace({
       nextNoteTimeRef.current = ctx.currentTime + 0.06;
       setIsPlaying(true);
 
-      if (vocalTakeUrl && !mutedRef.current.vocal) {
-        if (!vocalAudioElemRef.current || vocalAudioElemRef.current.src !== vocalTakeUrl) {
-          vocalAudioElemRef.current = new Audio(vocalTakeUrl);
+      const vocalPlaybackSrc = activeVocalUrl || vocalTakeUrl;
+      if (vocalPlaybackSrc && !mutedRef.current.vocal) {
+        if (!vocalAudioElemRef.current || vocalAudioElemRef.current.src !== vocalPlaybackSrc) {
+          vocalAudioElemRef.current = new Audio(vocalPlaybackSrc);
         }
         vocalAudioElemRef.current.volume = projectRef.current.mix.vocal ?? 0.9;
         vocalAudioElemRef.current.loop = true;
@@ -564,7 +566,7 @@ export function MusicStudioWorkspace({
         }
       }, 25);
     },
-    [currentSectionIdx, ensureAudioChain, scheduleStepAudio, stopPlayback, vocalTakeUrl]
+    [activeVocalUrl, currentSectionIdx, ensureAudioChain, scheduleStepAudio, stopPlayback, vocalTakeUrl]
   );
 
   // Keep Music Studio WebAudio & Android MediaSession alive across app minimize / tab switches
@@ -975,10 +977,13 @@ export function MusicStudioWorkspace({
     }
   };
 
-  const handleToggleVocalRecord = async () => {
+  const handleToggleVocalRecord = async (syncBeatWhileRecording = false) => {
     setVocalError(null);
     if (isRecordingVocal && vocalRecorderRef.current) {
       vocalRecorderRef.current.stop();
+      if (isPlaying) {
+        stopPlayback();
+      }
       return;
     }
 
@@ -1004,12 +1009,17 @@ export function MusicStudioWorkspace({
         setIsRecordingVocal(false);
         const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
         if (vocalTakeUrl) URL.revokeObjectURL(vocalTakeUrl);
-        setVocalTakeUrl(URL.createObjectURL(blob));
+        const nextUrl = URL.createObjectURL(blob);
+        setVocalTakeUrl(nextUrl);
+        setActiveVocalUrl(nextUrl);
       };
 
       setVocalTakeSeconds(0);
       setIsRecordingVocal(true);
       recorder.start();
+      if (syncBeatWhileRecording && !isPlaying) {
+        startPlayback(0);
+      }
       vocalTimerRef.current = window.setInterval(() => {
         setVocalTakeSeconds((s) => s + 1);
       }, 1000);
@@ -1173,6 +1183,20 @@ export function MusicStudioWorkspace({
             >
               <Shuffle className="w-3.5 h-3.5" />
               <span>Vary Groove</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('vocal')}
+              className={`inline-flex items-center gap-1.5 h-10 px-3 rounded-lg text-xs font-semibold transition-colors ${
+                activeTab === 'vocal'
+                  ? 'bg-violet-600 text-white'
+                  : 'border border-violet-300 dark:border-violet-800 bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 hover:bg-violet-100 dark:hover:bg-violet-900/50'
+              }`}
+              title="Open AutoTuner & AutoBeats for Singers, Rappers & Musicians"
+            >
+              <Wand2 className="w-3.5 h-3.5" />
+              <span>AutoTuner &amp; AutoBeats</span>
             </button>
 
             <button
@@ -1410,7 +1434,7 @@ export function MusicStudioWorkspace({
             { id: 'stems', label: 'AI Stem Splitter & Beat Remover', icon: Scissors },
             { id: 'timeline', label: '10-Min / ∞ Timeline', icon: InfinityIcon },
             { id: 'mastering', label: 'Mix & Mastering Rack', icon: Sliders },
-            { id: 'vocal', label: 'Vocal Mic & Lyrics', icon: Mic },
+            { id: 'vocal', label: 'AutoTuner & AutoBeats (Vocals & Lyrics)', icon: Wand2 },
           ] as Array<{ id: StudioDeckTab; label: string; icon: React.ComponentType<{ className?: string }> }>
         ).map((tab) => {
           const Icon = tab.icon;
@@ -2321,102 +2345,46 @@ export function MusicStudioWorkspace({
           </div>
         )}
 
-        {/* TAB 5: VOCAL MIC OVERDUB & LYRICS PAD */}
+        {/* TAB 5: AUTOTUNER, VOCAL RECORDING, AUTOBEATS & LYRICS BOOTH */}
         {activeTab === 'vocal' && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <section className="space-y-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
-                  <Mic className="w-4 h-4 text-rose-600" />
-                  <span>Mic Vocal / Live Instrument Overdub</span>
-                </div>
-                {isRecordingVocal && (
-                  <span className="text-xs font-mono font-bold text-rose-600 tabular-nums">
-                    REC {vocalTakeSeconds}s
-                  </span>
-                )}
-              </div>
-
-              <p className="text-xs text-slate-500">
-                Record vocals, rap hooks, acoustic guitar, or humming directly over your active orchestra or beat loop.
-              </p>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleToggleVocalRecord()}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold ${
-                    isRecordingVocal
-                      ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                      : 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
-                  }`}
-                >
-                  {isRecordingVocal ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-                  <span>{isRecordingVocal ? 'Stop Recording' : 'Record Vocal Over Beat'}</span>
-                </button>
-
-                {vocalTakeUrl && (
-                  <button
-                    type="button"
-                    onClick={() => setMutedTracks((m) => ({ ...m, vocal: !m.vocal }))}
-                    className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium"
-                  >
-                    {mutedTracks.vocal ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-                    <span>{mutedTracks.vocal ? 'Muted' : 'Vocal Active'}</span>
-                  </button>
-                )}
-              </div>
-
-              {vocalError && (
-                <p className="text-xs text-rose-600 dark:text-rose-400">{vocalError}</p>
-              )}
-
-              {vocalTakeUrl && (
-                <div className="space-y-2 pt-2">
-                  <audio controls src={vocalTakeUrl} className="w-full h-9" />
-                  <div className="flex items-center justify-between text-xs">
-                    <a
-                      href={vocalTakeUrl}
-                      download="m2m-vocal-take.webm"
-                      className="text-blue-700 dark:text-blue-400 font-semibold hover:underline"
-                    >
-                      Download Vocal Clip
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        URL.revokeObjectURL(vocalTakeUrl);
-                        setVocalTakeUrl(null);
-                        setVocalTakeSeconds(0);
-                      }}
-                      className="inline-flex items-center gap-1 text-slate-500 hover:text-rose-600"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Clear Take</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </section>
-
-            <section className="space-y-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4">
-              <p className="text-sm font-bold text-slate-900 dark:text-white">
-                Song Lyrics, Conductor Notes &amp; Producer Tips
-              </p>
-              <textarea
-                rows={7}
-                value={project.lyrics}
-                onChange={(e) => setProject((p) => ({ ...p, lyrics: e.target.value }))}
-                placeholder="Write verses, hooks, rap bars, or orchestral conductor cues..."
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-              {aiNotes && (
-                <div className="pt-2 border-t border-slate-200 dark:border-slate-800 text-xs">
-                  <MarkdownMessage content={aiNotes} />
-                </div>
-              )}
-            </section>
-          </div>
+          <VocalAutoTuneStudioPanel
+            project={project}
+            setProject={setProject}
+            isPlaying={isPlaying}
+            startPlayback={startPlayback}
+            stopPlayback={stopPlayback}
+            isRecordingVocal={isRecordingVocal}
+            vocalTakeSeconds={vocalTakeSeconds}
+            rawVocalUrl={vocalTakeUrl}
+            activePlaybackVocalUrl={activeVocalUrl}
+            vocalError={vocalError}
+            mutedVocal={Boolean(mutedTracks.vocal)}
+            mutedTracks={mutedTracks}
+            soloTracks={soloTracks}
+            aiNotes={aiNotes}
+            onToggleVocalRecord={handleToggleVocalRecord}
+            onUploadRecordedAudio={(url) => {
+              if (vocalTakeUrl) URL.revokeObjectURL(vocalTakeUrl);
+              setVocalTakeUrl(url);
+              setActiveVocalUrl(url);
+              setVocalTakeSeconds(0);
+              setVocalError(null);
+            }}
+            onSetActiveVocalUrl={(url) => {
+              setActiveVocalUrl(url);
+            }}
+            onClearVocalTake={() => {
+              if (vocalTakeUrl) URL.revokeObjectURL(vocalTakeUrl);
+              setVocalTakeUrl(null);
+              setActiveVocalUrl(null);
+              setVocalTakeSeconds(0);
+            }}
+            onToggleMuteVocal={() =>
+              setMutedTracks((m) => ({ ...m, vocal: !m.vocal }))
+            }
+            onStatusNotice={setStatusNotice}
+            onErrorBanner={setErrorBanner}
+          />
         )}
 
         {/* TAB 6: MUSIC STREAM PLAYER & FAMOUS ARTISTS */}

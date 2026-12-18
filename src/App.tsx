@@ -43,6 +43,12 @@ const LegalPage = lazy(() =>
 const GamesHubPage = lazy(() =>
   import('./pages/GamesHubPage').then((m) => ({ default: m.GamesHubPage }))
 );
+const M2MStorePage = lazy(() =>
+  import('./pages/M2MStorePage').then((m) => ({ default: m.M2MStorePage }))
+);
+const DeveloperConsolePage = lazy(() =>
+  import('./pages/DeveloperConsolePage').then((m) => ({ default: m.DeveloperConsolePage }))
+);
 
 function RouteLoadingFallback() {
   return (
@@ -72,6 +78,10 @@ function M2MRouter() {
           preselectCycle: cycle === 'annual' ? 'annual' : 'monthly',
         };
       }
+      const devCheckout = params.get('dev_checkout');
+      if (devCheckout === 'success' || devCheckout === 'canceled') {
+        return { view: 'developer' };
+      }
       if (params.has('ultron_pair')) {
         return { view: 'tool', toolId: 'ultron' };
       }
@@ -95,6 +105,8 @@ function M2MRouter() {
     () =>
       route.view === 'tool' ||
       route.view === 'games' ||
+      route.view === 'store' ||
+      route.view === 'developer' ||
       route.view === 'workspace' ||
       route.view === 'dashboard' ||
       route.view === 'billing' ||
@@ -163,6 +175,8 @@ function M2MRouter() {
   const isWorkspaceRoute =
     route.view === 'tool' ||
     route.view === 'games' ||
+    route.view === 'store' ||
+    route.view === 'developer' ||
     route.view === 'workspace' ||
     route.view === 'dashboard' ||
     route.view === 'billing' ||
@@ -216,6 +230,10 @@ function M2MRouter() {
       return AI_TOOLS.find((t) => t.id === route.toolId)?.name || 'AI Workspace';
     }
     if (route.view === 'games') return 'M2M Games Hub';
+    if (route.view === 'store') {
+      return route.initialTab === 'games' ? 'M2M Games Store' : 'M2M App Store';
+    }
+    if (route.view === 'developer') return 'Developer Console';
     if (route.view === 'workspace') return 'Google Workspace';
     if (route.view === 'dashboard') return 'User Dashboard';
     if (route.view === 'billing') return 'Plans & Billing';
@@ -274,6 +292,19 @@ function M2MRouter() {
               )}
 
               {route.view === 'games' && <GamesHubPage onOpenAuth={openAuth} />}
+              {route.view === 'store' && (
+                <M2MStorePage
+                  initialTab={route.initialTab === 'games' ? 'game' : 'app'}
+                  onNavigate={(r) => handleNavigate(r)}
+                  onOpenAuth={openAuth}
+                />
+              )}
+              {route.view === 'developer' && (
+                <DeveloperConsolePage
+                  onNavigate={(r) => handleNavigate(r)}
+                  onOpenAuth={openAuth}
+                />
+              )}
               {route.view === 'dashboard' && (
                 <UserDashboardPage onNavigate={handleNavigate} onOpenAuth={openAuth} />
               )}

@@ -80,6 +80,8 @@ import {
   runStudioAiAssist,
 } from './server/services/studioService.ts';
 import { createGamesRouter } from './server/routes/gamesRoutes.ts';
+import { createDeveloperStoreRouter } from './server/routes/developerStoreRoutes.ts';
+import { recordVerifiedDeveloperWebhookSession } from './server/services/developerStoreService.ts';
 import { createMultiplayerGamesHandler } from './server/services/multiplayerGameServer.ts';
 import {
   validateAiRequest,
@@ -148,6 +150,42 @@ async function bootstrap() {
       if (!verifyStripeWebhookSignature(rawBody, typeof sig === 'string' ? sig : undefined)) {
         res.status(400).json({ error: 'Invalid or unconfigured webhook signature.' });
         return;
+      }
+      try {
+        const event = JSON.parse(rawBody) as {
+          type?: string;
+          data?: {
+            object?: {
+              id?: string;
+              payment_status?: string;
+              amount_total?: number;
+              currency?: string;
+              client_reference_id?: string;
+              metadata?: Record<string, string>;
+            };
+          };
+        };
+        if (
+          event.type === 'checkout.session.completed' &&
+          event.data?.object?.id &&
+          event.data.object.metadata?.type === 'developer_registration' &&
+          event.data.object.payment_status === 'paid'
+        ) {
+          const obj = event.data.object;
+          const uid = obj.metadata?.uid || obj.client_reference_id || '';
+          if (uid) {
+            recordVerifiedDeveloperWebhookSession({
+              sessionId: obj.id!,
+              uid,
+              email: obj.metadata?.email || '',
+              countryCode: obj.metadata?.countryCode || 'IN',
+              currency: (obj.metadata?.currency || obj.currency || 'INR').toUpperCase(),
+              amount: Number(obj.metadata?.amount || 0),
+            });
+          }
+        }
+      } catch {
+        // Already signature-verified; ignore malformed optional fields
       }
       res.json({ received: true });
     }
@@ -1200,6 +1238,9 @@ async function bootstrap() {
 
   // M2M Games Hub REST API (session verification, anti-cheat scoring, package security scanner)
   app.use('/api/games', createGamesRouter());
+
+  // M2M Developer Console + App Store + Games Store REST API
+  app.use('/api/dev-store', createDeveloperStoreRouter());
 
   // Ensure unmatched /api/* endpoints always return JSON 404 instead of falling through to SPA HTML
   app.use('/api', (_req, res) => {

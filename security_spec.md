@@ -47,3 +47,15 @@
 26. **Ad Config Tampering**: Non-admin user updates `/gamesConfig/public` with unauthorized AdSense publisher ID -> **DENIED**
 27. **Audit Log Erasure / Forgery**: Non-admin creates `/gamesAuditLogs/l1` or admin tries `deleteDoc('/gamesAuditLogs/l1')` -> **DENIED**
 
+## 3. M2M Developer Console & App Store Security Specification
+16. **One-Time Developer Fee Integrity**: `/developerPayments/{paymentId}` forbids non-admins from forging `status: 'verified'` or editing existing payment amounts/statuses. Only `isAdmin()` can verify payments or update `developerProfiles/{uid}.status` to `'verified'` and `registrationPaid: true`.
+17. **Verified Developer Gate for Store Submissions**: Non-admin users can create `/submissions/{submissionId}`, `/appVersions/{versionId}`, or `/gameVersions/{versionId}` ONLY if `/developerProfiles/{uid}` exists with `status == 'verified'` and `registrationPaid == true`, and only with `status: 'pending_review'` and `ipOwnershipDeclared == true`.
+18. **Zero Unverified Auto-Publish**: `/applications/{appId}` and `/games/{gameId}` strictly restrict `create`, `update`, and `delete` to `isAdmin()`.
+19. **Immutable Store Audit Trail & Ticket Protection**: `/auditLogs/{logId}` is append-only for `isAdmin()`; `/supportTickets/{ticketId}` and `/reports/{reportId}` isolate reads strictly to `isAdmin()` or the owning author (`uid`/`reporterUid`).
+
+28. **Fake Payment Activation Bypass**: Developer creates `/developerProfiles/dev1` with `registrationPaid: true, status: 'verified'` -> **DENIED**
+29. **Unpaid Developer Submission**: Unverified developer without `registrationPaid: true` creates `/submissions/sub1` -> **DENIED**
+30. **Direct Store App Publication**: Developer tries `setDoc('/applications/evil_app', { status: 'approved', ... })` directly -> **DENIED**
+31. **Rating Boundary / Cross-User Review Tampering**: User creates `/appReviews/r1` with `rating: 99` or modifies another user's review -> **DENIED**
+32. **Support Ticket & Report Scraping**: Non-admin calls `getDocs('/supportTickets')` or `getDocs('/reports')` without owner filter -> **DENIED**
+

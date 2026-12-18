@@ -678,3 +678,56 @@ export function getEffectiveCheckoutPricing(params: {
     usdBase: basePricing.usdBase,
   };
 }
+
+export const DEVELOPER_REG_FEE_INR = 49;
+export const DEVELOPER_REG_FEE_USD = 0.99;
+
+export interface DeveloperRegistrationPricing {
+  country: CountryCurrencyConfig;
+  currency: string;
+  amount: number;
+  formattedAmount: string;
+  baseRuleLabel: string;
+  baseCurrency: 'INR' | 'USD';
+  baseAmount: number;
+  conversionNote: string;
+  stripeMinorAmount: number;
+}
+
+export function getDeveloperRegistrationPricing(countryCode?: string): DeveloperRegistrationPricing {
+  const country = getCountryConfig(countryCode);
+  if (country.countryCode === 'IN') {
+    return {
+      country,
+      currency: 'INR',
+      amount: DEVELOPER_REG_FEE_INR,
+      formattedAmount: '₹49',
+      baseRuleLabel: '₹49 INR one-time (India)',
+      baseCurrency: 'INR',
+      baseAmount: DEVELOPER_REG_FEE_INR,
+      conversionNote: 'Configured flat India base rate: ₹49 INR one-time. No recurring developer registration fee.',
+      stripeMinorAmount: toStripeMinorUnits(DEVELOPER_REG_FEE_INR, country),
+    };
+  }
+
+  const converted =
+    country.currency === 'USD'
+      ? DEVELOPER_REG_FEE_USD
+      : roundForCountry(convertUsdAmount(DEVELOPER_REG_FEE_USD, country), country);
+
+  return {
+    country,
+    currency: country.currency,
+    amount: converted,
+    formattedAmount: formatCurrencyAmount(converted, country.countryCode),
+    baseRuleLabel: '$0.99 USD one-time (International)',
+    baseCurrency: 'USD',
+    baseAmount: DEVELOPER_REG_FEE_USD,
+    conversionNote:
+      country.currency === 'USD'
+        ? 'Configured International base rate: $0.99 USD one-time. Zero recurring developer registration fee.'
+        : `Local estimate from $0.99 USD base rate (1 USD ≈ ${country.rateFromUsd} ${country.currency}). Billed one-time with zero recurring fee.`,
+    stripeMinorAmount: toStripeMinorUnits(converted, country),
+  };
+}
+

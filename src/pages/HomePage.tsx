@@ -4,6 +4,7 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Code2,
   Gamepad2,
   Globe,
   Layers,
@@ -13,6 +14,7 @@ import {
   Send,
   Smartphone,
   Sparkles,
+  Store,
   Sun,
   X,
 } from 'lucide-react';
@@ -279,11 +281,29 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
 
                 <button
                   type="button"
+                  onClick={() => onNavigate({ view: 'store', initialTab: 'apps' })}
+                  className="inline-flex items-center gap-2 px-5 py-3 rounded-xl border border-[#8055F7]/40 bg-[#8055F7]/10 hover:bg-[#8055F7]/18 text-sm font-semibold text-[#6A3EE8] dark:text-[#C5B0FF] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Store className="w-4 h-4" />
+                  <span>App Store</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => onNavigate({ view: 'games' })}
                   className="inline-flex items-center gap-2 px-5 py-3 rounded-xl border border-[#16C7DF]/45 bg-[#16C7DF]/10 hover:bg-[#16C7DF]/18 text-sm font-semibold text-[#0B8294] dark:text-[#7CE8F7] transition-colors whitespace-nowrap shrink-0"
                 >
                   <Gamepad2 className="w-4 h-4" />
                   <span>Games Hub</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onNavigate({ view: 'developer' })}
+                  className="inline-flex items-center gap-2 px-5 py-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/18 text-sm font-semibold text-emerald-700 dark:text-emerald-300 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Code2 className="w-4 h-4" />
+                  <span>Publish Apps (₹49 / $0.99)</span>
                 </button>
               </div>
 
@@ -728,6 +748,47 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+
+        {/* M2M App Store + M2M Games Store + Developer Console Banner */}
+        <div className="mt-8 rounded-2xl overflow-hidden border border-[#101629]/12 dark:border-white/12 bg-[#101629] text-white p-6 sm:p-8 grid lg:grid-cols-12 gap-6 items-center">
+          <div className="lg:col-span-7 space-y-2.5">
+            <p className="text-[11px] font-bold uppercase tracking-widest text-[#16C7DF]">
+              Global Publishing &amp; Distribution · m2mai.online
+            </p>
+            <h3 className="text-xl sm:text-2xl font-extrabold text-white">
+              M2M App Store, Games Store &amp; Developer Console
+            </h3>
+            <p className="text-xs sm:text-sm text-[#C7D0E4] leading-relaxed max-w-2xl">
+              Discover verified Android, iOS, Web/PWA &amp; PC software, official Google Play Store listings, and HTML5/3D sandbox games — or register globally as a developer for a one-time fee (India ₹49 INR · International $0.99 USD).
+            </p>
+          </div>
+          <div className="lg:col-span-5 flex flex-wrap gap-2.5 lg:justify-end">
+            <button
+              type="button"
+              onClick={() => onNavigate({ view: 'store', initialTab: 'apps' })}
+              className="min-h-[42px] px-4 py-2 rounded-xl m2m-gradient-primary text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Store className="w-4 h-4" />
+              <span>Open App Store</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate({ view: 'store', initialTab: 'games' })}
+              className="min-h-[42px] px-4 py-2 rounded-xl border border-[#16C7DF]/45 bg-[#16C7DF]/12 text-[#7CE8F7] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Gamepad2 className="w-4 h-4" />
+              <span>Games Store</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate({ view: 'developer' })}
+              className="min-h-[42px] px-4 py-2 rounded-xl border border-white/20 bg-white/10 hover:bg-white/15 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Code2 className="w-4 h-4 text-emerald-400" />
+              <span>Developer Console</span>
+            </button>
           </div>
         </div>
       </section>
