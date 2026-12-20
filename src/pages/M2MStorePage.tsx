@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
+  BookmarkCheck,
+  Check,
   CheckCircle2,
   Code2,
   Download,
@@ -11,10 +13,13 @@ import {
   Globe,
   History,
   Layers,
+  LayoutGrid,
   Loader2,
   Megaphone,
   Monitor,
   Play,
+  Plus,
+  RefreshCw,
   Scale,
   Search,
   ShieldCheck,
@@ -25,6 +30,19 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import type { AppRoute } from '../components/Navbar';
+import { MyHubSection } from '../components/store/MyHubSection';
+import {
+  addHubItem,
+  addManyHubItems,
+  ESSENTIAL_STARTER_IDS,
+  isExternalHttpUrl,
+  launchInM2MBrowser,
+  loadHubItems,
+  removeHubItem,
+  resolveStoreIconUrl,
+  touchHubItemOpened,
+  type HubPinnedEntry,
+} from '../store/myHubStorage';
 import {
   ALL_APP_CATEGORIES,
   APP_DISCOVERY_FILTERS,
@@ -39,13 +57,13 @@ import {
   type StorePlatformTarget,
 } from '../store/marketplaceCatalog';
 import {
-  fetchActiveAnnouncements,
-  fetchApprovedStoreApplications,
   fetchReviewsForListing,
   fetchVersionsForListing,
   recordStoreDownloadEvent,
   submitListingReview,
   submitStoreReport,
+  subscribeActiveAnnouncements,
+  subscribeApprovedStoreApplications,
   type StoreAnnouncementRecord,
   type StoreReportRecord,
   type StoreReviewRecord,
@@ -58,7 +76,7 @@ interface M2MStorePageProps {
   onOpenAuth: (mode: 'login' | 'signup') => void;
 }
 
-type SourceFilter = 'all' | 'm2m_official' | 'm2m_developer' | 'google_play_verified';
+type SourceFilter = 'all' | 'm2m_official' | 'm2m_developer' | 'google_play_verified' | 'live_official_feed';
 
 function formatCompactCount(count: number): string {
   if (count >= 1_000_000_000) return `${(count / 1_000_000_000).toFixed(1)}B`;
@@ -69,8 +87,13 @@ function formatCompactCount(count: number): string {
 
 function sourceLabel(origin: StoreListingItem['sourceOrigin']): string {
   if (origin === 'google_play_verified') return 'Google Play Verified';
+  if (origin === 'live_official_feed') return 'Live Store Feed';
   if (origin === 'm2m_official') return 'M2M Official';
   return 'Verified Developer';
+}
+
+function resolveDisplayIcon(item: StoreListingItem): string {
+  return resolveStoreIconUrl(item) || STORE_ARTWORK.appTile;
 }
 
 export function M2MStorePage({
@@ -83,12 +106,22 @@ export function M2MStorePage({
 
   const { firebaseUser, userProfile, isVerified } = useAuth();
   const [storeKind, setStoreKind] = useState<StoreListingKind>(normalizedInitial);
+  const [activeSection, setActiveSection] = useState<'app' | 'game' | 'hub'>(normalizedInitial);
+  const [hubItems, setHubItems] = useState<HubPinnedEntry[]>(() => loadHubItems());
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [platformFilter, setPlatformFilter] = useState<'all' | StorePlatformTarget>('all');
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [visibleLimit, setVisibleLimit] = useState(24);
 
   const [communityListings, setCommunityListings] = useState<StoreListingItem[]>([]);
+  const [liveFeedListings, setLiveFeedListings] = useState<StoreListingItem[]>([]);
+  const [liveSearchListings, setLiveSearchListings] = useState<StoreListingItem[]>([]);
+  const [liveSearchLoading, setLiveSearchLoading] = useState(false);
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState(true);
+  const [syncingFeed, setSyncingFeed] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [liveUpdateNotice, setLiveUpdateNotice] = useState<string | null>(null);
   const [announcements, setAnnouncements] = useState<StoreAnnouncementRecord[]>([]);
   const [loadingStore, setLoadingStore] = useState(true);
 
@@ -118,26 +151,114 @@ export function M2MStorePage({
 
   useEffect(() => {
     setStoreKind(normalizedInitial);
+    setActiveSection(normalizedInitial);
     setSelectedCategory('all');
+    setVisibleLimit(24);
   }, [normalizedInitial]);
 
-  const loadStoreData = useCallback(async () => {
+  useEffect(() => {
+    setVisibleLimit(24);
+  }, [storeKind, selectedCategory, platformFilter, sourceFilter, searchQuery]);
+
+  // Real-time Firestore subscriptions: new approved apps, version updates & announcements stream live
+  useEffect(() => {
     setLoadingStore(true);
+    const unsubApps = subscribeApprovedStoreApplications(
+      (items, newlyAddedCount) => {
+        setCommunityListings(items);
+        setLoadingStore(false);
+        if (newlyAddedCount > 0) {
+          setLiveUpdateNotice(
+            `${newlyAddedCount} newly approved ${newlyAddedCount === 1 ? 'listing' : 'listings'} added live.`
+          );
+        }
+      },
+      () => {
+        setLoadingStore(false);
+      }
+    );
+    const unsubAnnouncements = subscribeActiveAnnouncements((notes) => {
+      setAnnouncements(notes);
+    });
+    return () => {
+      unsubApps();
+      unsubAnnouncements();
+    };
+  }, []);
+
+  const syncLiveFeed = useCallback(async (force = false) => {
+    setSyncingFeed(true);
     try {
-      const [approvedApps, activeNotes] = await Promise.all([
-        fetchApprovedStoreApplications().catch(() => []),
-        fetchActiveAnnouncements().catch(() => []),
-      ]);
-      setCommunityListings(approvedApps);
-      setAnnouncements(activeNotes);
+      const res = await fetch(`/api/dev-store/live-feed?kind=all&country=in${force ? '&force=1' : ''}`);
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        ok?: boolean;
+        items?: StoreListingItem[];
+        lastSyncedAt?: string;
+        newlyDiscoveredCount?: number;
+      };
+      if (data.ok && Array.isArray(data.items)) {
+        setLiveFeedListings(data.items);
+        setLastSyncedAt(data.lastSyncedAt || new Date().toISOString());
+        if (data.newlyDiscoveredCount && data.newlyDiscoveredCount > 0) {
+          setLiveUpdateNotice(
+            `Live feed refreshed — ${data.newlyDiscoveredCount} new official entries discovered.`
+          );
+        }
+      }
+    } catch {
+      // Keep existing catalog visible on transient network error
     } finally {
-      setLoadingStore(false);
+      setSyncingFeed(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadStoreData();
-  }, [loadStoreData]);
+    void syncLiveFeed(false);
+  }, [syncLiveFeed]);
+
+  // Automatic periodic refresh every 30s while Auto-Sync is enabled (backend safely caches 60s)
+  useEffect(() => {
+    if (!autoSyncEnabled) return;
+    const timer = window.setInterval(() => {
+      void syncLiveFeed(false);
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [autoSyncEnabled, syncLiveFeed]);
+
+  // Live debounced search across official public App & Game stores when user types 2+ chars
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (q.length < 2) {
+      setLiveSearchListings([]);
+      setLiveSearchLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setLiveSearchLoading(true);
+      try {
+        const res = await fetch(
+          `/api/dev-store/live-search?q=${encodeURIComponent(q)}&kind=${storeKind}&country=in`,
+          { signal: controller.signal }
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as { ok?: boolean; items?: StoreListingItem[] };
+        if (data.ok && Array.isArray(data.items)) {
+          setLiveSearchListings(data.items);
+        }
+      } catch {
+        // Ignore aborted or transient search errors
+      } finally {
+        setLiveSearchLoading(false);
+      }
+    }, 450);
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery, storeKind]);
 
   const allListings = useMemo(() => {
     const map = new Map<string, StoreListingItem>();
@@ -149,8 +270,18 @@ export function M2MStorePage({
         map.set(item.id, item);
       }
     }
+    for (const item of liveFeedListings) {
+      if (!map.has(item.id)) {
+        map.set(item.id, item);
+      }
+    }
+    for (const item of liveSearchListings) {
+      if (!map.has(item.id)) {
+        map.set(item.id, item);
+      }
+    }
     return Array.from(map.values());
-  }, [communityListings]);
+  }, [communityListings, liveFeedListings, liveSearchListings]);
 
   const filteredListings = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -190,6 +321,19 @@ export function M2MStorePage({
       );
     });
   }, [allListings, storeKind, sourceFilter, platformFilter, selectedCategory, searchQuery]);
+
+  const paginatedListings = useMemo(
+    () => filteredListings.slice(0, visibleLimit),
+    [filteredListings, visibleLimit]
+  );
+
+  const googlePlaySearchUrl = useMemo(() => {
+    const q = searchQuery.trim();
+    const catParam = storeKind === 'game' ? 'games' : 'apps';
+    return q
+      ? `https://play.google.com/store/search?q=${encodeURIComponent(q)}&c=${catParam}`
+      : `https://play.google.com/store/${catParam}`;
+  }, [searchQuery, storeKind]);
 
   const openListingDetails = async (item: StoreListingItem) => {
     setActiveListing(item);
@@ -380,6 +524,51 @@ export function M2MStorePage({
     [allListings]
   );
 
+  const hubIdSet = useMemo(() => new Set(hubItems.map((entry) => entry.id)), [hubItems]);
+
+  const handleToggleHubItem = useCallback((item: StoreListingItem) => {
+    setHubItems((prev) => {
+      const exists = prev.some((entry) => entry.id === item.id);
+      if (exists) {
+        setLiveUpdateNotice(`${item.title} removed from My Hub.`);
+        return removeHubItem(prev, item.id);
+      }
+      setLiveUpdateNotice(`${item.title} added to My Hub — opens on demand with 0 MB APK install.`);
+      return addHubItem(prev, item);
+    });
+  }, []);
+
+  const handleAddEssentials = useCallback(() => {
+    const pool = new Map<string, StoreListingItem>();
+    for (const item of OFFICIAL_AND_GOOGLE_PLAY_CATALOG) pool.set(item.id, item);
+    for (const item of allListings) pool.set(item.id, item);
+    const starterItems = ESSENTIAL_STARTER_IDS.map((id) => pool.get(id)).filter(
+      (item): item is StoreListingItem => Boolean(item)
+    );
+    setHubItems((prev) => {
+      const next = addManyHubItems(prev, starterItems);
+      const added = next.length - prev.length;
+      setLiveUpdateNotice(
+        added > 0
+          ? `Added ${added} popular essentials to My Hub.`
+          : 'All popular essentials are already in My Hub.'
+      );
+      return next;
+    });
+  }, [allListings]);
+
+  const handleOpenHubListingById = useCallback(
+    (id: string) => {
+      const match =
+        allListings.find((item) => item.id === id) ||
+        OFFICIAL_AND_GOOGLE_PLAY_CATALOG.find((item) => item.id === id);
+      if (match) {
+        void openListingDetails(match);
+      }
+    },
+    [allListings]
+  );
+
   return (
     <div className="flex-1 min-h-0 overflow-y-auto bg-[#F6F8FC] dark:bg-[#101629] text-[#101629] dark:text-white">
       <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-7">
@@ -389,11 +578,12 @@ export function M2MStorePage({
             <button
               type="button"
               onClick={() => {
+                setActiveSection('app');
                 setStoreKind('app');
                 setSelectedCategory('all');
               }}
               className={`min-h-[44px] px-4 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-2 transition-all whitespace-nowrap ${
-                storeKind === 'app'
+                activeSection === 'app'
                   ? 'm2m-gradient-primary text-white shadow-md'
                   : 'bg-white dark:bg-[#172038] border border-[#101629]/10 dark:border-white/10 text-[#525E7A] dark:text-[#A4ADC2] hover:text-[#101629] dark:hover:text-white'
               }`}
@@ -405,17 +595,31 @@ export function M2MStorePage({
             <button
               type="button"
               onClick={() => {
+                setActiveSection('game');
                 setStoreKind('game');
                 setSelectedCategory('all');
               }}
               className={`min-h-[44px] px-4 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-2 transition-all whitespace-nowrap ${
-                storeKind === 'game'
+                activeSection === 'game'
                   ? 'm2m-gradient-primary text-white shadow-md'
                   : 'bg-white dark:bg-[#172038] border border-[#101629]/10 dark:border-white/10 text-[#525E7A] dark:text-[#A4ADC2] hover:text-[#101629] dark:hover:text-white'
               }`}
             >
               <Gamepad2 className="w-4 h-4" />
               <span>M2M Games Store ({totalGameCount})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveSection('hub')}
+              className={`min-h-[44px] px-4 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-2 transition-all whitespace-nowrap tabular-nums ${
+                activeSection === 'hub'
+                  ? 'm2m-gradient-primary text-white shadow-md'
+                  : 'bg-white dark:bg-[#172038] border border-[#16C7DF]/35 text-[#0B8294] dark:text-[#7CE8F7] hover:border-[#16C7DF]'
+              }`}
+            >
+              <LayoutGrid className="w-4 h-4" />
+              <span>My Hub ({hubItems.length})</span>
             </button>
           </div>
 
@@ -451,6 +655,39 @@ export function M2MStorePage({
           </div>
         )}
 
+        {activeSection === 'hub' ? (
+          <div className="space-y-4">
+            {liveUpdateNotice && (
+              <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-600/10 border border-emerald-600/25 text-xs text-emerald-800 dark:text-emerald-200">
+                <span>{liveUpdateNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setLiveUpdateNotice(null)}
+                  aria-label="Dismiss update notice"
+                  className="p-0.5 hover:opacity-75"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+            <MyHubSection
+              hubItems={hubItems}
+              onRemove={(id) => setHubItems((prev) => removeHubItem(prev, id))}
+              onOpened={(id) => setHubItems((prev) => touchHubItemOpened(prev, id))}
+              onAddEssentials={handleAddEssentials}
+              onBrowseStore={(kind) => {
+                setActiveSection(kind);
+                setStoreKind(kind);
+                setSelectedCategory('all');
+              }}
+              onOpenListingById={handleOpenHubListingById}
+              onOpenSandbox={(payload) => setSandboxModal(payload)}
+              onNavigate={onNavigate}
+              catalogItems={allListings}
+            />
+          </div>
+        ) : (
+        <>
         {/* Marketplace Hero Banner */}
         <section className="relative overflow-hidden rounded-2xl border border-[#101629]/12 dark:border-white/12 bg-[#101629] text-white">
           <img
@@ -551,10 +788,77 @@ export function M2MStorePage({
                 <option value="all">All Trusted Sources</option>
                 <option value="m2m_official">M2M AI Official</option>
                 <option value="google_play_verified">Google Play Store Directory</option>
+                <option value="live_official_feed">Live Auto-Synced Feed</option>
                 <option value="m2m_developer">Community Developers</option>
               </select>
             </div>
           </div>
+
+          {/* Live Auto-Sync Controls */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-[#101629]/8 dark:border-white/8 text-xs text-[#525E7A] dark:text-[#A4ADC2]">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="font-semibold text-[#101629] dark:text-white">
+                {autoSyncEnabled ? 'Real-Time Sync On' : 'Auto-Sync Paused'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">
+                {liveFeedListings.length > 0
+                  ? `${liveFeedListings.length} live official entries synced`
+                  : 'Syncing live official feeds...'}
+              </span>
+              {lastSyncedAt && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums">
+                    Updated {new Date(lastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                  </span>
+                </>
+              )}
+              {liveSearchLoading && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-[#8055F7] dark:text-[#16C7DF] font-medium">Searching live stores...</span>
+                </>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setAutoSyncEnabled((prev) => !prev)}
+                className={`min-h-[34px] px-3 py-1 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
+                  autoSyncEnabled
+                    ? 'border-emerald-600/35 bg-emerald-600/10 text-emerald-700 dark:text-emerald-300'
+                    : 'border-[#101629]/15 dark:border-white/15 bg-[#F6F8FC] dark:bg-[#101629] text-[#525E7A] dark:text-[#A4ADC2]'
+                }`}
+              >
+                {autoSyncEnabled ? 'Pause Auto-Sync' : 'Resume Auto-Sync'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void syncLiveFeed(true)}
+                disabled={syncingFeed}
+                className="min-h-[34px] px-3 py-1 rounded-lg border border-[#16C7DF]/40 bg-[#16C7DF]/10 text-[#0B8294] dark:text-[#7CE8F7] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncingFeed ? 'animate-spin' : ''}`} />
+                <span>{syncingFeed ? 'Syncing...' : 'Sync Now'}</span>
+              </button>
+            </div>
+          </div>
+
+          {liveUpdateNotice && (
+            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-600/10 border border-emerald-600/25 text-xs text-emerald-800 dark:text-emerald-200">
+              <span>{liveUpdateNotice}</span>
+              <button
+                type="button"
+                onClick={() => setLiveUpdateNotice(null)}
+                aria-label="Dismiss update notice"
+                className="p-0.5 hover:opacity-75"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
           {/* Discovery + Category Tab Strip */}
           <div className="space-y-2">
@@ -647,24 +951,58 @@ export function M2MStorePage({
         ) : filteredListings.length === 0 ? (
           <div className="p-10 rounded-2xl border border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#172038] text-center space-y-3">
             <p className="text-sm font-semibold text-[#101629] dark:text-white">
-              No {storeKind === 'app' ? 'applications' : 'games'} matched your current filters.
+              No {storeKind === 'app' ? 'applications' : 'games'} matched your current filters in the M2M directory.
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                setSearchQuery('');
-                setSelectedCategory('all');
-                setPlatformFilter('all');
-                setSourceFilter('all');
-              }}
-              className="min-h-[40px] px-4 py-2 rounded-xl m2m-gradient-primary text-white text-xs font-semibold"
-            >
-              Reset Store Filters
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setSelectedCategory('all');
+                  setPlatformFilter('all');
+                  setSourceFilter('all');
+                }}
+                className="min-h-[40px] px-4 py-2 rounded-xl m2m-gradient-primary text-white text-xs font-semibold"
+              >
+                Reset Store Filters
+              </button>
+              <a
+                href={googlePlaySearchUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[40px] px-4 py-2 rounded-xl border border-emerald-600/35 bg-emerald-600/10 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-emerald-600/20"
+              >
+                <span>Search on Google Play</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
           </div>
         ) : (
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {filteredListings.map((item) => {
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#525E7A] dark:text-[#A4ADC2]">
+              <span className="tabular-nums">
+                Showing {paginatedListings.length} of {filteredListings.length} verified{' '}
+                {storeKind === 'app' ? 'apps' : 'games'}
+              </span>
+              <a
+                href={googlePlaySearchUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap"
+              >
+                <span>
+                  {searchQuery.trim()
+                    ? `Search "${searchQuery.trim()}" on Google Play`
+                    : storeKind === 'game'
+                      ? 'Browse millions more games on Google Play'
+                      : 'Browse more apps on Google Play'}
+                </span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
+
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {paginatedListings.map((item) => {
               const catName =
                 (item.kind === 'app'
                   ? ALL_APP_CATEGORIES.find((c) => c.id === item.category)?.name
@@ -679,10 +1017,18 @@ export function M2MStorePage({
                   <div className="space-y-3.5">
                     <div className="flex items-start gap-3.5">
                       <img
-                        src={item.iconUrl || STORE_ARTWORK.appTile}
+                        src={resolveDisplayIcon(item)}
                         alt={item.title}
+                        loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
-                        className="w-14 h-14 rounded-2xl object-cover border border-[#101629]/10 dark:border-white/10 shrink-0 bg-[#101629]"
+                        onError={(e) => {
+                          const img = e.currentTarget;
+                          if (img.dataset.fallbackApplied === '1') return;
+                          img.dataset.fallbackApplied = '1';
+                          img.src = STORE_ARTWORK.appTile;
+                        }}
+                        className="w-14 h-14 rounded-2xl object-cover border border-[#101629]/10 dark:border-white/10 shrink-0 bg-white dark:bg-[#101629]"
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
@@ -725,9 +1071,30 @@ export function M2MStorePage({
                   </div>
 
                   <div className="mt-4 pt-3.5 border-t border-[#101629]/8 dark:border-white/8 flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                      Free Distribution
-                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleToggleHubItem(item);
+                      }}
+                      className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
+                        hubIdSet.has(item.id)
+                          ? 'bg-emerald-600/12 border border-emerald-600/35 text-emerald-700 dark:text-emerald-300'
+                          : 'border border-[#16C7DF]/35 bg-[#16C7DF]/8 text-[#0B8294] dark:text-[#7CE8F7] hover:bg-[#16C7DF]/18'
+                      }`}
+                    >
+                      {hubIdSet.has(item.id) ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          <span>In Hub</span>
+                        </>
+                      ) : (
+                        <>
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>My Hub</span>
+                        </>
+                      )}
+                    </button>
                     <button
                       type="button"
                       onClick={(e) => {
@@ -741,8 +1108,23 @@ export function M2MStorePage({
                   </div>
                 </article>
               );
-            })}
+              })}
+            </div>
+
+            {filteredListings.length > visibleLimit && (
+              <div className="flex justify-center pt-1">
+                <button
+                  type="button"
+                  onClick={() => setVisibleLimit((prev) => prev + 24)}
+                  className="min-h-[42px] px-6 py-2 rounded-xl border border-[#16C7DF]/40 bg-white dark:bg-[#172038] hover:border-[#8055F7] text-xs font-bold text-[#0B8294] dark:text-[#16C7DF] transition-colors tabular-nums"
+                >
+                  Load More {storeKind === 'app' ? 'Apps' : 'Games'} ({filteredListings.length - visibleLimit} remaining)
+                </button>
+              </div>
+            )}
           </div>
+        )}
+        </>
         )}
 
         {/* Distribution Compliance Footer */}
@@ -780,9 +1162,16 @@ export function M2MStorePage({
             <div className="sticky top-0 z-10 px-5 py-4 border-b border-[#101629]/10 dark:border-white/10 bg-white/95 dark:bg-[#172038]/95 backdrop-blur-md flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <img
-                  src={activeListing.iconUrl || STORE_ARTWORK.appTile}
+                  src={resolveDisplayIcon(activeListing)}
                   alt={activeListing.title}
-                  className="w-11 h-11 rounded-xl object-cover shrink-0 bg-[#101629]"
+                  referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    const img = e.currentTarget;
+                    if (img.dataset.fallbackApplied === '1') return;
+                    img.dataset.fallbackApplied = '1';
+                    img.src = STORE_ARTWORK.appTile;
+                  }}
+                  className="w-11 h-11 rounded-xl object-cover shrink-0 bg-white dark:bg-[#101629] border border-[#101629]/10 dark:border-white/10"
                 />
                 <div className="min-w-0">
                   <h2 className="text-base sm:text-lg font-bold truncate">{activeListing.title}</h2>
@@ -882,6 +1271,19 @@ export function M2MStorePage({
                     </button>
                   )}
 
+                  {!activeListing.playStoreUrl && activeListing.playStoreSearchUrl && (
+                    <a
+                      href={activeListing.playStoreSearchUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                    >
+                      <Smartphone className="w-3.5 h-3.5" />
+                      <span>Find on Google Play</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+
                   {activeListing.appStoreUrl && (
                     <button
                       type="button"
@@ -903,6 +1305,45 @@ export function M2MStorePage({
                       <span>Download Verified Build</span>
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={() => handleToggleHubItem(activeListing)}
+                    className={`min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+                      hubIdSet.has(activeListing.id)
+                        ? 'border border-emerald-600/35 bg-emerald-600/12 text-emerald-700 dark:text-emerald-300'
+                        : 'border border-[#16C7DF]/40 bg-[#16C7DF]/10 text-[#0B8294] dark:text-[#7CE8F7] hover:bg-[#16C7DF]/20'
+                    }`}
+                  >
+                    {hubIdSet.has(activeListing.id) ? (
+                      <>
+                        <BookmarkCheck className="w-3.5 h-3.5" />
+                        <span>In My Hub</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add to My Hub</span>
+                      </>
+                    )}
+                  </button>
+
+                  {activeListing.webLaunchUrl &&
+                    isExternalHttpUrl(activeListing.webLaunchUrl) &&
+                    !activeListing.builtinToolId &&
+                    activeListing.kind !== 'game' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHubItems((prev) => touchHubItemOpened(prev, activeListing.id));
+                          launchInM2MBrowser(activeListing.webLaunchUrl!, onNavigate);
+                        }}
+                        className="min-h-[42px] px-4 py-2 rounded-xl m2m-gradient-primary text-white text-xs font-bold inline-flex items-center gap-1.5"
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                        <span>Open in M2M Browser</span>
+                      </button>
+                    )}
 
                   {activeListing.webLaunchUrl && !activeListing.builtinToolId && activeListing.kind !== 'game' && (
                     <button

@@ -16,6 +16,14 @@ import {
   verifyDeveloperRegistrationPayment,
   type DevProductClass,
 } from '../services/developerStoreService.ts';
+import {
+  getLiveStoreFeed,
+  searchLiveOfficialStores,
+} from '../services/liveStoreFeedService.ts';
+import {
+  isValidPlayPackageId,
+  resolveOfficialStoreIcon,
+} from '../services/storeIconService.ts';
 
 export function createDeveloperStoreRouter(): express.Router {
   const router = express.Router();
@@ -30,6 +38,12 @@ export function createDeveloperStoreRouter(): express.Router {
     windowMs: 60 * 1000,
     maxRequests: 25,
     prefix: 'dev_store_scan',
+  });
+
+  const iconLimiter = createRateLimiter({
+    windowMs: 60 * 1000,
+    maxRequests: 600,
+    prefix: 'dev_store_icon',
   });
 
   router.get('/health', (_req, res) => {
@@ -194,6 +208,89 @@ export function createDeveloperStoreRouter(): express.Router {
       verifiedAt: new Date().toISOString(),
       cspProtected: true,
     });
+  });
+
+  router.get('/live-feed', scanLimiter, async (req, res) => {
+    const rawKind = typeof req.query.kind === 'string' ? req.query.kind.trim().toLowerCase() : 'all';
+    const kind = rawKind === 'app' || rawKind === 'game' ? rawKind : 'all';
+    const country = typeof req.query.country === 'string' ? req.query.country.trim().toLowerCase() : 'in';
+    const force = req.query.force === '1' || req.query.force === 'true';
+
+    try {
+      const feed = await getLiveStoreFeed({ kind, country, force });
+      res.json(feed);
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to refresh live app store feed.',
+      });
+    }
+  });
+
+  router.get('/live-search', scanLimiter, async (req, res) => {
+    const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const rawKind = typeof req.query.kind === 'string' ? req.query.kind.trim().toLowerCase() : '';
+    const kind = rawKind === 'app' || rawKind === 'game' ? rawKind : undefined;
+    const country = typeof req.query.country === 'string' ? req.query.country.trim().toLowerCase() : 'in';
+
+    if (query.length < 2) {
+      res.json({ ok: true, query, country, items: [] });
+      return;
+    }
+
+    try {
+      const result = await searchLiveOfficialStores({ query, kind, country });
+      res.json(result);
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to search live official stores.',
+      });
+    }
+  });
+
+  router.get('/app-icon', iconLimiter, async (req, res) => {
+    const pkg = typeof req.query.pkg === 'string' ? req.query.pkg.trim() : '';
+    const title = typeof req.query.title === 'string' ? req.query.title.trim().slice(0, 100) : '';
+    if (!isValidPlayPackageId(pkg)) {
+      res.status(400).json({ error: 'Invalid package identifier.' });
+      return;
+    }
+
+    const iconUrl = await resolveOfficialStoreIcon(pkg, title);
+    if (!iconUrl) {
+      res.status(404).end();
+      return;
+    }
+
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.redirect(302, iconUrl);
+  });
+
+  router.get('/icons', iconLimiter, async (req, res) => {
+    const rawPkgs = typeof req.query.pkgs === 'string' ? req.query.pkgs : '';
+    const pkgs = Array.from(
+      new Set(
+        rawPkgs
+          .split(',')
+          .map((p) => p.trim())
+          .filter((p) => isValidPlayPackageId(p))
+      )
+    ).slice(0, 40);
+
+    const entries = await Promise.all(
+      pkgs.map(async (pkg) => {
+        const iconUrl = await resolveOfficialStoreIcon(pkg);
+        return [pkg, iconUrl] as const;
+      })
+    );
+
+    const icons: Record<string, string> = {};
+    for (const [pkg, url] of entries) {
+      if (url) icons[pkg] = url;
+    }
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.json({ ok: true, icons });
   });
 
   return router;

@@ -5,6 +5,7 @@ import {
   getDocs,
   increment,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -13,6 +14,7 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from './firebase';
 import { handleFirestoreError, OperationType } from './firestoreErrors';
@@ -290,6 +292,40 @@ export async function fetchApprovedStoreApplications(): Promise<StoreListingItem
   }
 }
 
+export function subscribeApprovedStoreApplications(
+  onUpdate: (items: StoreListingItem[], newlyAddedCount: number) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const path = 'applications';
+  const q = query(
+    collection(db, path),
+    where('status', '==', 'approved'),
+    limit(150)
+  );
+  let hasInitialized = false;
+  const knownIds = new Set<string>();
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) =>
+        mapStoreApplicationToListing(d.data() as StoreApplicationRecord)
+      );
+      let newlyAddedCount = 0;
+      for (const item of items) {
+        if (hasInitialized && !knownIds.has(item.id)) {
+          newlyAddedCount += 1;
+        }
+        knownIds.add(item.id);
+      }
+      hasInitialized = true;
+      onUpdate(items, newlyAddedCount);
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
 export async function fetchActiveAnnouncements(): Promise<StoreAnnouncementRecord[]> {
   const path = 'storeAnnouncements';
   try {
@@ -303,6 +339,27 @@ export async function fetchActiveAnnouncements(): Promise<StoreAnnouncementRecor
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
+}
+
+export function subscribeActiveAnnouncements(
+  onUpdate: (items: StoreAnnouncementRecord[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const path = 'storeAnnouncements';
+  const q = query(
+    collection(db, path),
+    where('active', '==', true),
+    limit(10)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(snap.docs.map((d) => d.data() as StoreAnnouncementRecord));
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
 }
 
 export async function fetchReviewsForListing(

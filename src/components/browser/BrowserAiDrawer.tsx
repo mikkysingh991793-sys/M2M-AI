@@ -16,7 +16,10 @@ import {
   Mail,
   Mic,
   MicOff,
+  NotebookPen,
   PenTool,
+  Radar,
+  Save,
   Search,
   ShieldCheck,
   ShoppingBag,
@@ -27,6 +30,7 @@ import {
   Youtube,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { saveBrowserReadingNote } from '../../lib/firestoreService';
 import { MarkdownMessage } from '../MarkdownMessage';
 
 export type BrowserAiAction =
@@ -43,7 +47,9 @@ export type BrowserAiAction =
   | 'writing'
   | 'coding'
   | 'email_doc'
-  | 'pdf_qa';
+  | 'pdf_qa'
+  | 'analyze'
+  | 'notes';
 
 export interface OpenTabAiContext {
   id: string;
@@ -61,6 +67,7 @@ interface BrowserAiDrawerProps {
   openTabs?: OpenTabAiContext[];
   onOpenAuth?: (mode: 'login' | 'signup') => void;
   onOpenBilling?: () => void;
+  onNoteSaved?: () => void;
 }
 
 const TARGET_LANGUAGES = [
@@ -105,6 +112,8 @@ const AI_MODES: Array<{
   { id: 'coding', label: 'Coding', icon: Code2 },
   { id: 'email_doc', label: 'Email / Doc', icon: Mail },
   { id: 'pdf_qa', label: 'PDF Q&A', icon: FileText },
+  { id: 'analyze', label: 'Analyze', icon: Radar },
+  { id: 'notes', label: 'Notes', icon: NotebookPen },
 ];
 
 export function BrowserAiDrawer({
@@ -116,6 +125,7 @@ export function BrowserAiDrawer({
   openTabs = [],
   onOpenAuth,
   onOpenBilling,
+  onNoteSaved,
 }: BrowserAiDrawerProps) {
   const { firebaseUser, userProfile, isAdmin } = useAuth();
   const [action, setAction] = useState<BrowserAiAction>('summarize');
@@ -132,6 +142,8 @@ export function BrowserAiDrawer({
   const [sources, setSources] = useState<Array<{ title: string; uri: string }>>([]);
   const [injectionNotice, setInjectionNotice] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [savingNote, setSavingNote] = useState(false);
+  const [noteSaved, setNoteSaved] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [listening, setListening] = useState(false);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
@@ -341,7 +353,46 @@ export function BrowserAiDrawer({
     }
   };
 
+  const handleSaveAsNote = async () => {
+    if (!answer) return;
+    if (!firebaseUser) {
+      setError('Sign in to save AI notes to your cloud Reading List.');
+      return;
+    }
+    setSavingNote(true);
+    setError(null);
+    try {
+      await saveBrowserReadingNote({
+        userId: firebaseUser.uid,
+        kind: 'page_note',
+        title: `${activeModeObj.label}: ${pageTitle || pageUrl || 'M2M Browser Note'}`.slice(0, 180),
+        url: /^https?:\/\//i.test(pageUrl) ? pageUrl : 'https://m2mai.online/m2m-browser',
+        tagsCsv: action,
+        contentPayload: answer.slice(0, 15500),
+        isEncrypted: false,
+      });
+      setNoteSaved(true);
+      onNoteSaved?.();
+      setTimeout(() => setNoteSaved(false), 2400);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save note right now.');
+    } finally {
+      setSavingNote(false);
+    }
+  };
+
   const activeModeObj = AI_MODES.find((m) => m.id === action) || AI_MODES[0];
+  const planLabel = isAdmin
+    ? 'Admin'
+    : userProfile?.plan === 'enterprise'
+      ? 'Ultimate'
+      : userProfile?.plan === 'pro'
+        ? 'Pro'
+        : userProfile?.plan === 'basic'
+          ? 'Basic'
+          : 'Free';
+  const dailyLimit = userProfile?.dailyLimit ?? 25;
+  const dailyUsed = userProfile?.requestsToday ?? 0;
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs">
@@ -374,10 +425,10 @@ export function BrowserAiDrawer({
         <div className="px-4 py-2 bg-[#0D1324] border-b border-white/10 flex items-center justify-between gap-2 text-[11px] text-slate-300">
           <span className="inline-flex items-center gap-1.5 truncate">
             <ShieldCheck className="w-3.5 h-3.5 text-[#16C7DF] shrink-0" />
-            <span className="truncate">Webpage text is sandboxed from system instructions</span>
+            <span className="truncate">Prompt-injection isolated · {planLabel} plan</span>
           </span>
           <span className="text-[10px] font-mono text-slate-400 whitespace-nowrap shrink-0 tabular-nums">
-            {openTabs.length} tabs
+            {firebaseUser ? `${dailyUsed}/${dailyLimit}/day` : `${openTabs.length} tabs`}
           </span>
         </div>
 
@@ -614,6 +665,15 @@ export function BrowserAiDrawer({
                   </button>
                   <button
                     type="button"
+                    disabled={savingNote}
+                    onClick={() => void handleSaveAsNote()}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-white/15 hover:bg-white/10 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 disabled:opacity-60"
+                  >
+                    {noteSaved ? <Check className="w-3 h-3 text-emerald-400" /> : <Save className="w-3 h-3" />}
+                    <span>{noteSaved ? 'Saved' : savingNote ? 'Saving...' : 'Save Note'}</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => void handleCopy()}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-white/15 hover:bg-white/10 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0"
                   >
@@ -648,9 +708,9 @@ export function BrowserAiDrawer({
           ) : (
             <div className="py-10 text-center space-y-2.5 text-xs text-slate-400">
               <Sparkles className="w-8 h-8 text-[#8055F7] mx-auto" />
-              <p className="font-semibold text-slate-200">Supersmart Browser AI Ready</p>
+              <p className="font-semibold text-slate-200">M2M Browser AI Ready</p>
               <p className="leading-relaxed max-w-xs mx-auto">
-                Summarize webpages, translate full articles (Hindi, English &amp; 18+ languages), compare open tabs, summarize YouTube videos, review PDFs, or use voice commands.
+                16 modes: Summarize, Translate (19+ languages), Analyze Website, Generate &amp; Save Notes, Multi-Tab Compare, YouTube AI, PDF Q&amp;A, Coding, Writing &amp; Voice.
               </p>
             </div>
           )}

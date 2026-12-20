@@ -88,7 +88,7 @@ function pruneExpiredSessions(): void {
 
 export function createBrowserProxySession(
   isIncognito: boolean,
-  uaMode: BrowserUserAgentMode = 'mobile',
+  uaMode: BrowserUserAgentMode = 'desktop',
   safeMode = true
 ): { sessionId: string; sig: string; isIncognito: boolean; uaMode: BrowserUserAgentMode; safeMode: boolean } {
   pruneExpiredSessions();
@@ -718,13 +718,21 @@ function buildRuntimeShimScript(params: {
 
   function toProxy(raw) {
     if (typeof raw !== "string") return raw;
-    if (raw.indexOf("/api/browser/p?") === 0) {
+    if (!raw || raw.charAt(0) === "#" || /^(?:javascript|data|blob|mailto|tel|sms|about|vbscript):/i.test(raw.trim())) {
+      return raw;
+    }
+    if (raw.indexOf("/api/browser/") === 0) {
       return raw;
     }
     if (raw.indexOf("/api/browser/p?") !== -1) {
       var relIdx = raw.indexOf("/api/browser/p?");
       return raw.slice(relIdx);
     }
+    try {
+      if (NativeLocation && NativeLocation.origin && raw.indexOf(NativeLocation.origin + "/api/browser/") === 0) {
+        return raw.slice(NativeLocation.origin.length);
+      }
+    } catch (_pOrigErr) {}
     var abs = toAbs(raw);
     if (!abs) return raw;
     return PROXY_BASE + encodeURIComponent(abs);
@@ -1352,8 +1360,12 @@ function buildRuntimeShimScript(params: {
         targetUrlStr = input.url;
       }
 
-      if (!targetUrlStr) {
-        return trackFetchResponse(NativeFetch(input, init));
+      if (!targetUrlStr || /^(?:data|blob|about):/i.test(targetUrlStr.trim())) {
+        return NativeFetch(input, init);
+      }
+
+      if (targetUrlStr.indexOf("/api/browser/session/") !== -1) {
+        return NativeFetch(input, init);
       }
 
       var proxiedUrl = toProxy(targetUrlStr);
@@ -1411,19 +1423,23 @@ function buildRuntimeShimScript(params: {
     var origSend = window.XMLHttpRequest.prototype.send;
     window.XMLHttpRequest.prototype.open = function(method, url) {
       var args = Array.prototype.slice.call(arguments);
-      if (typeof url === "string") {
-        args[1] = toProxy(url);
-      } else if (url && typeof url === "object" && NativeURL && url instanceof NativeURL) {
-        args[1] = toProxy(url.toString());
+      var rawU = typeof url === "string" ? url : (url && typeof url === "object" && NativeURL && url instanceof NativeURL ? url.toString() : "");
+      if (rawU) {
+        this.__m2mRawUrl = rawU;
+        args[1] = toProxy(rawU);
       }
       return origOpen.apply(this, args);
     };
     window.XMLHttpRequest.prototype.send = function() {
       var xhr = this;
       try {
-        var pendingCk = getPendingCookieHeaderValue();
-        if (pendingCk) {
-          xhr.setRequestHeader("X-M2M-Client-Cookies", pendingCk);
+        var openedU = typeof xhr.__m2mRawUrl === "string" ? xhr.__m2mRawUrl.trim() : "";
+        var skipCookieHdr = !openedU || /^(?:data|blob|about):/i.test(openedU) || openedU.indexOf("/api/browser/session/") !== -1;
+        if (!skipCookieHdr) {
+          var pendingCk = getPendingCookieHeaderValue();
+          if (pendingCk) {
+            xhr.setRequestHeader("X-M2M-Client-Cookies", pendingCk);
+          }
         }
       } catch (_hErr) {}
       try {
@@ -1511,12 +1527,13 @@ function buildRuntimeShimScript(params: {
   patchUrlProp(window.HTMLImageElement, "src");
   patchUrlProp(window.HTMLIFrameElement, "src");
   patchUrlProp(window.HTMLMediaElement, "src");
+  patchUrlProp(window.HTMLSourceElement, "src");
   patchUrlProp(window.HTMLLinkElement, "href");
   patchUrlProp(window.HTMLAnchorElement, "href");
   patchUrlProp(window.HTMLFormElement, "action");
 
   // Capture link clicks (including <a download> & direct archive/document files) & GET/POST form submits
-  var DOWNLOAD_EXT_RE = /\.(pdf|zip|rar|7z|tar|gz|apk|exe|dmg|iso|msi|doc|docx|xls|xlsx|ppt|pptx|csv|epub)(\?.*)?$/i;
+  var DOWNLOAD_EXT_RE = /\\.(pdf|zip|rar|7z|tar|gz|apk|exe|dmg|iso|msi|doc|docx|xls|xlsx|ppt|pptx|csv|epub)(\\?.*)?$/i;
   document.addEventListener("click", function(ev) {
     var el = ev.target && ev.target.closest ? ev.target.closest("a[href]") : null;
     if (!el) return;
@@ -1711,11 +1728,11 @@ function rewriteHtmlDocument(params: {
     }
   }
 
-  // Remove frame-blocking meta tags, existing <base> tags, and blocking crossorigin/integrity attrs on proxied scripts/links
+  // Remove frame-blocking meta tags, existing <base> tags, and blocking crossorigin/integrity attrs on proxied scripts/links/media
   out = out
-    .replace(/<meta[^>]+http-equiv\s*=\s*["']?\s*(?:content-security-policy|x-frame-options)\s*["']?[^>]*>/gi, '')
+    .replace(/<meta[^>]+http-equiv\s*=\s*["']?\s*(?:content-security-policy|content-security-policy-report-only|x-frame-options|cross-origin-embedder-policy|cross-origin-opener-policy|cross-origin-resource-policy)\s*["']?[^>]*>/gi, '')
     .replace(/<base\b[^>]*>/gi, '')
-    .replace(/(<(?:script|link|img)\b[^>]*?)\s+crossorigin(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?/gi, '$1')
+    .replace(/(<(?:script|link|img|video|audio|source|track)\b[^>]*?)\s+crossorigin(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?/gi, '$1')
     .replace(/(<(?:script|link)\b[^>]*?)\s+integrity\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '$1');
 
   // Rewrite <meta http-equiv="refresh" content="0;url=..."> to stay inside proxy
@@ -2461,12 +2478,44 @@ export async function handleBrowserProxyRequest(req: Request, res: Response): Pr
   try {
     for (let hop = 0; hop < 10; hop++) {
       const { header: cookieHeader } = buildCookieHeader(sess, currentUrl);
-      const reqAccept =
-        typeof req.headers.accept === 'string' && req.headers.accept && req.headers.accept !== '*/*'
-          ? req.headers.accept
-          : 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8';
+      const clientSecFetchDest =
+        typeof req.headers['sec-fetch-dest'] === 'string'
+          ? req.headers['sec-fetch-dest'].trim().toLowerCase()
+          : '';
+      const rawClientAccept =
+        typeof req.headers.accept === 'string' ? req.headers.accept.trim() : '';
+      const lowerPathname = currentUrl.pathname.toLowerCase();
+      const looksLikeSubresourcePath =
+        /\.(?:js|mjs|cjs|css|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|otf|eot|json|xml|wasm|mp4|webm|mp3|m4a|m3u8|ts|map)$/i.test(
+          lowerPathname
+        );
       const isHtmlDocRequest =
-        reqAccept.includes('text/html') || reqAccept.includes('application/xhtml+xml');
+        clientSecFetchDest === 'document' ||
+        clientSecFetchDest === 'iframe' ||
+        clientSecFetchDest === 'frame' ||
+        (!clientSecFetchDest &&
+          !looksLikeSubresourcePath &&
+          (rawClientAccept.includes('text/html') ||
+            rawClientAccept.includes('application/xhtml+xml')));
+      const reqAccept = rawClientAccept
+        ? isHtmlDocRequest && rawClientAccept === '*/*'
+          ? 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8'
+          : rawClientAccept
+        : isHtmlDocRequest
+          ? 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8'
+          : '*/*';
+      const subresourceDest =
+        clientSecFetchDest && clientSecFetchDest !== 'document' && clientSecFetchDest !== 'iframe'
+          ? clientSecFetchDest
+          : /\.(?:js|mjs|cjs)$/i.test(lowerPathname)
+            ? 'script'
+            : /\.css$/i.test(lowerPathname)
+              ? 'style'
+              : /\.(?:png|jpe?g|gif|webp|avif|svg|ico)$/i.test(lowerPathname)
+                ? 'image'
+                : /\.(?:woff2?|ttf|otf|eot)$/i.test(lowerPathname)
+                  ? 'font'
+                  : 'empty';
       const targetHost = currentUrl.hostname.toLowerCase();
       const requiresSecFetchHeaders =
         targetHost.endsWith('facebook.com') ||
@@ -2475,10 +2524,22 @@ export async function handleBrowserProxyRequest(req: Request, res: Response): Pr
         targetHost.endsWith('messenger.com') ||
         targetHost.endsWith('instagram.com') ||
         targetHost.endsWith('cdninstagram.com') ||
+        targetHost.endsWith('whatsapp.com') ||
+        targetHost.endsWith('whatsapp.net') ||
         targetHost.endsWith('threads.net') ||
         targetHost.endsWith('google.com') ||
         targetHost.endsWith('youtube.com') ||
+        targetHost.endsWith('youtu.be') ||
         targetHost.endsWith('tiktok.com') ||
+        targetHost.endsWith('x.com') ||
+        targetHost.endsWith('twitter.com') ||
+        targetHost.endsWith('reddit.com') ||
+        targetHost.endsWith('linkedin.com') ||
+        targetHost.endsWith('github.com') ||
+        targetHost.endsWith('wikipedia.org') ||
+        targetHost.endsWith('microsoft.com') ||
+        targetHost.endsWith('apple.com') ||
+        targetHost.endsWith('openai.com') ||
         targetHost.endsWith('flipkart.com') ||
         targetHost.endsWith('flixcart.com') ||
         targetHost.includes('amazon.') ||
@@ -2507,8 +2568,8 @@ export async function handleBrowserProxyRequest(req: Request, res: Response): Pr
                 'Cache-Control': 'max-age=0',
               }
             : {
-                'Sec-Fetch-Dest': 'empty',
-                'Sec-Fetch-Mode': 'cors',
+                'Sec-Fetch-Dest': subresourceDest,
+                'Sec-Fetch-Mode': subresourceDest === 'empty' ? 'cors' : 'no-cors',
                 'Sec-Fetch-Site': 'same-site',
               }
           : {}),
@@ -2747,6 +2808,59 @@ export async function handleBrowserProxyRequest(req: Request, res: Response): Pr
       res.status(200).type('html').send(searchHtml);
       return;
     }
+
+    const rawTitleMatch = rawHtml.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const cleanedTitleText = (rawTitleMatch?.[1] || '')
+      .replace(/&nbsp;|&#160;|\s+/gi, '')
+      .trim();
+    const isAwsWafChallenge =
+      Boolean(upstreamRes.headers.get('x-amzn-waf-action')) ||
+      (upstreamRes.status === 202 &&
+        (rawHtml.includes('awswaf.com') ||
+          rawHtml.includes('challenge.js') ||
+          cleanedTitleText.length === 0)) ||
+      (rawHtml.includes('awswaf.com') && cleanedTitleText.length === 0);
+    const isBotBlockPage =
+      isTopDocNav &&
+      (isAwsWafChallenge ||
+        ((upstreamRes.status === 403 || upstreamRes.status === 429 || upstreamRes.status === 503) &&
+          (rawHtml.length < 40_000 ||
+            /cf-browser-verification|just a moment|attention required|access denied|request blocked|you've been blocked|bot protection|akamai/i.test(
+              rawHtml
+            ))));
+
+    if (isBotBlockPage) {
+      const safeHost = escapeHtmlText(currentUrl.hostname.replace(/^www\./i, ''));
+      const safeTargetHref = escapeHtmlText(currentUrl.toString());
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).type('html').send(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Open ${safeHost}</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0c1222;color:#e8ecf5}
+  .card{max-width:480px;width:100%;background:#151e34;border:1px solid rgba(255,255,255,.12);border-radius:18px;padding:28px;text-align:center}
+  h1{margin:0 0 10px;font-size:20px;color:#fff}
+  p{margin:0 0 18px;font-size:13px;line-height:1.6;color:#b8c3db}
+  .btn{display:inline-flex;align-items:center;justify-content:center;padding:11px 22px;border-radius:12px;background:linear-gradient(135deg,#8055f7,#16c7df);color:#fff;font-weight:700;font-size:13px;text-decoration:none}
+  .host{margin-top:14px;font-size:11px;font-family:ui-monospace,monospace;color:#7e8da8;word-break:break-all}
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>Open ${safeHost} Directly</h1>
+    <p>${safeHost} uses strict browser verification or anti-proxy protection, so it cannot finish loading inside a web workspace frame. Open it directly in a new tab for full speed, sign-in, and video playback.</p>
+    <a class="btn" href="${safeTargetHref}" target="_blank" rel="noopener noreferrer">Open ${safeHost} in Browser</a>
+    <div class="host">${safeTargetHref}</div>
+  </div>
+</body>
+</html>`);
+      return;
+    }
+
     const localStorageData = sess.originStorage.get(currentUrl.origin) || {};
     const sessionStorageData = sess.sessionStorageMap.get(currentUrl.origin) || {};
     const rewrittenHtml = rewriteHtmlDocument({

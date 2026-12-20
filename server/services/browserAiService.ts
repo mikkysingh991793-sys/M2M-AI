@@ -21,7 +21,9 @@ export type BrowserAssistAction =
   | 'writing'
   | 'coding'
   | 'email_doc'
-  | 'pdf_qa';
+  | 'pdf_qa'
+  | 'analyze'
+  | 'notes';
 
 export interface BrowserTabContextInput {
   title: string;
@@ -64,6 +66,8 @@ const VALID_ACTIONS = new Set<BrowserAssistAction>([
   'coding',
   'email_doc',
   'pdf_qa',
+  'analyze',
+  'notes',
 ]);
 
 export function normalizeBrowserAssistAction(raw: unknown): BrowserAssistAction {
@@ -285,6 +289,12 @@ export async function runBrowserAiAssist(params: {
       break;
     case 'pdf_qa':
       taskDirective = `Answer the user's question accurately from the uploaded PDF document excerpt. Quote relevant sections cleanly and note if anything is missing from the excerpt. ${langNote}\nUser Question: "${question || 'Summarize the key clauses, figures, and action items in this PDF.'}"`;
+      break;
+    case 'analyze':
+      taskDirective = `Perform a structured AI website analysis of this page. ${langNote}\nInclude: (1) Purpose & Target Audience, (2) Credibility / Trust Signals & Red Flags to verify, (3) Key Claims & Evidence Quality, (4) SEO / Content Clarity Assessment, and (5) Recommended Next Actions.`;
+      break;
+    case 'notes':
+      taskDirective = `Convert this webpage or excerpt into clean, reusable personal reading notes formatted in Markdown. ${langNote}\nInclude: (1) Clear title line, (2) Executive TL;DR (2 lines), (3) Structured Bullet Notes with bold keywords, (4) Quotes / Figures / Dates to remember, and (5) 3 Actionable Takeaways.`;
       break;
     case 'summarize':
     default:

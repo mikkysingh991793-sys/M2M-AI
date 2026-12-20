@@ -4,6 +4,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -12,6 +13,7 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from './firebase';
 import { handleFirestoreError, OperationType } from './firestoreErrors';
@@ -166,44 +168,78 @@ function sanitizeDocId(raw: string, prefix: string): string {
   return clean.length >= 1 ? clean : generateSafeId(prefix);
 }
 
+function mapApprovedGameDoc(data: ApprovedFirestoreGameRecord): GamesHubItem {
+  return {
+    id: data.id,
+    slug: data.slug,
+    title: data.title,
+    tagline: data.tagline,
+    description: data.description,
+    category: data.category,
+    secondaryCategories: [],
+    engine: data.engine,
+    ageRating: data.ageRating,
+    platforms: data.platforms,
+    developerUid: data.developerUid,
+    developerName: data.developerName,
+    thumbnailUrl: data.thumbnailUrl || '/src/assets/images/games_hub_hero_1797509670721.jpg',
+    builtInKey: data.builtInKey,
+    launchUrl: data.launchUrl,
+    status: data.status,
+    isFeatured: data.isFeatured,
+    isKidsSafe: data.isKidsSafe,
+    noRealMoneyCertified: data.noRealMoneyCertified,
+    playCount: data.playCount,
+    controlsHint: 'Runs inside isolated M2M Sandbox container',
+  };
+}
+
 export async function fetchApprovedCommunityGames(): Promise<GamesHubItem[]> {
   const path = 'games';
   try {
     const q = query(
       collection(db, 'games'),
       where('status', '==', 'approved'),
-      limit(60)
+      limit(100)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data() as ApprovedFirestoreGameRecord;
-      return {
-        id: data.id,
-        slug: data.slug,
-        title: data.title,
-        tagline: data.tagline,
-        description: data.description,
-        category: data.category,
-        secondaryCategories: [],
-        engine: data.engine,
-        ageRating: data.ageRating,
-        platforms: data.platforms,
-        developerUid: data.developerUid,
-        developerName: data.developerName,
-        thumbnailUrl: data.thumbnailUrl || '/src/assets/images/games_hub_hero_1797509670721.jpg',
-        builtInKey: data.builtInKey,
-        launchUrl: data.launchUrl,
-        status: data.status,
-        isFeatured: data.isFeatured,
-        isKidsSafe: data.isKidsSafe,
-        noRealMoneyCertified: data.noRealMoneyCertified,
-        playCount: data.playCount,
-        controlsHint: 'Runs inside isolated M2M Sandbox container',
-      };
-    });
+    return snap.docs.map((d) => mapApprovedGameDoc(d.data() as ApprovedFirestoreGameRecord));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
+}
+
+export function subscribeApprovedCommunityGames(
+  onUpdate: (items: GamesHubItem[], newlyAddedCount: number) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'games'),
+    where('status', '==', 'approved'),
+    limit(100)
+  );
+  let hasInitialized = false;
+  const knownIds = new Set<string>();
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) =>
+        mapApprovedGameDoc(d.data() as ApprovedFirestoreGameRecord)
+      );
+      let newlyAddedCount = 0;
+      for (const item of items) {
+        if (hasInitialized && !knownIds.has(item.id)) {
+          newlyAddedCount += 1;
+        }
+        knownIds.add(item.id);
+      }
+      hasInitialized = true;
+      onUpdate(items, newlyAddedCount);
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
 }
 
 export async function fetchUserGameProgressMap(

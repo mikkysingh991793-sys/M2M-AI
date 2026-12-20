@@ -7,6 +7,8 @@ import hyperdriveImg from '../assets/images/game_threejs_hyperdrive_179750967001
 import gamesHeroImg from '../assets/images/games_hub_hero_1797509670721.jpg';
 import workspaceHeroImg from '../assets/images/hero_m2m_workspace_1796385209233.jpg';
 import writingShowcaseImg from '../assets/images/tool_showcase_writing_1796385210495.jpg';
+import { GOOGLE_PLAY_APPS_EXPANSION } from './googlePlayAppsCatalog';
+import { GOOGLE_PLAY_GAMES_EXPANSION } from './googlePlayGamesCatalog';
 
 export const STORE_ARTWORK = {
   storeHero: storeHeroImg,
@@ -33,6 +35,14 @@ export type StoreAppCategoryId =
   | 'education'
   | 'business'
   | 'entertainment'
+  | 'music_audio'
+  | 'social'
+  | 'shopping'
+  | 'finance'
+  | 'telecom'
+  | 'travel'
+  | 'health_fitness'
+  | 'news_reading'
   | 'ai_tools'
   | 'photography'
   | 'video_editing'
@@ -68,14 +78,22 @@ export const APP_DOMAIN_CATEGORIES: StoreCategoryDef<
   Exclude<StoreAppCategoryId, 'featured' | 'trending' | 'new_releases' | 'popular'>
 >[] = [
   { id: 'ai_tools', name: 'AI Tools', description: 'Autonomous assistants, LLMs, voice & image intelligence.' },
-  { id: 'productivity', name: 'Productivity', description: 'Notes, docs, team workflows & cloud workspaces.' },
-  { id: 'education', name: 'Education', description: 'STEM learning, language tutors & study platforms.' },
-  { id: 'business', name: 'Business', description: 'Spreadsheets, invoicing, CRM & enterprise suites.' },
-  { id: 'entertainment', name: 'Entertainment', description: 'Streaming, music & interactive digital media.' },
+  { id: 'social', name: 'Social & Messaging', description: 'Communities, Reels, chat, calls & creator networks.' },
+  { id: 'entertainment', name: 'Entertainment & OTT', description: 'Streaming, movies, live sports & video players.' },
+  { id: 'music_audio', name: 'Music & Audio', description: 'Music streaming, podcasts, audiobooks & audio series.' },
+  { id: 'shopping', name: 'Shopping & Delivery', description: 'E-commerce, fashion, groceries & food delivery.' },
+  { id: 'finance', name: 'Finance & UPI', description: 'UPI payments, banking, EMIs, investing & bills.' },
+  { id: 'telecom', name: 'Telecom & Bills', description: 'Mobile recharge, broadband, DTH & operator self-care.' },
   { id: 'photography', name: 'Photography', description: 'RAW enhancement, retouching & creative filters.' },
   { id: 'video_editing', name: 'Video Editing', description: 'Multi-track editors, reels & timeline studios.' },
-  { id: 'utility', name: 'Utility Apps', description: 'Browsers, PDF tools, file managers & system utilities.' },
-  { id: 'developer_tools', name: 'Developer Tools', description: 'IDEs, API sandboxes, terminals & DevOps tools.' },
+  { id: 'productivity', name: 'Productivity', description: 'Notes, docs, team workflows & cloud workspaces.' },
+  { id: 'education', name: 'Education', description: 'STEM learning, language tutors & exam prep platforms.' },
+  { id: 'business', name: 'Business', description: 'Spreadsheets, invoicing, CRM & enterprise suites.' },
+  { id: 'travel', name: 'Travel & Maps', description: 'GPS navigation, trains, flights, rides & hotels.' },
+  { id: 'health_fitness', name: 'Health & Fitness', description: 'Workouts, GPS runs, nutrition & wellness trackers.' },
+  { id: 'news_reading', name: 'News & Reading', description: 'Daily headlines, encyclopedias & quick summaries.' },
+  { id: 'utility', name: 'Utility Apps', description: 'Browsers, PDF tools, DigiLocker & system utilities.' },
+  { id: 'developer_tools', name: 'Developer Tools', description: 'IDEs, terminals, Git clients & DevOps tools.' },
 ];
 
 export const ALL_APP_CATEGORIES: StoreCategoryDef<StoreAppCategoryId>[] = [
@@ -111,9 +129,10 @@ export interface StoreListingItem {
   version: string;
   ageRating: '3+' | '7+' | '12+' | '16+' | '18+';
   platforms: StorePlatformTarget[];
-  sourceOrigin: 'm2m_official' | 'm2m_developer' | 'google_play_verified';
+  sourceOrigin: 'm2m_official' | 'm2m_developer' | 'google_play_verified' | 'live_official_feed';
   playStorePackageId?: string;
   playStoreUrl?: string;
+  playStoreSearchUrl?: string;
   appStoreUrl?: string;
   webLaunchUrl?: string;
   directPackageUrl?: string;
@@ -132,6 +151,8 @@ export interface StoreListingItem {
   isTrending: boolean;
   isNewRelease: boolean;
   isPopular: boolean;
+  isLiveNew?: boolean;
+  releasedAt?: string;
   releaseNotes: string;
   compatibilityNote: string;
   engineOrStack: string;
@@ -810,6 +831,8 @@ export const OFFICIAL_AND_GOOGLE_PLAY_CATALOG: StoreListingItem[] = [
     engineOrStack: 'Google Play Verified Strategy Game',
     status: 'approved',
   },
+  ...GOOGLE_PLAY_APPS_EXPANSION,
+  ...GOOGLE_PLAY_GAMES_EXPANSION,
 ];
 
 export interface PolicyDocumentSection {

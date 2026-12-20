@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
   Code2,
+  ExternalLink,
   Gamepad2,
   History,
   Play,
@@ -25,9 +26,9 @@ import {
 } from '../games/gamesCatalog';
 import {
   DEFAULT_GAMES_PLATFORM_CONFIG,
-  fetchApprovedCommunityGames,
   fetchGamesPlatformConfig,
   fetchUserGameProgressMap,
+  subscribeApprovedCommunityGames,
   toggleUserGameFavorite,
   type GamesPlatformConfig,
   type UserGameProgressRecord,
@@ -54,6 +55,7 @@ export function GamesHubPage({ onOpenAuth }: GamesHubPageProps) {
 
   const [communityGames, setCommunityGames] = useState<GamesHubItem[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(true);
+  const [lastLiveGameUpdate, setLastLiveGameUpdate] = useState<string | null>(null);
   const [progressMap, setProgressMap] = useState<Record<string, UserGameProgressRecord>>({});
   const [platformConfig, setPlatformConfig] = useState<GamesPlatformConfig>({
     ...DEFAULT_GAMES_PLATFORM_CONFIG,
@@ -65,17 +67,31 @@ export function GamesHubPage({ onOpenAuth }: GamesHubPageProps) {
   const [complianceOpen, setComplianceOpen] = useState(false);
 
   const loadCatalogAndConfig = useCallback(async () => {
-    setCatalogLoading(true);
     try {
-      const [approved, cfg] = await Promise.all([
-        fetchApprovedCommunityGames().catch(() => []),
-        fetchGamesPlatformConfig().catch(() => ({ ...DEFAULT_GAMES_PLATFORM_CONFIG })),
-      ]);
-      setCommunityGames(approved);
+      const cfg = await fetchGamesPlatformConfig().catch(() => ({ ...DEFAULT_GAMES_PLATFORM_CONFIG }));
       setPlatformConfig(cfg);
-    } finally {
-      setCatalogLoading(false);
+    } catch {
+      // Keep default config
     }
+  }, []);
+
+  useEffect(() => {
+    setCatalogLoading(true);
+    const unsubscribe = subscribeApprovedCommunityGames(
+      (approved, newlyAddedCount) => {
+        setCommunityGames(approved);
+        setCatalogLoading(false);
+        if (newlyAddedCount > 0) {
+          setLastLiveGameUpdate(
+            `${newlyAddedCount} new approved ${newlyAddedCount === 1 ? 'game' : 'games'} synced live`
+          );
+        }
+      },
+      () => {
+        setCatalogLoading(false);
+      }
+    );
+    return () => unsubscribe();
   }, []);
 
   const loadUserProgress = useCallback(async () => {
@@ -323,7 +339,9 @@ export function GamesHubPage({ onOpenAuth }: GamesHubPageProps) {
 
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
             <ShieldCheck className="w-4 h-4" />
-            <span>Zero Real-Money Stakes · Sandbox Protected</span>
+            <span>
+              {lastLiveGameUpdate || 'Real-Time Catalog Sync · Zero Real-Money Stakes'}
+            </span>
           </span>
         </div>
 
@@ -541,19 +559,34 @@ export function GamesHubPage({ onOpenAuth }: GamesHubPageProps) {
             {paginatedGames.length === 0 ? (
               <div className="p-8 rounded-2xl border border-[#101629]/12 dark:border-white/12 bg-white dark:bg-[#172038] text-center space-y-3">
                 <p className="text-sm text-[#525E7A] dark:text-[#A4ADC2]">
-                  No games matched your current filters.
+                  No instant-play browser games matched your current filters.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setSelectedCategory('all');
-                    setAgeFilter('all');
-                  }}
-                  className="min-h-[40px] px-4 py-2 rounded-xl m2m-gradient-primary text-white text-xs font-bold"
-                >
-                  Reset Filters
-                </button>
+                <div className="flex flex-wrap items-center justify-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setSelectedCategory('all');
+                      setAgeFilter('all');
+                    }}
+                    className="min-h-[40px] px-4 py-2 rounded-xl m2m-gradient-primary text-white text-xs font-bold"
+                  >
+                    Reset Filters
+                  </button>
+                  <a
+                    href={
+                      searchQuery.trim()
+                        ? `https://play.google.com/store/search?q=${encodeURIComponent(searchQuery.trim())}&c=games`
+                        : 'https://play.google.com/store/games'
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[40px] px-4 py-2 rounded-xl border border-emerald-600/35 bg-emerald-600/10 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <span>Search Google Play Games</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
               </div>
             ) : (
               <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -646,6 +679,25 @@ export function GamesHubPage({ onOpenAuth }: GamesHubPageProps) {
                 </button>
               </div>
             )}
+
+            <div className="rounded-2xl border border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#172038] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#525E7A] dark:text-[#A4ADC2]">
+              <span>
+                Looking for mobile APKs or millions more titles beyond instant browser play?
+              </span>
+              <a
+                href={
+                  searchQuery.trim()
+                    ? `https://play.google.com/store/search?q=${encodeURIComponent(searchQuery.trim())}&c=games`
+                    : 'https://play.google.com/store/games'
+                }
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap shrink-0"
+              >
+                <span>Discover on Google Play Games</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
 
             {/* Hub Catalog Footer Banner Ad (strictly policy-compliant) */}
             <AdSlotBanner

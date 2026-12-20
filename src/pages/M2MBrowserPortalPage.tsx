@@ -1,14 +1,12 @@
 import { useState } from 'react';
 import {
   ArrowRight,
-  Bot,
   Check,
   Columns2,
   Cpu,
   Download,
   Globe,
   KeyRound,
-  Layers,
   Laptop,
   Lock,
   ShieldAlert,
@@ -21,7 +19,6 @@ import {
 import { SUBSCRIPTION_PLANS } from '../data/tools';
 import {
   formatCurrencyAmount,
-  getCountryConfig,
   getPlanChargeAmount,
 } from '../../shared/paymentsCatalog';
 import { useAuth } from '../context/AuthContext';
@@ -111,13 +108,40 @@ const PLATFORM_CARDS: Record<
     packageFormat: 'Instant Zero-Install Web App',
     buildPath: '/?tool=browser',
     highlights: [
-      '14-mode Supersmart AI Sidebar, Multi-Tab Comparison & YouTube Summary',
-      'AES-256-GCM Password Vault, Workspaces, Reading List & PDF Export',
+      '16-mode Supersmart AI Sidebar (incl. Analyze Website & Saved Notes), Multi-Tab Compare & YouTube Summary',
+      'AES-256-GCM Password Vault, Tab Groups, Reading List, PDF Viewer & Export',
       'Honest compatibility reporting when external sites enforce X-Frame-Options',
     ],
     actionLabel: 'Launch Web Workspace Now',
   },
 };
+
+const SEO_LOCALES = {
+  en: {
+    label: 'English',
+    tagline: 'Browse Beyond Limits.',
+    summary:
+      'An AI-native web browser built on genuine Chromium/Blink, WebKit, and WebView2 platform engines — pairing zero-plaintext AES-256-GCM credential protection with instant page intelligence, translation, and multi-tab research.',
+  },
+  hi: {
+    label: 'हिन्दी',
+    tagline: 'सीमाओं से परे ब्राउज़ करें।',
+    summary:
+      'असली Chromium/Blink, WebKit और WebView2 इंजन पर आधारित AI वेब ब्राउज़र — AES-256-GCM एन्क्रिप्टेड पासवर्ड वॉल्ट, 16 AI टूल्स, हिंदी/इंग्लिश अनुवाद और सुरक्षित टैब सिंक के साथ।',
+  },
+  es: {
+    label: 'Español',
+    tagline: 'Navega sin límites.',
+    summary:
+      'Un navegador web con IA basado en motores reales Chromium/Blink, WebKit y WebView2, con bóveda cifrada AES-256-GCM, traducción instantánea y análisis multipestaña.',
+  },
+  ar: {
+    label: 'العربية',
+    tagline: 'تصفح بلا حدود.',
+    summary:
+      'متصفح ويب مدعوم بالذكاء الاصطناعي مبني على محركات Chromium/Blink وWebKit وWebView2 مع خزنة كلمات مرور مشفرة AES-256-GCM وترجمة فورية.',
+  },
+} as const;
 
 export function M2MBrowserPortalPage({
   onNavigate,
@@ -126,6 +150,7 @@ export function M2MBrowserPortalPage({
   const { firebaseUser, isVerified } = useAuth();
   const [selectedPlatform, setSelectedPlatform] = useState<PlatformKey>('windows');
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('monthly');
+  const [seoLocale, setSeoLocale] = useState<keyof typeof SEO_LOCALES>('en');
   const [countryCode] = useState<string>(() => {
     try {
       return localStorage.getItem('m2m_country_code') || 'IN';
@@ -134,8 +159,8 @@ export function M2MBrowserPortalPage({
     }
   });
 
-  const countryCfg = getCountryConfig(countryCode);
   const currentPlatform = PLATFORM_CARDS[selectedPlatform];
+  const localeCopy = SEO_LOCALES[seoLocale];
 
   const handleLaunchBrowser = () => {
     onNavigate({ view: 'tool', toolId: 'browser' });
@@ -171,15 +196,36 @@ export function M2MBrowserPortalPage({
         />
         <div className="relative max-w-[1200px] mx-auto px-4 sm:px-6 py-14 lg:py-20 grid lg:grid-cols-12 gap-10 items-center">
           <div className="lg:col-span-7 space-y-5">
-            <p className="text-xs font-bold uppercase tracking-widest text-[#8055F7] dark:text-[#16C7DF]">
-              M2M AI Official Web Browser
-            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <p className="text-xs font-bold uppercase tracking-widest text-[#8055F7] dark:text-[#16C7DF]">
+                M2M AI Official Web Browser
+              </p>
+              <div className="inline-flex items-center gap-1 rounded-lg border border-[#101629]/10 dark:border-white/15 bg-white/70 dark:bg-[#172038] px-1.5 py-0.5 text-[11px]">
+                {(Object.keys(SEO_LOCALES) as Array<keyof typeof SEO_LOCALES>).map((code) => (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => setSeoLocale(code)}
+                    className={`px-2 py-0.5 rounded font-semibold transition-colors ${
+                      seoLocale === code
+                        ? 'bg-[#8055F7] text-white'
+                        : 'text-[#525E7A] dark:text-[#A4ADC2] hover:text-[#101629] dark:hover:text-white'
+                    }`}
+                  >
+                    {SEO_LOCALES[code].label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <h1 className="font-display font-extrabold tracking-tight leading-[1.06] text-4xl sm:text-5xl lg:text-[3.4rem]">
               M2M Browser.{' '}
-              <span className="m2m-gradient-text">Browse Beyond Limits.</span>
+              <span className="m2m-gradient-text">{localeCopy.tagline}</span>
             </h1>
-            <p className="text-base sm:text-lg text-[#525E7A] dark:text-[#A4ADC2] leading-relaxed max-w-2xl">
-              An AI-native web browser built on genuine Chromium/Blink, WebKit, and WebView2 platform engines — pairing zero-plaintext AES-256-GCM credential protection with instant page intelligence, translation, and multi-tab research.
+            <p
+              dir={seoLocale === 'ar' ? 'rtl' : 'ltr'}
+              className="text-base sm:text-lg text-[#525E7A] dark:text-[#A4ADC2] leading-relaxed max-w-2xl"
+            >
+              {localeCopy.summary}
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -215,8 +261,8 @@ export function M2MBrowserPortalPage({
             {[
               {
                 icon: Sparkles,
-                title: '14-Mode AI Sidebar',
-                desc: 'Summarize, Translate (Hindi/Hinglish/20+ langs), PDF Q&A & Multi-Tab Compare.',
+                title: '16-Mode AI Sidebar',
+                desc: 'Summarize, Translate (19+ langs), Analyze Website, Saved Notes, PDF Q&A & Multi-Tab Compare.',
               },
               {
                 icon: KeyRound,
@@ -351,11 +397,11 @@ export function M2MBrowserPortalPage({
 
         <div className="p-6 rounded-2xl border border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#172038] space-y-3">
           <div className="flex items-center gap-2 text-sm font-bold text-[#101629] dark:text-white">
-            <ShieldAlert className="w-4 h-4 text-amber-500" />
-            <span>Transparent Compatibility &amp; Privacy Disclosure</span>
+            <ShieldAlert className="w-4 h-4 text-[#16C7DF]" />
+            <span>Isolated Incognito &amp; Smart Native Handoff</span>
           </div>
           <p className="text-xs text-[#525E7A] dark:text-[#A4ADC2] leading-relaxed">
-            When running in Web Workspace mode, external banks or streaming apps enforcing <code className="font-mono">X-Frame-Options</code> or Widevine DRM may require opening directly in a system tab or using the Windows/macOS/Android/iOS native builds. M2M Browser Incognito clears local tab history and cookies on close, but is not a Tor/VPN IP-anonymizer.
+            Every Incognito tab runs in its own ephemeral backend cookie jar that is wiped from memory immediately on tab close (with zero history written). For sites enforcing hardware Widevine DRM or strict banking 2FA, M2M Browser automatically detects the host and provides one-click <strong>M2M Native</strong> (<code className="font-mono">m2mbrowser://</code>) and <strong>System Tab</strong> launch. For network-level IP hiding, pair M2M Browser with your OS VPN.
           </p>
         </div>
       </section>

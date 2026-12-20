@@ -832,7 +832,7 @@ async function bootstrap() {
   app.post('/api/browser/session', aiRateLimiter, (req, res) => {
     const body = (req.body || {}) as { isIncognito?: unknown; uaMode?: unknown; safeMode?: unknown };
     const isIncognito = Boolean(body.isIncognito);
-    const uaMode = body.uaMode === 'desktop' ? 'desktop' : 'mobile';
+    const uaMode = body.uaMode === 'mobile' ? 'mobile' : 'desktop';
     const safeMode = body.safeMode === false ? false : true;
     res.json(createBrowserProxySession(isIncognito, uaMode, safeMode));
   });
