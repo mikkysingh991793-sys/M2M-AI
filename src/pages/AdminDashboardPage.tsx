@@ -36,6 +36,7 @@ import {
   type UserRole,
 } from '../lib/firestoreService';
 import { BrowserAdminPanel } from '../components/browser/BrowserAdminPanel';
+import { StoryVerseAdminPanel } from '../components/storyverse/StoryVerseAdminPanel';
 
 function isSafeHttpUrl(raw: string): boolean {
   const trimmed = raw.trim();
@@ -81,7 +82,7 @@ interface SelfSystemStatusItem {
 
 export function AdminDashboardPage() {
   const { isAdmin, authReady, getIdToken } = useAuth();
-  const [tab, setTab] = useState<'users' | 'usage' | 'subscriptions' | 'payments' | 'systems' | 'browser' | 'contact'>(
+  const [tab, setTab] = useState<'users' | 'usage' | 'subscriptions' | 'payments' | 'systems' | 'browser' | 'storyverse' | 'contact'>(
     'users'
   );
   const [users, setUsers] = useState<UserProfile[]>([]);
@@ -448,6 +449,7 @@ export function AdminDashboardPage() {
             { id: 'payments', label: 'Payment & QR Setup' },
             { id: 'systems', label: 'Self Systems' },
             { id: 'browser', label: 'M2M Browser' },
+            { id: 'storyverse', label: 'StoryVerse AI' },
             { id: 'contact', label: 'Contact Inbox' },
           ] as const
         ).map((t) => (
@@ -1276,6 +1278,11 @@ export function AdminDashboardPage() {
           )}
 
           {tab === 'browser' && <BrowserAdminPanel />}
+          {tab === 'storyverse' && (
+            <div className="p-4 sm:p-6">
+              <StoryVerseAdminPanel />
+            </div>
+          )}
 
           {tab === 'contact' && (
             <div className="divide-y divide-slate-100 dark:divide-slate-800">

@@ -27,7 +27,8 @@ export interface AiToolDefinition {
     | 'm2mtube'
     | 'studio'
     | 'fashion'
-    | 'architecture';
+    | 'architecture'
+    | 'storyverse';
   index: string;
   name: string;
   shortName: string;
@@ -597,6 +598,21 @@ export const AI_TOOLS: AiToolDefinition[] = [
     description:
       'Complete architectural visualization & planning suite: AI Interior & Exterior generators, existing room photo redesign with Before/After slider, AI Architect assistant, multi-unit 2D Floor Planner, Furniture & Materials libraries.',
     placeholder: 'Open M2M Architecture & Design Studio...',
+    starterPrompts: [],
+    options: [],
+  },
+  {
+    id: 'storyverse',
+    index: '19',
+    name: 'M2M StoryVerse AI',
+    shortName: 'StoryVerse AI',
+    category: 'creative',
+    categoryLabel: 'Stories, Screenplays & Audiobooks',
+    engineStatus: 'active',
+    engineLabel: '3 Story Engines · 30 Languages · Multi-Speaker WAV Studio · QC',
+    description:
+      'Production-ready episodic storytelling and audiobook studio: upload previous episodes (MP3/WAV/M4A/PDF/DOCX/TXT), lock continuity, generate 3 independent 20–30 min versions (Romantic, Dark & Passionate, Creative Twist), edit scenes, localize into 30 languages, and produce multi-speaker audiobooks with music & SFX.',
+    placeholder: 'Open M2M StoryVerse AI...',
     starterPrompts: [],
     options: [],
   },

@@ -63,7 +63,7 @@ export const ECOSYSTEM_CATEGORIES: EcosystemCategorySpec[] = [
     accentTextClass: 'text-[#0E9DB3] dark:text-[#16C7DF]',
     badgeClass:
       'bg-[#16C7DF]/10 text-[#0B879B] border-[#16C7DF]/25 dark:bg-[#16C7DF]/15 dark:text-[#7CE8F7] dark:border-[#16C7DF]/30',
-    toolIds: ['video', 'music', 'browser', 'pdf', 'm2mtube', 'studio'],
+    toolIds: ['video', 'music', 'browser', 'pdf', 'm2mtube', 'studio', 'storyverse'],
   },
   {
     id: 'design',
@@ -309,6 +309,18 @@ export const PRODUCT_THEMES: Record<AiToolDefinition['id'], ProductThemeSpec> = 
     ringHoverClass: 'hover:border-teal-500/45 dark:hover:border-teal-400/50',
     accentBarClass: 'bg-gradient-to-r from-teal-500 to-[#A4ADC2]',
     badgeClass: 'bg-teal-500/10 text-teal-700 dark:bg-teal-500/20 dark:text-teal-300',
+  },
+  storyverse: {
+    toolId: 'storyverse',
+    ecosystemCategory: 'media',
+    paletteName: 'Royal Violet & Gold',
+    primaryHex: '#8055F7',
+    secondaryHex: '#F59E0B',
+    iconBgClass: 'bg-violet-500/12 dark:bg-violet-500/20',
+    iconTextClass: 'text-violet-700 dark:text-violet-300',
+    ringHoverClass: 'hover:border-violet-500/45 dark:hover:border-cyan-400/50',
+    accentBarClass: 'bg-gradient-to-r from-[#8055F7] via-[#F43F5E] to-[#16C7DF]',
+    badgeClass: 'bg-violet-500/10 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300',
   },
 };
 

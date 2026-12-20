@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import {
+  BookOpenText,
   Briefcase,
   Building2,
   Clapperboard,
@@ -126,5 +127,7 @@ export function ToolIcon({
       return <Shirt className={className} />;
     case 'architecture':
       return <Building2 className={className} />;
+    case 'storyverse':
+      return <BookOpenText className={className} />;
   }
 }

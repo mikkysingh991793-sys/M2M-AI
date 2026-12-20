@@ -43,7 +43,7 @@ service cloud.firestore {
       return toolId in [
         'chat', 'writing', 'image', 'video', 'music',
         'business', 'excel', 'study', 'translation', 'social', 'voice', 'ultron', 'browser',
-        'pdf', 'm2mtube', 'studio', 'games'
+        'pdf', 'm2mtube', 'studio', 'games', 'storyverse'
       ];
     }
 
@@ -1991,6 +1991,311 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isValidId(logId) && isAdmin();
+    }
+
+    // --- M2M StoryVerse AI Validation Helpers & Collections ---
+    function isValidStoryVoice(voice) {
+      return voice in ['Kore', 'Zephyr', 'Puck', 'Charon', 'Fenrir'];
+    }
+
+    function isValidStoryVersion(v) {
+      return v in ['v1_romantic', 'v2_dark', 'v3_creative'];
+    }
+
+    function isValidStoryStatus(s) {
+      return s in ['draft', 'in_progress', 'approved', 'published'];
+    }
+
+    function isValidStoryDoc(data, storyId) {
+      return data.keys().hasAll([
+        'id', 'ownerId', 'title', 'genre', 'defaultLanguage',
+        'status', 'matureConfirmed', 'episodeCount', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'ownerId', 'title', 'genre', 'defaultLanguage',
+        'status', 'matureConfirmed', 'episodeCount', 'synopsis',
+        'worldNotes', 'continuityJson', 'createdAt', 'updatedAt'
+      ])
+      && data.id == storyId
+      && isValidId(data.ownerId)
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+      && data.genre is string && data.genre.size() >= 1 && data.genre.size() <= 80
+      && data.defaultLanguage is string && data.defaultLanguage.size() >= 2 && data.defaultLanguage.size() <= 16
+      && isValidStoryStatus(data.status)
+      && data.matureConfirmed is bool
+      && data.episodeCount is int && data.episodeCount >= 0 && data.episodeCount <= 10000
+      && (!('synopsis' in data) || (data.synopsis is string && data.synopsis.size() <= 4000))
+      && (!('worldNotes' in data) || (data.worldNotes is string && data.worldNotes.size() <= 8000))
+      && (!('continuityJson' in data) || (data.continuityJson is string && data.continuityJson.size() <= 120000));
+    }
+
+    function isValidEpisodeDoc(data, episodeId) {
+      return data.keys().hasAll([
+        'id', 'ownerId', 'storyId', 'episodeNumber', 'versionKey',
+        'title', 'languageCode', 'status', 'wordCount',
+        'estimatedDurationMin', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'ownerId', 'storyId', 'episodeNumber', 'versionKey',
+        'title', 'languageCode', 'status', 'wordCount',
+        'estimatedDurationMin', 'scriptId', 'audioJobId', 'createdAt', 'updatedAt'
+      ])
+      && data.id == episodeId
+      && isValidId(data.ownerId)
+      && isValidId(data.storyId)
+      && data.episodeNumber is int && data.episodeNumber >= 1 && data.episodeNumber <= 9999
+      && isValidStoryVersion(data.versionKey)
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+      && data.languageCode is string && data.languageCode.size() >= 2 && data.languageCode.size() <= 16
+      && data.status in ['draft', 'approved', 'published']
+      && data.wordCount is int && data.wordCount >= 0 && data.wordCount <= 500000
+      && data.estimatedDurationMin is number && data.estimatedDurationMin >= 0 && data.estimatedDurationMin <= 300
+      && (!('scriptId' in data) || (data.scriptId is string && data.scriptId.size() <= 128))
+      && (!('audioJobId' in data) || (data.audioJobId is string && data.audioJobId.size() <= 128));
+    }
+
+    function isValidCharacterDoc(data, characterId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'voiceName', 'createdAt', 'updatedAt'])
+      && data.keys().hasOnly([
+        'id', 'ownerId', 'storyId', 'name', 'role', 'personality',
+        'speechPattern', 'relationships', 'voiceName', 'createdAt', 'updatedAt'
+      ])
+      && data.id == characterId
+      && isValidId(data.ownerId)
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+      && isValidStoryVoice(data.voiceName)
+      && (!('storyId' in data) || (data.storyId is string && data.storyId.size() <= 128))
+      && (!('role' in data) || (data.role is string && data.role.size() <= 120))
+      && (!('personality' in data) || (data.personality is string && data.personality.size() <= 2000))
+      && (!('speechPattern' in data) || (data.speechPattern is string && data.speechPattern.size() <= 1000))
+      && (!('relationships' in data) || (data.relationships is string && data.relationships.size() <= 2000));
+    }
+
+    function isValidScriptDoc(data, scriptId) {
+      return data.keys().hasAll([
+        'id', 'ownerId', 'episodeNumber', 'versionKey', 'title',
+        'languageCode', 'status', 'payloadJson', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'ownerId', 'storyId', 'episodeNumber', 'versionKey', 'title',
+        'languageCode', 'status', 'payloadJson', 'createdAt', 'updatedAt'
+      ])
+      && data.id == scriptId
+      && isValidId(data.ownerId)
+      && data.episodeNumber is int && data.episodeNumber >= 1 && data.episodeNumber <= 9999
+      && isValidStoryVersion(data.versionKey)
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+      && data.languageCode is string && data.languageCode.size() >= 2 && data.languageCode.size() <= 16
+      && data.status in ['draft', 'approved', 'published']
+      && data.payloadJson is string && data.payloadJson.size() <= 600000
+      && (!('storyId' in data) || (data.storyId is string && data.storyId.size() <= 128));
+    }
+
+    function isValidVoiceProfileDoc(data, profileId) {
+      return data.keys().hasAll([
+        'id', 'ownerId', 'speaker', 'voiceName', 'speed', 'pitchSemitones', 'volume', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'ownerId', 'speaker', 'voiceName', 'styleHint', 'speed', 'pitchSemitones', 'volume', 'updatedAt'
+      ])
+      && data.id == profileId
+      && isValidId(data.ownerId)
+      && data.speaker is string && data.speaker.size() >= 1 && data.speaker.size() <= 80
+      && isValidStoryVoice(data.voiceName)
+      && data.speed is number && data.speed >= 0.75 && data.speed <= 1.4
+      && data.pitchSemitones is number && data.pitchSemitones >= -6 && data.pitchSemitones <= 6
+      && data.volume is number && data.volume >= 0 && data.volume <= 1.5
+      && (!('styleHint' in data) || (data.styleHint is string && data.styleHint.size() <= 300));
+    }
+
+    function isValidAudioJobDoc(data, jobId) {
+      return data.keys().hasAll([
+        'id', 'ownerId', 'scriptId', 'versionKey', 'title', 'languageCode',
+        'status', 'totalScenes', 'completedScenes', 'failedScenes', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'ownerId', 'scriptId', 'versionKey', 'title', 'languageCode',
+        'status', 'totalScenes', 'completedScenes', 'failedScenes', 'fullDurationSec', 'updatedAt'
+      ])
+      && data.id == jobId
+      && isValidId(data.ownerId)
+      && data.scriptId is string && data.scriptId.size() <= 128
+      && isValidStoryVersion(data.versionKey)
+      && data.title is string && data.title.size() <= 240
+      && data.languageCode is string && data.languageCode.size() >= 2 && data.languageCode.size() <= 16
+      && data.status in ['queued', 'running', 'completed', 'partial', 'failed']
+      && data.totalScenes is int && data.totalScenes >= 0 && data.totalScenes <= 60
+      && data.completedScenes is int && data.completedScenes >= 0 && data.completedScenes <= 60
+      && data.failedScenes is int && data.failedScenes >= 0 && data.failedScenes <= 60
+      && (!('fullDurationSec' in data) || (data.fullDurationSec is number && data.fullDurationSec >= 0 && data.fullDurationSec <= 18000));
+    }
+
+    match /stories/{storyId} {
+      allow get: if isValidId(storyId) && (
+        (isVerifiedUser() && (resource == null || existing().ownerId == request.auth.uid)) ||
+        (resource != null && existing().status == 'published') ||
+        isAdmin()
+      );
+      allow list: if (isVerifiedUser() && resource.data.ownerId == request.auth.uid) ||
+        (resource.data.status == 'published') ||
+        isAdmin();
+      allow create: if isValidId(storyId)
+        && isVerifiedUser()
+        && isValidStoryDoc(incoming(), storyId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(storyId)
+        && ((isVerifiedUser() && existing().ownerId == request.auth.uid) || isAdmin())
+        && isValidStoryDoc(incoming(), storyId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(storyId) && ((isVerifiedUser() && existing().ownerId == request.auth.uid) || isAdmin());
+    }
+
+    match /episodes/{episodeId} {
+      allow get: if isValidId(episodeId) && ((isVerifiedUser() && (resource == null || existing().ownerId == request.auth.uid)) || isAdmin());
+      allow list: if (isVerifiedUser() && resource.data.ownerId == request.auth.uid) || isAdmin();
+      allow create: if isValidId(episodeId)
+        && isVerifiedUser()
+        && isValidEpisodeDoc(incoming(), episodeId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(episodeId)
+        && ((isVerifiedUser() && existing().ownerId == request.auth.uid) || isAdmin())
+        && isValidEpisodeDoc(incoming(), episodeId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(episodeId) && ((isVerifiedUser() && existing().ownerId == request.auth.uid) || isAdmin());
+    }
+
+    match /characters/{characterId} {
+      allow get: if isValidId(characterId) && ((isVerifiedUser() && (resource == null || existing().ownerId == request.auth.uid)) || isAdmin());
+      allow list: if (isVerifiedUser() && resource.data.ownerId == request.auth.uid) || isAdmin();
+      allow create: if isValidId(characterId)
+        && isVerifiedUser()
+        && isValidCharacterDoc(incoming(), characterId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(characterId)
+        && ((isVerifiedUser() && existing().ownerId == request.auth.uid) || isAdmin())
+        && isValidCharacterDoc(incoming(), characterId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(characterId) && ((isVerifiedUser() && existing().ownerId == request.auth.uid) || isAdmin());
+    }
+
+    match /scripts/{scriptId} {
+      allow get: if isValidId(scriptId) && ((isVerifiedUser() && (resource == null || existing().ownerId == request.auth.uid)) || isAdmin());
+      allow list: if (isVerifiedUser() && resource.data.ownerId == request.auth.uid) || isAdmin();
+      allow create: if isValidId(scriptId)
+        && isVerifiedUser()
+        && isValidScriptDoc(incoming(), scriptId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(scriptId)
+        && ((isVerifiedUser() && existing().ownerId == request.auth.uid) || isAdmin())
+        && isValidScriptDoc(incoming(), scriptId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(scriptId) && ((isVerifiedUser() && existing().ownerId == request.auth.uid) || isAdmin());
+    }
+
+    match /voice_profiles/{profileId} {
+      allow get: if isValidId(profileId) && ((isVerifiedUser() && (resource == null || existing().ownerId == request.auth.uid)) || isAdmin());
+      allow list: if (isVerifiedUser() && resource.data.ownerId == request.auth.uid) || isAdmin();
+      allow create: if isValidId(profileId)
+        && isVerifiedUser()
+        && isValidVoiceProfileDoc(incoming(), profileId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(profileId)
+        && ((isVerifiedUser() && existing().ownerId == request.auth.uid) || isAdmin())
+        && isValidVoiceProfileDoc(incoming(), profileId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(profileId) && ((isVerifiedUser() && existing().ownerId == request.auth.uid) || isAdmin());
+    }
+
+    match /audio_jobs/{jobId} {
+      allow get: if isValidId(jobId) && ((isVerifiedUser() && (resource == null || existing().ownerId == request.auth.uid)) || isAdmin());
+      allow list: if (isVerifiedUser() && resource.data.ownerId == request.auth.uid) || isAdmin();
+      allow create: if isValidId(jobId)
+        && isVerifiedUser()
+        && isValidAudioJobDoc(incoming(), jobId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(jobId)
+        && ((isVerifiedUser() && existing().ownerId == request.auth.uid) || isAdmin())
+        && isValidAudioJobDoc(incoming(), jobId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(jobId) && ((isVerifiedUser() && existing().ownerId == request.auth.uid) || isAdmin());
+    }
+
+    match /storyverseConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'public';
+      allow list: if isAdmin();
+      allow create, update: if isValidId(configId)
+        && configId == 'public'
+        && isAdmin()
+        && incoming().keys().hasAll(['id', 'plansJson', 'matureRomanceEnabled', 'multilingualEnabled', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'plansJson', 'matureRomanceEnabled', 'multilingualEnabled', 'maintenanceNotice', 'updatedAt'])
+        && incoming().id == 'public'
+        && incoming().plansJson is string && incoming().plansJson.size() <= 20000
+        && incoming().matureRomanceEnabled is bool
+        && incoming().multilingualEnabled is bool
+        && (!('maintenanceNotice' in incoming()) || (incoming().maintenanceNotice is string && incoming().maintenanceNotice.size() <= 500))
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin();
+    }
+
+    match /storyverseUsage/{eventId} {
+      allow get: if isValidId(eventId) && ((isVerifiedUser() && existing().ownerId == request.auth.uid) || isAdmin());
+      allow list: if (isVerifiedUser() && resource.data.ownerId == request.auth.uid) || isAdmin();
+      allow create: if isValidId(eventId)
+        && isVerifiedUser()
+        && incoming().keys().hasAll(['id', 'ownerId', 'action', 'estimatedCostUsd', 'createdAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'action', 'languageCode', 'estimatedCostUsd', 'createdAt'])
+        && incoming().id == eventId
+        && incoming().ownerId == request.auth.uid
+        && incoming().action is string && incoming().action.size() <= 120
+        && (!('languageCode' in incoming()) || (incoming().languageCode is string && incoming().languageCode.size() <= 16))
+        && incoming().estimatedCostUsd is number && incoming().estimatedCostUsd >= 0 && incoming().estimatedCostUsd <= 500
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    match /storyverseModeration/{itemId} {
+      allow get: if isValidId(itemId) && ((isVerifiedUser() && existing().ownerId == request.auth.uid) || isAdmin());
+      allow list: if (isVerifiedUser() && resource.data.ownerId == request.auth.uid) || isAdmin();
+      allow create: if isValidId(itemId)
+        && isVerifiedUser()
+        && incoming().keys().hasAll(['id', 'ownerId', 'scriptId', 'reason', 'status', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'scriptId', 'reason', 'status', 'adminNote', 'createdAt', 'updatedAt'])
+        && incoming().id == itemId
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().reason is string && incoming().reason.size() >= 2 && incoming().reason.size() <= 800
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(itemId)
+        && isAdmin()
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().status in ['pending', 'approved', 'flagged', 'removed']
+        && (!('adminNote' in incoming()) || (incoming().adminNote is string && incoming().adminNote.size() <= 800))
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+      allow delete: if isValidId(itemId) && isAdmin();
     }
   }
 }

@@ -92,6 +92,9 @@ const FashionStudioWorkspace = lazy(() =>
 const ArchitectureStudioWorkspace = lazy(() =>
   import('../components/architecture/ArchitectureStudioWorkspace').then((m) => ({ default: m.ArchitectureStudioWorkspace }))
 );
+const StoryVerseWorkspace = lazy(() =>
+  import('../components/storyverse/StoryVerseWorkspace').then((m) => ({ default: m.StoryVerseWorkspace }))
+);
 const AiVideoGeneratorPanel = lazy(() =>
   import('../components/AiVideoGeneratorPanel').then((m) => ({ default: m.AiVideoGeneratorPanel }))
 );
@@ -1385,7 +1388,8 @@ export function ToolWorkspacePage({
     tool.id !== 'm2mtube' &&
     tool.id !== 'studio' &&
     tool.id !== 'fashion' &&
-    tool.id !== 'architecture'
+    tool.id !== 'architecture' &&
+    tool.id !== 'storyverse'
   ) {
     return (
       <div className="max-w-2xl mx-auto px-4 py-16">
@@ -1547,7 +1551,8 @@ export function ToolWorkspacePage({
       tool.id === 'm2mtube' ||
       tool.id === 'studio' ||
       tool.id === 'fashion' ||
-      tool.id === 'architecture') &&
+      tool.id === 'architecture' ||
+      tool.id === 'storyverse') &&
     tool.options.length === 0;
 
   return (
@@ -1759,7 +1764,8 @@ export function ToolWorkspacePage({
                   tool.id !== 'm2mtube' &&
                   tool.id !== 'studio' &&
                   tool.id !== 'fashion' &&
-                  tool.id !== 'architecture' && (
+                  tool.id !== 'architecture' &&
+                  tool.id !== 'storyverse' && (
                   <div className="flex items-center gap-0.5 p-0.5 bg-[#E8ECF5] dark:bg-[#101629] rounded-lg border border-[#101629]/10 dark:border-white/10">
                     <button
                       type="button"
@@ -1839,7 +1845,8 @@ export function ToolWorkspacePage({
                   tool.id !== 'm2mtube' &&
                   tool.id !== 'studio' &&
                   tool.id !== 'fashion' &&
-                  tool.id !== 'architecture' && (
+                  tool.id !== 'architecture' &&
+                  tool.id !== 'storyverse' && (
                   <>
                     <button
                       type="button"
@@ -2003,6 +2010,12 @@ export function ToolWorkspacePage({
         ) : tool.id === 'architecture' ? (
           <Suspense fallback={<StudioChunkFallback label={tool.name} />}>
             <ArchitectureStudioWorkspace onOpenAuth={onOpenAuth} onNavigate={onNavigate} />
+          </Suspense>
+        ) : tool.id === 'storyverse' ? (
+          <Suspense fallback={<StudioChunkFallback label={tool.name} />}>
+            <div className="flex-1 overflow-y-auto">
+              <StoryVerseWorkspace onOpenAuth={() => onOpenAuth('login')} />
+            </div>
           </Suspense>
         ) : tool.engineStatus === 'integration_pending' ? (
           <div className="flex-1 overflow-y-auto p-4 sm:p-8">
@@ -2693,7 +2706,8 @@ export function ToolWorkspacePage({
         tool.id !== 'm2mtube' &&
         tool.id !== 'studio' &&
         tool.id !== 'fashion' &&
-        tool.id !== 'architecture' && (
+        tool.id !== 'architecture' &&
+        tool.id !== 'storyverse' && (
         <aside
           className={`${
             historyOpen

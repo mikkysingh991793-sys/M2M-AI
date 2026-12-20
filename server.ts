@@ -87,6 +87,7 @@ import {
 } from './server/services/studioService.ts';
 import { createGamesRouter } from './server/routes/gamesRoutes.ts';
 import { createDeveloperStoreRouter } from './server/routes/developerStoreRoutes.ts';
+import { createStoryverseRouter } from './server/routes/storyverseRoutes.ts';
 import { recordVerifiedDeveloperWebhookSession } from './server/services/developerStoreService.ts';
 import { createMultiplayerGamesHandler } from './server/services/multiplayerGameServer.ts';
 import {
@@ -1284,6 +1285,9 @@ async function bootstrap() {
 
   // M2M Developer Console + App Store + Games Store REST API
   app.use('/api/dev-store', createDeveloperStoreRouter());
+
+  // M2M StoryVerse AI (Stories, Screenplays, Continuity, Translation & Multilingual Audiobooks)
+  app.use('/api/storyverse', createStoryverseRouter());
 
   // Ensure unmatched /api/* endpoints always return JSON 404 instead of falling through to SPA HTML
   app.use('/api', (_req, res) => {

@@ -1508,6 +1508,168 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "userId", "kind", "platform", "appVersion", "summary", "createdAt"]
+    },
+    "StoryverseStory": {
+      "title": "StoryverseStory",
+      "description": "User-owned M2M StoryVerse AI story series with continuity metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "genre": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "defaultLanguage": { "type": "string", "minLength": 2, "maxLength": 16 },
+        "status": { "type": "string", "enum": ["draft", "in_progress", "approved", "published"] },
+        "matureConfirmed": { "type": "boolean" },
+        "episodeCount": { "type": "integer", "minimum": 0 },
+        "synopsis": { "type": "string", "maxLength": 4000 },
+        "worldNotes": { "type": "string", "maxLength": 8000 },
+        "continuityJson": { "type": "string", "maxLength": 120000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "genre", "defaultLanguage", "status", "matureConfirmed", "episodeCount", "createdAt", "updatedAt"]
+    },
+    "StoryverseEpisode": {
+      "title": "StoryverseEpisode",
+      "description": "Generated episodic script metadata linked to a StoryVerse story.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "episodeNumber": { "type": "integer", "minimum": 1 },
+        "versionKey": { "type": "string", "enum": ["v1_romantic", "v2_dark", "v3_creative"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "languageCode": { "type": "string", "minLength": 2, "maxLength": 16 },
+        "status": { "type": "string", "enum": ["draft", "approved", "published"] },
+        "wordCount": { "type": "integer", "minimum": 0 },
+        "estimatedDurationMin": { "type": "number", "minimum": 0 },
+        "scriptId": { "type": "string", "maxLength": 128 },
+        "audioJobId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "storyId", "episodeNumber", "versionKey", "title", "languageCode", "status", "wordCount", "estimatedDurationMin", "createdAt", "updatedAt"]
+    },
+    "StoryverseCharacter": {
+      "title": "StoryverseCharacter",
+      "description": "Persistent character card and assigned voice profile.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storyId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "maxLength": 120 },
+        "personality": { "type": "string", "maxLength": 2000 },
+        "speechPattern": { "type": "string", "maxLength": 1000 },
+        "relationships": { "type": "string", "maxLength": 2000 },
+        "voiceName": { "type": "string", "enum": ["Kore", "Zephyr", "Puck", "Charon", "Fenrir"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "voiceName", "createdAt", "updatedAt"]
+    },
+    "StoryverseScriptDoc": {
+      "title": "StoryverseScriptDoc",
+      "description": "Full screenplay document serialized for persistence and editing.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storyId": { "type": "string", "maxLength": 128 },
+        "episodeNumber": { "type": "integer", "minimum": 1 },
+        "versionKey": { "type": "string", "enum": ["v1_romantic", "v2_dark", "v3_creative"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "languageCode": { "type": "string", "minLength": 2, "maxLength": 16 },
+        "status": { "type": "string", "enum": ["draft", "approved", "published"] },
+        "payloadJson": { "type": "string", "maxLength": 600000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "episodeNumber", "versionKey", "title", "languageCode", "status", "payloadJson", "createdAt", "updatedAt"]
+    },
+    "StoryverseVoiceProfile": {
+      "title": "StoryverseVoiceProfile",
+      "description": "Saved narrator or character voice tuning preset.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "speaker": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "voiceName": { "type": "string", "enum": ["Kore", "Zephyr", "Puck", "Charon", "Fenrir"] },
+        "styleHint": { "type": "string", "maxLength": 300 },
+        "speed": { "type": "number" },
+        "pitchSemitones": { "type": "number" },
+        "volume": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "speaker", "voiceName", "speed", "pitchSemitones", "volume", "updatedAt"]
+    },
+    "StoryverseAudioJobDoc": {
+      "title": "StoryverseAudioJobDoc",
+      "description": "Metadata snapshot for a StoryVerse audiobook synthesis job.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "scriptId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "versionKey": { "type": "string", "enum": ["v1_romantic", "v2_dark", "v3_creative"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "languageCode": { "type": "string", "minLength": 2, "maxLength": 16 },
+        "status": { "type": "string", "enum": ["queued", "running", "completed", "partial", "failed"] },
+        "totalScenes": { "type": "integer", "minimum": 0 },
+        "completedScenes": { "type": "integer", "minimum": 0 },
+        "failedScenes": { "type": "integer", "minimum": 0 },
+        "fullDurationSec": { "type": "number", "minimum": 0 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "scriptId", "versionKey", "title", "languageCode", "status", "totalScenes", "completedScenes", "failedScenes", "updatedAt"]
+    },
+    "StoryverseConfig": {
+      "title": "StoryverseConfig",
+      "description": "Admin-managed StoryVerse plan quotas and feature settings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "plansJson": { "type": "string", "maxLength": 20000 },
+        "matureRomanceEnabled": { "type": "boolean" },
+        "multilingualEnabled": { "type": "boolean" },
+        "maintenanceNotice": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "plansJson", "matureRomanceEnabled", "multilingualEnabled", "updatedAt"]
+    },
+    "StoryverseUsageEvent": {
+      "title": "StoryverseUsageEvent",
+      "description": "Usage record for StoryVerse actions and API cost tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "languageCode": { "type": "string", "maxLength": 16 },
+        "estimatedCostUsd": { "type": "number", "minimum": 0 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "action", "estimatedCostUsd", "createdAt"]
+    },
+    "StoryverseModerationItem": {
+      "title": "StoryverseModerationItem",
+      "description": "Content safety flag or moderation review entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "scriptId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reason": { "type": "string", "minLength": 2, "maxLength": 800 },
+        "status": { "type": "string", "enum": ["pending", "approved", "flagged", "removed"] },
+        "adminNote": { "type": "string", "maxLength": 800 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "scriptId", "reason", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1670,6 +1832,42 @@
     "/browserTelemetry/{logId}": {
       "schema": { "$ref": "#/entities/BrowserTelemetryLog" },
       "description": "Verified user opt-in crash/feedback telemetry readable & removable strictly by Admins."
+    },
+    "/stories/{storyId}": {
+      "schema": { "$ref": "#/entities/StoryverseStory" },
+      "description": "M2M StoryVerse AI story series with owner privacy and published read access."
+    },
+    "/episodes/{episodeId}": {
+      "schema": { "$ref": "#/entities/StoryverseEpisode" },
+      "description": "StoryVerse generated episode metadata owned by user."
+    },
+    "/characters/{characterId}": {
+      "schema": { "$ref": "#/entities/StoryverseCharacter" },
+      "description": "StoryVerse character profiles and voice assignments."
+    },
+    "/scripts/{scriptId}": {
+      "schema": { "$ref": "#/entities/StoryverseScriptDoc" },
+      "description": "StoryVerse serialized screenplays for editing, translation, and QC."
+    },
+    "/voice_profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/StoryverseVoiceProfile" },
+      "description": "StoryVerse character and narrator voice tuning presets."
+    },
+    "/audio_jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/StoryverseAudioJobDoc" },
+      "description": "StoryVerse audiobook synthesis job tracking records."
+    },
+    "/storyverseConfig/{configId}": {
+      "schema": { "$ref": "#/entities/StoryverseConfig" },
+      "description": "Public read / Admin-only write StoryVerse plan limits and settings."
+    },
+    "/storyverseUsage/{eventId}": {
+      "schema": { "$ref": "#/entities/StoryverseUsageEvent" },
+      "description": "Immutable StoryVerse API usage and cost tracking logs."
+    },
+    "/storyverseModeration/{itemId}": {
+      "schema": { "$ref": "#/entities/StoryverseModerationItem" },
+      "description": "StoryVerse content moderation queue items."
     }
   }
 }

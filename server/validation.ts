@@ -22,6 +22,7 @@ export const VALID_TOOL_IDS = [
   'pdf',
   'm2mtube',
   'studio',
+  'storyverse',
 ] as const;
 
 export type ToolId = (typeof VALID_TOOL_IDS)[number];
