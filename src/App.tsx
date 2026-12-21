@@ -22,10 +22,7 @@ import { Navbar, type AppRoute } from './components/Navbar';
 import { OfflineIndicator } from './components/PWAInstallBanner';
 import { WorkspaceLayout } from './components/WorkspaceLayout';
 import { HomePage } from './pages/HomePage';
-
-const ToolWorkspacePage = lazyWithRetry(() =>
-  import('./pages/ToolWorkspacePage').then((m) => ({ default: m.ToolWorkspacePage }))
-);
+import { ToolWorkspacePage } from './pages/ToolWorkspacePage';
 const UserDashboardPage = lazyWithRetry(() =>
   import('./pages/UserDashboardPage').then((m) => ({ default: m.UserDashboardPage }))
 );
