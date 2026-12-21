@@ -28,7 +28,8 @@ export interface AiToolDefinition {
     | 'studio'
     | 'fashion'
     | 'architecture'
-    | 'storyverse';
+    | 'storyverse'
+    | 'accountant';
   index: string;
   name: string;
   shortName: string;
@@ -613,6 +614,21 @@ export const AI_TOOLS: AiToolDefinition[] = [
     description:
       'Production-ready episodic storytelling and audiobook studio: upload previous episodes (MP3/WAV/M4A/PDF/DOCX/TXT), lock continuity, generate 3 independent 20–30 min versions (Romantic, Dark & Passionate, Creative Twist), edit scenes, localize into 30 languages, and produce multi-speaker audiobooks with music & SFX.',
     placeholder: 'Open M2M StoryVerse AI...',
+    starterPrompts: [],
+    options: [],
+  },
+  {
+    id: 'accountant',
+    index: '20',
+    name: 'M2M AI Accountant',
+    shortName: 'AI Accountant',
+    category: 'productivity',
+    categoryLabel: 'Accounting, GST & CFO',
+    engineStatus: 'active',
+    engineLabel: 'Double-Entry Engine · AI OCR · GST/TDS · Dual Depreciation · Board PPTX',
+    description:
+      'Enterprise AI accounting, bookkeeping, Indian GST/TDS compliance, and CFO workspace: scan bills (PDF/image/CSV), generate balanced double-entry vouchers, Trial Balance, P&L, Balance Sheet, Cash Flow, Fixed Assets (Companies Act vs Income Tax), Bank Reconciliation, and Board Meeting Decks.',
+    placeholder: 'Open M2M AI Accountant...',
     starterPrompts: [],
     options: [],
   },

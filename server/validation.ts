@@ -23,6 +23,7 @@ export const VALID_TOOL_IDS = [
   'm2mtube',
   'studio',
   'storyverse',
+  'accountant',
 ] as const;
 
 export type ToolId = (typeof VALID_TOOL_IDS)[number];

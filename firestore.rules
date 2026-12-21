@@ -34,8 +34,8 @@ service cloud.firestore {
 
     function isAdmin() {
       return isSignedIn() && request.auth.token.email_verified == true && (
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        request.auth.token.email == 'mikkysingh991793@gmail.com'
+        request.auth.token.email == 'mikkysingh991793@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
 
@@ -43,7 +43,7 @@ service cloud.firestore {
       return toolId in [
         'chat', 'writing', 'image', 'video', 'music',
         'business', 'excel', 'study', 'translation', 'social', 'voice', 'ultron', 'browser',
-        'pdf', 'm2mtube', 'studio', 'games', 'storyverse'
+        'pdf', 'm2mtube', 'studio', 'games', 'storyverse', 'accountant'
       ];
     }
 
@@ -1493,9 +1493,9 @@ service cloud.firestore {
         isAdmin() ||
         (isVerifiedUser() && existing().developerUid == request.auth.uid)
       );
-      allow list: if isAdmin()
-        || existing().status == 'approved'
-        || (isVerifiedUser() && existing().developerUid == request.auth.uid);
+      allow list: if resource.data.status == 'approved'
+        || (isVerifiedUser() && resource.data.developerUid == request.auth.uid)
+        || isAdmin();
       allow create: if isValidId(gameId)
         && isAdmin()
         && isValidGameCatalogItem(incoming(), gameId)
@@ -1722,9 +1722,9 @@ service cloud.firestore {
         isAdmin() ||
         (isVerifiedUser() && existing().developerUid == request.auth.uid)
       );
-      allow list: if isAdmin()
-        || existing().status == 'approved'
-        || (isVerifiedUser() && existing().developerUid == request.auth.uid);
+      allow list: if resource.data.status == 'approved'
+        || (isVerifiedUser() && resource.data.developerUid == request.auth.uid)
+        || isAdmin();
       allow create: if isValidId(appId)
         && isAdmin()
         && isValidStoreApplication(incoming(), appId)
@@ -1772,9 +1772,9 @@ service cloud.firestore {
         isAdmin() ||
         (isVerifiedUser() && existing().developerUid == request.auth.uid)
       );
-      allow list: if existing().status == 'approved'
-        || isAdmin()
-        || (isVerifiedUser() && existing().developerUid == request.auth.uid);
+      allow list: if resource.data.status == 'approved'
+        || (isVerifiedUser() && resource.data.developerUid == request.auth.uid)
+        || isAdmin();
       allow create: if isValidId(versionId)
         && isVerifiedUser()
         && isValidStoreVersion(incoming(), versionId)
@@ -1801,9 +1801,9 @@ service cloud.firestore {
         isAdmin() ||
         (isVerifiedUser() && existing().developerUid == request.auth.uid)
       );
-      allow list: if existing().status == 'approved'
-        || isAdmin()
-        || (isVerifiedUser() && existing().developerUid == request.auth.uid);
+      allow list: if resource.data.status == 'approved'
+        || (isVerifiedUser() && resource.data.developerUid == request.auth.uid)
+        || isAdmin();
       allow create: if isValidId(versionId)
         && isVerifiedUser()
         && isValidStoreVersion(incoming(), versionId)
@@ -1943,7 +1943,7 @@ service cloud.firestore {
     // Public Store & Developer Console Announcements
     match /storeAnnouncements/{announcementId} {
       allow get: if isValidId(announcementId) && (existing().active == true || isAdmin());
-      allow list: if existing().active == true || isAdmin();
+      allow list: if resource.data.active == true || isAdmin();
       allow create: if isValidId(announcementId)
         && isAdmin()
         && isValidStoreAnnouncement(incoming(), announcementId)
@@ -2297,6 +2297,245 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
       allow delete: if isValidId(itemId) && isAdmin();
     }
+
+    // --- M2M AI Accountant (Ultimate AI Accounting & CFO) ---
+    function isAcctOwnerOrMember(data) {
+      return isVerifiedUser() && (
+        data.ownerUid == request.auth.uid ||
+        ('memberUids' in data && request.auth.uid in data.memberUids)
+      );
+    }
+
+    function isValidAcctCompany(data, companyId) {
+      return data.keys().hasAll([
+        'id', 'ownerUid', 'memberUids', 'name', 'currency', 'framework',
+        'fyStartMonth', 'fiscalYearLabel', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id)
+      && data.id == companyId
+      && isValidId(data.ownerUid)
+      && data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 50
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+      && data.currency in ['INR', 'USD', 'EUR', 'GBP', 'AED']
+      && data.framework in ['IND_AS', 'AS', 'COMPANIES_ACT', 'INCOME_TAX', 'IFRS']
+      && data.fyStartMonth is int && data.fyStartMonth >= 1 && data.fyStartMonth <= 12
+      && data.fiscalYearLabel is string && data.fiscalYearLabel.size() >= 3 && data.fiscalYearLabel.size() <= 32
+      && data.createdAt is string && data.createdAt.size() <= 40
+      && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    match /acct_companies/{companyId} {
+      allow get: if isValidId(companyId) && ((isVerifiedUser() && (resource == null || isAcctOwnerOrMember(existing()))) || isAdmin());
+      allow list: if (isVerifiedUser() && resource.data.ownerUid == request.auth.uid) || isAdmin();
+      allow create: if isValidId(companyId)
+        && isVerifiedUser()
+        && isValidAcctCompany(incoming(), companyId)
+        && incoming().ownerUid == request.auth.uid
+        && request.auth.uid in incoming().memberUids;
+      allow update: if isValidId(companyId)
+        && ((isVerifiedUser() && existing().ownerUid == request.auth.uid) || isAdmin())
+        && isValidAcctCompany(incoming(), companyId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(companyId) && ((isVerifiedUser() && existing().ownerUid == request.auth.uid) || isAdmin());
+    }
+
+    match /acct_financial_years/{fyId} {
+      allow get: if isValidId(fyId) && ((isVerifiedUser() && (resource == null || existing().ownerUid == request.auth.uid)) || isAdmin());
+      allow list: if (isVerifiedUser() && resource.data.ownerUid == request.auth.uid) || isAdmin();
+      allow create: if isValidId(fyId)
+        && isVerifiedUser()
+        && incoming().id == fyId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().companyId is string && incoming().companyId.size() <= 128
+        && incoming().label is string && incoming().label.size() >= 3 && incoming().label.size() <= 32
+        && incoming().locked is bool
+        && incoming().closed is bool;
+      allow update: if isValidId(fyId)
+        && ((isVerifiedUser() && existing().ownerUid == request.auth.uid) || isAdmin())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().companyId == existing().companyId;
+      allow delete: if isValidId(fyId) && ((isVerifiedUser() && existing().ownerUid == request.auth.uid) || isAdmin());
+    }
+
+    match /acct_ledgers/{ledgerId} {
+      allow get: if isValidId(ledgerId) && ((isVerifiedUser() && (resource == null || existing().ownerUid == request.auth.uid)) || isAdmin());
+      allow list: if (isVerifiedUser() && resource.data.ownerUid == request.auth.uid) || isAdmin();
+      allow create: if isValidId(ledgerId)
+        && isVerifiedUser()
+        && incoming().id == ledgerId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().companyId is string && incoming().companyId.size() <= 128
+        && incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 160
+        && incoming().openingBalanceMinor is int && incoming().openingBalanceMinor >= 0;
+      allow update: if isValidId(ledgerId)
+        && ((isVerifiedUser() && existing().ownerUid == request.auth.uid) || isAdmin())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().companyId == existing().companyId
+        && incoming().openingBalanceMinor is int && incoming().openingBalanceMinor >= 0;
+      allow delete: if isValidId(ledgerId) && ((isVerifiedUser() && existing().ownerUid == request.auth.uid) || isAdmin());
+    }
+
+    match /acct_vouchers/{voucherId} {
+      allow get: if isValidId(voucherId) && ((isVerifiedUser() && (resource == null || existing().ownerUid == request.auth.uid)) || isAdmin());
+      allow list: if (isVerifiedUser() && resource.data.ownerUid == request.auth.uid) || isAdmin();
+      allow create: if isValidId(voucherId)
+        && isVerifiedUser()
+        && incoming().id == voucherId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().companyId is string && incoming().companyId.size() <= 128
+        && incoming().voucherNumber is string && incoming().voucherNumber.size() >= 1 && incoming().voucherNumber.size() <= 64
+        && incoming().lines is list && incoming().lines.size() >= 2 && incoming().lines.size() <= 100
+        && incoming().totalDebitMinor is int && incoming().totalDebitMinor > 0
+        && incoming().totalCreditMinor is int && incoming().totalCreditMinor == incoming().totalDebitMinor
+        && incoming().status in ['draft', 'pending_approval', 'approved', 'posted', 'rejected', 'reversed'];
+      // Enforce immutability once posted: only controlled reversal pointer & status='reversed' allowed
+      allow update: if isValidId(voucherId)
+        && ((isVerifiedUser() && existing().ownerUid == request.auth.uid) || isAdmin())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().companyId == existing().companyId
+        && (
+          (existing().status in ['draft', 'pending_approval', 'approved', 'rejected']
+            && incoming().totalDebitMinor is int && incoming().totalDebitMinor > 0
+            && incoming().totalCreditMinor == incoming().totalDebitMinor
+            && incoming().status in ['draft', 'pending_approval', 'approved', 'posted', 'rejected'])
+          ||
+          (existing().status == 'posted'
+            && incoming().status == 'reversed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reversedByVoucherId', 'updatedAt']))
+        );
+      // Posted/reversed vouchers can never be silently deleted; drafts may be deleted
+      allow delete: if isValidId(voucherId)
+        && ((isVerifiedUser() && existing().ownerUid == request.auth.uid) || isAdmin())
+        && existing().status in ['draft', 'rejected'];
+    }
+
+    match /acct_fixed_assets/{assetId} {
+      allow get: if isValidId(assetId) && ((isVerifiedUser() && (resource == null || existing().ownerUid == request.auth.uid)) || isAdmin());
+      allow list: if (isVerifiedUser() && resource.data.ownerUid == request.auth.uid) || isAdmin();
+      allow create: if isValidId(assetId)
+        && isVerifiedUser()
+        && incoming().id == assetId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().companyId is string && incoming().companyId.size() <= 128
+        && incoming().costMinor is int && incoming().costMinor > 0;
+      allow update: if isValidId(assetId)
+        && ((isVerifiedUser() && existing().ownerUid == request.auth.uid) || isAdmin())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().companyId == existing().companyId;
+      allow delete: if isValidId(assetId) && ((isVerifiedUser() && existing().ownerUid == request.auth.uid) || isAdmin());
+    }
+
+    match /acct_bank_statements/{stmtId} {
+      allow get: if isValidId(stmtId) && ((isVerifiedUser() && (resource == null || existing().ownerUid == request.auth.uid)) || isAdmin());
+      allow list: if (isVerifiedUser() && resource.data.ownerUid == request.auth.uid) || isAdmin();
+      allow create: if isValidId(stmtId)
+        && isVerifiedUser()
+        && incoming().id == stmtId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().companyId is string && incoming().companyId.size() <= 128
+        && incoming().lines is list && incoming().lines.size() <= 1000;
+      allow update: if isValidId(stmtId)
+        && ((isVerifiedUser() && existing().ownerUid == request.auth.uid) || isAdmin())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().companyId == existing().companyId;
+      allow delete: if isValidId(stmtId) && ((isVerifiedUser() && existing().ownerUid == request.auth.uid) || isAdmin());
+    }
+
+    match /acct_budgets/{budgetId} {
+      allow get: if isValidId(budgetId) && ((isVerifiedUser() && (resource == null || existing().ownerUid == request.auth.uid)) || isAdmin());
+      allow list: if (isVerifiedUser() && resource.data.ownerUid == request.auth.uid) || isAdmin();
+      allow create: if isValidId(budgetId)
+        && isVerifiedUser()
+        && incoming().id == budgetId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().companyId is string && incoming().companyId.size() <= 128
+        && incoming().annualBudgetMinor is int && incoming().annualBudgetMinor >= 0;
+      allow update: if isValidId(budgetId)
+        && ((isVerifiedUser() && existing().ownerUid == request.auth.uid) || isAdmin())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().companyId == existing().companyId;
+      allow delete: if isValidId(budgetId) && ((isVerifiedUser() && existing().ownerUid == request.auth.uid) || isAdmin());
+    }
+
+    // Immutable append-only audit logs
+    match /acct_audit_logs/{logId} {
+      allow get: if isValidId(logId) && ((isVerifiedUser() && (resource == null || existing().ownerUid == request.auth.uid)) || isAdmin());
+      allow list: if (isVerifiedUser() && resource.data.ownerUid == request.auth.uid) || isAdmin();
+      allow create: if isValidId(logId)
+        && isVerifiedUser()
+        && incoming().id == logId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().actorUid == request.auth.uid
+        && incoming().companyId is string && incoming().companyId.size() <= 128
+        && incoming().action is string && incoming().action.size() <= 80
+        && incoming().summary is string && incoming().summary.size() <= 1000;
+      allow update, delete: if false;
+    }
+
+    // Inventory & Stock Master (FIFO / Weighted Average Cost)
+    match /acct_inventory_items/{itemId} {
+      allow get: if isValidId(itemId) && ((isVerifiedUser() && (resource == null || existing().ownerUid == request.auth.uid)) || isAdmin());
+      allow list: if (isVerifiedUser() && resource.data.ownerUid == request.auth.uid) || isAdmin();
+      allow create: if isValidId(itemId)
+        && isVerifiedUser()
+        && incoming().id == itemId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().companyId is string && incoming().companyId.size() <= 128
+        && incoming().sku is string && incoming().sku.size() >= 1 && incoming().sku.size() <= 64
+        && incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 160
+        && incoming().valuationMethod in ['FIFO', 'WAC']
+        && incoming().openingQty is number && incoming().openingQty >= 0
+        && incoming().openingUnitCostMinor is int && incoming().openingUnitCostMinor >= 0
+        && incoming().sellingPriceMinor is int && incoming().sellingPriceMinor >= 0
+        && incoming().reorderLevel is number && incoming().reorderLevel >= 0;
+      allow update: if isValidId(itemId)
+        && ((isVerifiedUser() && existing().ownerUid == request.auth.uid) || isAdmin())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().companyId == existing().companyId
+        && incoming().valuationMethod in ['FIFO', 'WAC'];
+      allow delete: if isValidId(itemId) && ((isVerifiedUser() && existing().ownerUid == request.auth.uid) || isAdmin());
+    }
+
+    // Immutable Stock Movement Register (adjustments posted as new rows)
+    match /acct_stock_movements/{movementId} {
+      allow get: if isValidId(movementId) && ((isVerifiedUser() && (resource == null || existing().ownerUid == request.auth.uid)) || isAdmin());
+      allow list: if (isVerifiedUser() && resource.data.ownerUid == request.auth.uid) || isAdmin();
+      allow create: if isValidId(movementId)
+        && isVerifiedUser()
+        && incoming().id == movementId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().companyId is string && incoming().companyId.size() <= 128
+        && incoming().itemId is string && incoming().itemId.size() <= 128
+        && incoming().movementType in ['in_purchase', 'out_sale', 'damaged', 'adjustment_in', 'adjustment_out', 'bom_consume', 'bom_produce']
+        && incoming().quantity is number && incoming().quantity > 0
+        && incoming().unitCostMinor is int && incoming().unitCostMinor >= 0;
+      allow update: if false;
+      allow delete: if isValidId(movementId) && isAdmin();
+    }
+
+    // Customers & Suppliers Master (AR / AP)
+    match /acct_parties/{partyId} {
+      allow get: if isValidId(partyId) && ((isVerifiedUser() && (resource == null || existing().ownerUid == request.auth.uid)) || isAdmin());
+      allow list: if (isVerifiedUser() && resource.data.ownerUid == request.auth.uid) || isAdmin();
+      allow create: if isValidId(partyId)
+        && isVerifiedUser()
+        && incoming().id == partyId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().companyId is string && incoming().companyId.size() <= 128
+        && incoming().partyType in ['customer', 'supplier']
+        && incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 180
+        && incoming().creditLimitMinor is int && incoming().creditLimitMinor >= 0
+        && incoming().paymentTermsDays is int && incoming().paymentTermsDays >= 0 && incoming().paymentTermsDays <= 365
+        && incoming().openingBalanceMinor is int && incoming().openingBalanceMinor >= 0;
+      allow update: if isValidId(partyId)
+        && ((isVerifiedUser() && existing().ownerUid == request.auth.uid) || isAdmin())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().companyId == existing().companyId
+        && incoming().partyType == existing().partyType;
+      allow delete: if isValidId(partyId) && ((isVerifiedUser() && existing().ownerUid == request.auth.uid) || isAdmin());
+    }
   }
 }
+
 

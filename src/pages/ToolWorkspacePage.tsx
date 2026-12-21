@@ -95,6 +95,9 @@ const ArchitectureStudioWorkspace = lazy(() =>
 const StoryVerseWorkspace = lazy(() =>
   import('../components/storyverse/StoryVerseWorkspace').then((m) => ({ default: m.StoryVerseWorkspace }))
 );
+const AccountantWorkspace = lazy(() =>
+  import('../components/accountant/AccountantWorkspace')
+);
 const AiVideoGeneratorPanel = lazy(() =>
   import('../components/AiVideoGeneratorPanel').then((m) => ({ default: m.AiVideoGeneratorPanel }))
 );
@@ -1389,7 +1392,8 @@ export function ToolWorkspacePage({
     tool.id !== 'studio' &&
     tool.id !== 'fashion' &&
     tool.id !== 'architecture' &&
-    tool.id !== 'storyverse'
+    tool.id !== 'storyverse' &&
+    tool.id !== 'accountant'
   ) {
     return (
       <div className="max-w-2xl mx-auto px-4 py-16">
@@ -1552,7 +1556,8 @@ export function ToolWorkspacePage({
       tool.id === 'studio' ||
       tool.id === 'fashion' ||
       tool.id === 'architecture' ||
-      tool.id === 'storyverse') &&
+      tool.id === 'storyverse' ||
+      tool.id === 'accountant') &&
     tool.options.length === 0;
 
   return (
@@ -1765,7 +1770,8 @@ export function ToolWorkspacePage({
                   tool.id !== 'studio' &&
                   tool.id !== 'fashion' &&
                   tool.id !== 'architecture' &&
-                  tool.id !== 'storyverse' && (
+                  tool.id !== 'storyverse' &&
+                  tool.id !== 'accountant' && (
                   <div className="flex items-center gap-0.5 p-0.5 bg-[#E8ECF5] dark:bg-[#101629] rounded-lg border border-[#101629]/10 dark:border-white/10">
                     <button
                       type="button"
@@ -1846,7 +1852,8 @@ export function ToolWorkspacePage({
                   tool.id !== 'studio' &&
                   tool.id !== 'fashion' &&
                   tool.id !== 'architecture' &&
-                  tool.id !== 'storyverse' && (
+                  tool.id !== 'storyverse' &&
+                  tool.id !== 'accountant' && (
                   <>
                     <button
                       type="button"
@@ -2015,6 +2022,12 @@ export function ToolWorkspacePage({
           <Suspense fallback={<StudioChunkFallback label={tool.name} />}>
             <div className="flex-1 overflow-y-auto">
               <StoryVerseWorkspace onOpenAuth={() => onOpenAuth('login')} />
+            </div>
+          </Suspense>
+        ) : tool.id === 'accountant' ? (
+          <Suspense fallback={<StudioChunkFallback label={tool.name} />}>
+            <div className="flex-1 overflow-y-auto">
+              <AccountantWorkspace onOpenAuth={() => onOpenAuth('login')} />
             </div>
           </Suspense>
         ) : tool.engineStatus === 'integration_pending' ? (
@@ -2707,7 +2720,8 @@ export function ToolWorkspacePage({
         tool.id !== 'studio' &&
         tool.id !== 'fashion' &&
         tool.id !== 'architecture' &&
-        tool.id !== 'storyverse' && (
+        tool.id !== 'storyverse' &&
+        tool.id !== 'accountant' && (
         <aside
           className={`${
             historyOpen

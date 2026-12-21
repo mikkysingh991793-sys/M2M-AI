@@ -3,6 +3,7 @@ import {
   BookOpenText,
   Briefcase,
   Building2,
+  Calculator,
   Clapperboard,
   Cpu,
   FileSpreadsheet,
@@ -129,5 +130,7 @@ export function ToolIcon({
       return <Building2 className={className} />;
     case 'storyverse':
       return <BookOpenText className={className} />;
+    case 'accountant':
+      return <Calculator className={className} />;
   }
 }

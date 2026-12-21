@@ -50,6 +50,7 @@ export const ECOSYSTEM_CATEGORIES: EcosystemCategorySpec[] = [
       'social',
       'voice',
       'ultron',
+      'accountant',
     ],
   },
   {
@@ -321,6 +322,18 @@ export const PRODUCT_THEMES: Record<AiToolDefinition['id'], ProductThemeSpec> = 
     ringHoverClass: 'hover:border-violet-500/45 dark:hover:border-cyan-400/50',
     accentBarClass: 'bg-gradient-to-r from-[#8055F7] via-[#F43F5E] to-[#16C7DF]',
     badgeClass: 'bg-violet-500/10 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300',
+  },
+  accountant: {
+    toolId: 'accountant',
+    ecosystemCategory: 'intelligence',
+    paletteName: 'Slate & Emerald',
+    primaryHex: '#4F46E5',
+    secondaryHex: '#059669',
+    iconBgClass: 'bg-indigo-500/12 dark:bg-indigo-500/20',
+    iconTextClass: 'text-indigo-700 dark:text-indigo-300',
+    ringHoverClass: 'hover:border-indigo-500/45 dark:hover:border-indigo-400/50',
+    accentBarClass: 'bg-gradient-to-r from-indigo-600 to-emerald-600',
+    badgeClass: 'bg-indigo-500/10 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300',
   },
 };
 

@@ -762,6 +762,14 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
                   <span>StoryVerse AI</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
+                <button
+                  type="button"
+                  onClick={() => openTool('accountant')}
+                  className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-1"
+                >
+                  <span>AI Accountant</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
               </div>
             </div>
           </div>

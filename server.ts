@@ -88,6 +88,7 @@ import {
 import { createGamesRouter } from './server/routes/gamesRoutes.ts';
 import { createDeveloperStoreRouter } from './server/routes/developerStoreRoutes.ts';
 import { createStoryverseRouter } from './server/routes/storyverseRoutes.ts';
+import { createAccountantRouter } from './server/routes/accountantRoutes.ts';
 import { recordVerifiedDeveloperWebhookSession } from './server/services/developerStoreService.ts';
 import { createMultiplayerGamesHandler } from './server/services/multiplayerGameServer.ts';
 import {
@@ -1288,6 +1289,9 @@ async function bootstrap() {
 
   // M2M StoryVerse AI (Stories, Screenplays, Continuity, Translation & Multilingual Audiobooks)
   app.use('/api/storyverse', createStoryverseRouter());
+
+  // M2M AI Accountant (OCR Scanner, Bank Statement Parser, Grounded AI CFO, Board Reports)
+  app.use('/api/accountant', createAccountantRouter());
 
   // Ensure unmatched /api/* endpoints always return JSON 404 instead of falling through to SPA HTML
   app.use('/api', (_req, res) => {
