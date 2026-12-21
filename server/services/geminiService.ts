@@ -23,8 +23,45 @@ import {
   isGeminiConfigured,
   shouldUseCloudAi,
 } from './m2mSelfEngine.ts';
+import {
+  generateOpenAiChat,
+  isOpenAiConfigured,
+  isOpenAiInCooldown,
+  streamOpenAiChat,
+  type OpenAiMessage,
+} from './openaiService.ts';
 
-export { isGeminiConfigured };
+export { isGeminiConfigured, isOpenAiConfigured };
+
+function buildOpenAiMessages(params: {
+  history: ChatTurn[];
+  prompt: string;
+  liveWebContextBlock: string | null;
+  youtubeData: YouTubePublicData | null;
+}): OpenAiMessage[] {
+  const messages: OpenAiMessage[] = [];
+  for (const turn of params.history) {
+    messages.push({
+      role: turn.role === 'assistant' ? 'assistant' : 'user',
+      content: turn.content,
+    });
+  }
+  const sections: string[] = [];
+  if (params.liveWebContextBlock) {
+    sections.push(params.liveWebContextBlock);
+  }
+  if (params.youtubeData) {
+    const ytLines = [
+      `YouTube Video Context: ${params.youtubeData.title} (Channel: ${params.youtubeData.authorName})`,
+      params.youtubeData.description ? `Description: ${params.youtubeData.description.slice(0, 1200)}` : '',
+      params.youtubeData.transcriptSnippet ? `Transcript:\n${params.youtubeData.transcriptSnippet.slice(0, 10000)}` : '',
+    ].filter(Boolean);
+    if (ytLines.length > 0) sections.push(ytLines.join('\n'));
+  }
+  sections.push(params.prompt);
+  messages.push({ role: 'user', content: sections.join('\n\n') });
+  return messages;
+}
 
 const TEXT_MODEL = 'gemini-4-hydrogen';
 const FALLBACK_TEXT_MODEL = 'gemini-3.5-flash-lite';
@@ -1026,6 +1063,28 @@ export async function generateTextResponse(params: {
     return buildSelfFallback();
   }
 
+  // Prefer OpenAI when a valid OPENAI_API_KEY (sk-...) is configured on the server
+  if (attachments.length === 0 && isOpenAiConfigured() && !isOpenAiInCooldown()) {
+    try {
+      const openAiResult = await generateOpenAiChat({
+        systemInstruction,
+        messages: buildOpenAiMessages({
+          history: params.history,
+          prompt: params.prompt,
+          liveWebContextBlock: liveWeb?.contextBlock || null,
+          youtubeData,
+        }),
+      });
+      return {
+        text: openAiResult.text,
+        model: `openai:${openAiResult.model}`,
+        sources: mergeLiveGroundingSources(new Map<string, GroundingSource>(), liveWeb),
+      };
+    } catch {
+      // Fall through cleanly to Gemini / Self Engine on OpenAI quota or network errors
+    }
+  }
+
   // Only invoke Gemini's quota-heavy { googleSearch } tool when deep_research/think_harder is active,
   // an explicit URL needs { urlContext }, or local live search returned no results.
   const useBuiltInTools =
@@ -1240,6 +1299,40 @@ export async function streamTextResponse(params: {
 
   if (!shouldUseCloudAi()) {
     return emitSelfFallbackStream();
+  }
+
+  // Prefer OpenAI streaming when a valid OPENAI_API_KEY (sk-...) is configured on the server
+  if (attachments.length === 0 && isOpenAiConfigured() && !isOpenAiInCooldown()) {
+    let emittedAny = false;
+    try {
+      const openAiStream = await streamOpenAiChat({
+        systemInstruction,
+        messages: buildOpenAiMessages({
+          history: params.history,
+          prompt: params.prompt,
+          liveWebContextBlock: liveWeb?.contextBlock || null,
+          youtubeData,
+        }),
+        abortSignal: params.abortSignal,
+        onChunk: (chunk) => {
+          emittedAny = true;
+          params.onChunk(chunk);
+        },
+      });
+      return {
+        fullText: openAiStream.fullText,
+        model: `openai:${openAiStream.model}`,
+        sources: mergeLiveGroundingSources(new Map<string, GroundingSource>(), liveWeb),
+      };
+    } catch (err) {
+      if (params.abortSignal?.aborted) {
+        throw err;
+      }
+      // Only fall back to Gemini if no bytes were streamed yet
+      if (emittedAny) {
+        throw err;
+      }
+    }
   }
 
   const useBuiltInTools =

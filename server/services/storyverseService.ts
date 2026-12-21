@@ -2,6 +2,12 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { GoogleGenAI } from '@google/genai';
 import {
+  generateOpenAiStructuredJson,
+  getOpenAiStatus,
+  isOpenAiConfigured,
+  isOpenAiInCooldown,
+} from './openaiService.ts';
+import {
   STORY_ENGINES,
   STORY_GENRES,
   STORY_LANGUAGES,
@@ -232,14 +238,20 @@ export function getStoryverseCapabilities() {
       },
       {
         id: 'openai_tts',
-        name: 'OpenAI TTS / Whisper (Optional External Adapter)',
+        name: 'OpenAI GPT Text & Optional TTS Adapter',
         category: 'tts_external',
-        model: 'gpt-4o-mini-tts / whisper-1',
-        configured: isApiConfigured('OPENAI_API_KEY'),
-        status: isApiConfigured('OPENAI_API_KEY') ? 'key_detected_adapter_ready' : 'not_configured',
-        note: isApiConfigured('OPENAI_API_KEY')
-          ? 'Key detected on server.'
-          : 'Optional: add OPENAI_API_KEY server secret if you want fallback OpenAI voices.',
+        model: getOpenAiStatus().model,
+        configured: getOpenAiStatus().configured,
+        status: getOpenAiStatus().configured
+          ? 'active'
+          : getOpenAiStatus().keyPresent
+            ? 'invalid_key_format'
+            : 'not_configured',
+        note: getOpenAiStatus().configured
+          ? `Active primary text engine via OPENAI_API_KEY (${getOpenAiStatus().model}) with Gemini fallback.`
+          : getOpenAiStatus().keyPresent
+            ? 'OPENAI_API_KEY is set but does not match standard sk-... secret key format.'
+            : 'Optional: add a valid OPENAI_API_KEY (sk-...) in Settings > Secrets.',
       },
       {
         id: 'procedural_music_sfx',
@@ -340,6 +352,20 @@ async function runStructuredGemini<T>(params: {
   schema?: Record<string, unknown>;
   inputBlocks?: Array<Record<string, unknown>>;
 }): Promise<{ data: T; model: string; inputChars: number; outputChars: number }> {
+  if (!params.inputBlocks && isOpenAiConfigured() && !isOpenAiInCooldown()) {
+    try {
+      const schemaNote = params.schema
+        ? `\n\nFollow this JSON schema strictly:\n${JSON.stringify(params.schema)}`
+        : '';
+      return await generateOpenAiStructuredJson<T>({
+        systemInstruction: `${params.systemInstruction}${schemaNote}`,
+        prompt: params.prompt,
+      });
+    } catch {
+      // Fall back cleanly to Gemini if OpenAI is unavailable or quota-limited
+    }
+  }
+
   const ai = getAi();
   const input = params.inputBlocks
     ? [...params.inputBlocks, { type: 'text', text: params.prompt }]

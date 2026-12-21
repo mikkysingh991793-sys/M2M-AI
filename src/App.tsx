@@ -1,4 +1,5 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
+import { lazyWithRetry } from './lib/lazyWithRetry';
 import { Loader2 } from 'lucide-react';
 import { AI_TOOLS } from './data/tools';
 import { recordRecentTool } from './data/designSystem';
@@ -22,34 +23,34 @@ import { OfflineIndicator } from './components/PWAInstallBanner';
 import { WorkspaceLayout } from './components/WorkspaceLayout';
 import { HomePage } from './pages/HomePage';
 
-const ToolWorkspacePage = lazy(() =>
+const ToolWorkspacePage = lazyWithRetry(() =>
   import('./pages/ToolWorkspacePage').then((m) => ({ default: m.ToolWorkspacePage }))
 );
-const UserDashboardPage = lazy(() =>
+const UserDashboardPage = lazyWithRetry(() =>
   import('./pages/UserDashboardPage').then((m) => ({ default: m.UserDashboardPage }))
 );
-const BillingPage = lazy(() =>
+const BillingPage = lazyWithRetry(() =>
   import('./pages/BillingPage').then((m) => ({ default: m.BillingPage }))
 );
-const AdminDashboardPage = lazy(() =>
+const AdminDashboardPage = lazyWithRetry(() =>
   import('./pages/AdminDashboardPage').then((m) => ({ default: m.AdminDashboardPage }))
 );
-const GoogleWorkspacePage = lazy(() =>
+const GoogleWorkspacePage = lazyWithRetry(() =>
   import('./pages/GoogleWorkspacePage').then((m) => ({ default: m.GoogleWorkspacePage }))
 );
-const LegalPage = lazy(() =>
+const LegalPage = lazyWithRetry(() =>
   import('./pages/LegalPages').then((m) => ({ default: m.LegalPage }))
 );
-const GamesHubPage = lazy(() =>
+const GamesHubPage = lazyWithRetry(() =>
   import('./pages/GamesHubPage').then((m) => ({ default: m.GamesHubPage }))
 );
-const M2MStorePage = lazy(() =>
+const M2MStorePage = lazyWithRetry(() =>
   import('./pages/M2MStorePage').then((m) => ({ default: m.M2MStorePage }))
 );
-const DeveloperConsolePage = lazy(() =>
+const DeveloperConsolePage = lazyWithRetry(() =>
   import('./pages/DeveloperConsolePage').then((m) => ({ default: m.DeveloperConsolePage }))
 );
-const M2MBrowserPortalPage = lazy(() =>
+const M2MBrowserPortalPage = lazyWithRetry(() =>
   import('./pages/M2MBrowserPortalPage').then((m) => ({ default: m.M2MBrowserPortalPage }))
 );
 

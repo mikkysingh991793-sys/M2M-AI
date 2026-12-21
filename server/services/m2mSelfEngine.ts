@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { isOpenAiConfigured } from './openaiService.ts';
 import type {
   ChatTurn,
   PluginId,
@@ -71,7 +72,7 @@ export function isXaiConfigured(): boolean {
 }
 
 export function shouldUseCloudAi(): boolean {
-  return getEngineMode() === 'hybrid' && isGeminiConfigured();
+  return getEngineMode() === 'hybrid' && (isGeminiConfigured() || isOpenAiConfigured());
 }
 
 export interface SelfSystemCapability {

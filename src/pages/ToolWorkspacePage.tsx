@@ -1,4 +1,5 @@
-import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazyWithRetry } from '../lib/lazyWithRetry';
 import {
   AlertCircle,
   ArrowLeftRight,
@@ -56,49 +57,49 @@ import {
 } from '../lib/aiRetryHelper';
 import type { AppRoute } from '../components/Navbar';
 
-const VoiceAssistantWorkspace = lazy(() =>
+const VoiceAssistantWorkspace = lazyWithRetry(() =>
   import('../components/VoiceAssistantWorkspace').then((m) => ({ default: m.VoiceAssistantWorkspace }))
 );
-const MusicStudioWorkspace = lazy(() =>
+const MusicStudioWorkspace = lazyWithRetry(() =>
   import('../components/MusicStudioWorkspace').then((m) => ({ default: m.MusicStudioWorkspace }))
 );
-const StudyVisualPanel = lazy(() =>
+const StudyVisualPanel = lazyWithRetry(() =>
   import('../components/StudyVisualPanel').then((m) => ({ default: m.StudyVisualPanel }))
 );
-const YouTubeVideoPlayerPanel = lazy(() =>
+const YouTubeVideoPlayerPanel = lazyWithRetry(() =>
   import('../components/YouTubeVideoPlayerPanel').then((m) => ({ default: m.YouTubeVideoPlayerPanel }))
 );
-const ImageStudioPanel = lazy(() =>
+const ImageStudioPanel = lazyWithRetry(() =>
   import('../components/ImageStudioPanel').then((m) => ({ default: m.ImageStudioPanel }))
 );
-const UltronAssistantWorkspace = lazy(() =>
+const UltronAssistantWorkspace = lazyWithRetry(() =>
   import('../components/UltronAssistantWorkspace').then((m) => ({ default: m.UltronAssistantWorkspace }))
 );
-const WebBrowserWorkspace = lazy(() =>
+const WebBrowserWorkspace = lazyWithRetry(() =>
   import('../components/WebBrowserWorkspace').then((m) => ({ default: m.WebBrowserWorkspace }))
 );
-const AiPdfStudioWorkspace = lazy(() =>
+const AiPdfStudioWorkspace = lazyWithRetry(() =>
   import('../components/AiPdfStudioWorkspace').then((m) => ({ default: m.AiPdfStudioWorkspace }))
 );
-const M2MtubeWorkspace = lazy(() =>
+const M2MtubeWorkspace = lazyWithRetry(() =>
   import('../components/M2MtubeWorkspace').then((m) => ({ default: m.M2MtubeWorkspace }))
 );
-const M2MStudioWorkspace = lazy(() =>
+const M2MStudioWorkspace = lazyWithRetry(() =>
   import('../components/studio/M2MStudioWorkspace').then((m) => ({ default: m.M2MStudioWorkspace }))
 );
-const FashionStudioWorkspace = lazy(() =>
+const FashionStudioWorkspace = lazyWithRetry(() =>
   import('../components/fashion/FashionStudioWorkspace').then((m) => ({ default: m.FashionStudioWorkspace }))
 );
-const ArchitectureStudioWorkspace = lazy(() =>
+const ArchitectureStudioWorkspace = lazyWithRetry(() =>
   import('../components/architecture/ArchitectureStudioWorkspace').then((m) => ({ default: m.ArchitectureStudioWorkspace }))
 );
-const StoryVerseWorkspace = lazy(() =>
+const StoryVerseWorkspace = lazyWithRetry(() =>
   import('../components/storyverse/StoryVerseWorkspace').then((m) => ({ default: m.StoryVerseWorkspace }))
 );
-const AccountantWorkspace = lazy(() =>
+const AccountantWorkspace = lazyWithRetry(() =>
   import('../components/accountant/AccountantWorkspace')
 );
-const AiVideoGeneratorPanel = lazy(() =>
+const AiVideoGeneratorPanel = lazyWithRetry(() =>
   import('../components/AiVideoGeneratorPanel').then((m) => ({ default: m.AiVideoGeneratorPanel }))
 );
 

@@ -82,6 +82,13 @@ export function usePWAInstall() {
 
   useEffect(() => {
     if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+    if (import.meta.env.DEV) {
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => regs.forEach((reg) => void reg.unregister()))
+        .catch(() => {});
+      return;
+    }
     try {
       const updateSW = registerSW({
         immediate: true,

@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import http from 'node:http';
 import express from 'express';
+import { getOpenAiStatus } from './server/services/openaiService.ts';
 import path from 'node:path';
 import fs from 'node:fs';
 import {
@@ -234,6 +235,7 @@ async function bootstrap() {
 
   // Public health & Self-Based Software status endpoint
   app.get('/api/health', (_req, res) => {
+    const openAi = getOpenAiStatus();
     res.json({
       ok: true,
       service: 'M2M AI',
@@ -241,6 +243,8 @@ async function bootstrap() {
       cloudAiActive: shouldUseCloudAi(),
       selfEngineReady: true,
       geminiConfigured: isGeminiConfigured(),
+      openaiConfigured: openAi.configured,
+      openaiModel: openAi.model,
       xaiImageConfigured: isXaiConfigured(),
       subsystems: getSelfSystemCapabilities(),
       timestamp: new Date().toISOString(),
@@ -248,11 +252,14 @@ async function bootstrap() {
   });
 
   app.get('/api/system/engine-mode', (_req, res) => {
+    const openAi = getOpenAiStatus();
     res.json({
       mode: getEngineMode(),
       cloudAiActive: shouldUseCloudAi(),
       selfEngineReady: true,
       geminiConfigured: isGeminiConfigured(),
+      openaiConfigured: openAi.configured,
+      openaiModel: openAi.model,
       xaiImageConfigured: isXaiConfigured(),
       subsystems: getSelfSystemCapabilities(),
     });

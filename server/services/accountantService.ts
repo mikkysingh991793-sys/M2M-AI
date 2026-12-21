@@ -4,6 +4,12 @@ import {
   type ExtractedDocumentResult,
   type SupportedCurrency,
 } from '../../shared/accountingCatalog.ts';
+import {
+  generateOpenAiStructuredJson,
+  getOpenAiStatus,
+  isOpenAiConfigured,
+  isOpenAiInCooldown,
+} from './openaiService.ts';
 
 const TEXT_MODEL = 'gemini-helium';
 const FALLBACK_TEXT_MODEL = 'gemini-3.5-flash-lite';
@@ -34,12 +40,14 @@ function getAi(): GoogleGenAI {
 }
 
 export function getAccountantCapabilities() {
-  const configured = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY');
+  const geminiConfigured = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY');
+  const openAi = getOpenAiStatus();
   return {
     status: 'ok',
-    ocrAvailable: configured,
-    aiCfoAvailable: configured,
-    primaryModel: TEXT_MODEL,
+    ocrAvailable: geminiConfigured,
+    aiCfoAvailable: geminiConfigured || openAi.configured,
+    openaiConfigured: openAi.configured,
+    primaryModel: openAi.configured ? `openai:${openAi.model}` : TEXT_MODEL,
     fallbackModel: FALLBACK_TEXT_MODEL,
     supportedDocumentTypes: ['PDF', 'JPG', 'PNG', 'WEBP', 'CSV', 'TXT'],
   };
@@ -78,6 +86,19 @@ async function runStructuredJsonInteraction<T>(params: {
   schema: Record<string, unknown>;
   maxOutputTokens?: number;
 }): Promise<T> {
+  if (typeof params.input === 'string' && isOpenAiConfigured() && !isOpenAiInCooldown()) {
+    try {
+      const openAiRes = await generateOpenAiStructuredJson<T>({
+        systemInstruction: `${params.systemInstruction}\n\nFollow this JSON schema structure strictly:\n${JSON.stringify(params.schema)}`,
+        prompt: params.input,
+        maxTokens: params.maxOutputTokens ?? 4096,
+      });
+      return openAiRes.data;
+    } catch {
+      // Fall back cleanly to Gemini when OpenAI returns quota/rate/format error
+    }
+  }
+
   const ai = getAi();
   const models = [TEXT_MODEL, FALLBACK_TEXT_MODEL];
   let lastError: unknown;
