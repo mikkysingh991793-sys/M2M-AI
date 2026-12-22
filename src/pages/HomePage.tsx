@@ -1132,6 +1132,20 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
           <div className="flex flex-wrap items-center gap-5 text-xs font-medium text-[#525E7A] dark:text-[#A4ADC2]">
             <button
               type="button"
+              onClick={() => onNavigate({ view: 'about' })}
+              className="hover:text-[#101629] dark:hover:text-white transition-colors"
+            >
+              About
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate({ view: 'contact' })}
+              className="hover:text-[#101629] dark:hover:text-white transition-colors"
+            >
+              Contact
+            </button>
+            <button
+              type="button"
               onClick={() => onNavigate({ view: 'privacy' })}
               className="hover:text-[#101629] dark:hover:text-white transition-colors"
             >
@@ -1143,6 +1157,20 @@ export function HomePage({ onNavigate, onOpenAuth }: HomePageProps) {
               className="hover:text-[#101629] dark:hover:text-white transition-colors"
             >
               Terms of Service
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate({ view: 'refund' })}
+              className="hover:text-[#101629] dark:hover:text-white transition-colors"
+            >
+              Refund Policy
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate({ view: 'cancellation' })}
+              className="hover:text-[#101629] dark:hover:text-white transition-colors"
+            >
+              Cancellation Policy
             </button>
             <button
               type="button"

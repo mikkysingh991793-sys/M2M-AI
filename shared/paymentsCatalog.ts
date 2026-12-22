@@ -85,25 +85,25 @@ export const PLAN_USD_CATALOG: Record<PlanTierId, PlanUsdBase> = {
   pro: {
     planId: 'pro',
     name: 'M2M Pro',
-    monthlyUsd: 19,
-    annualMonthlyUsd: 15,
-    annualTotalUsd: 180,
+    monthlyUsd: 9,
+    annualMonthlyUsd: 7.5,
+    annualTotalUsd: 90,
     dailyLimit: 500,
     regionalOverrides: {
       IN: {
-        monthly: 299,
-        annualMonthly: 250,
-        annualTotal: 2999,
-        regularAnnualTotal: 3588,
+        monthly: 499,
+        annualMonthly: 417,
+        annualTotal: 4999,
+        regularAnnualTotal: 5988,
       },
     },
   },
   enterprise: {
     planId: 'enterprise',
-    name: 'M2M Enterprise',
-    monthlyUsd: 79,
-    annualMonthlyUsd: 63,
-    annualTotalUsd: 760,
+    name: 'M2M Ultimate',
+    monthlyUsd: 19,
+    annualMonthlyUsd: 16,
+    annualTotalUsd: 190,
     dailyLimit: 5000,
     regionalOverrides: {
       IN: {
@@ -115,6 +115,85 @@ export const PLAN_USD_CATALOG: Record<PlanTierId, PlanUsdBase> = {
     },
   },
 };
+
+export interface AiCreditPackSpec {
+  id: 'credits_500' | 'credits_2000' | 'credits_10000';
+  name: string;
+  credits: number;
+  priceInr: number;
+  priceUsd: number;
+  badge?: string;
+  description: string;
+}
+
+export const AI_CREDIT_PACKS: AiCreditPackSpec[] = [
+  {
+    id: 'credits_500',
+    name: 'Starter Credit Pack',
+    credits: 500,
+    priceInr: 149,
+    priceUsd: 2,
+    description: 'Never expires. Auto-used when your daily plan allowance is reached.',
+  },
+  {
+    id: 'credits_2000',
+    name: 'Creator Credit Pack',
+    credits: 2000,
+    priceInr: 449,
+    priceUsd: 6,
+    badge: 'Best Value',
+    description: 'Ideal for heavy image, PDF, accounting OCR, and StoryVerse workloads.',
+  },
+  {
+    id: 'credits_10000',
+    name: 'Studio Scale Pack',
+    credits: 10000,
+    priceInr: 1799,
+    priceUsd: 22,
+    badge: 'Save 40%',
+    description: 'High-volume prepaid AI credits for agencies and multi-project teams.',
+  },
+];
+
+export interface DeveloperApiPlanSpec {
+  id: 'dev_starter' | 'dev_scale' | 'dev_enterprise';
+  name: string;
+  monthlyInr: number;
+  monthlyUsd: number;
+  monthlyRequests: string;
+  rateLimit: string;
+  features: string[];
+}
+
+export const DEVELOPER_API_PLANS: DeveloperApiPlanSpec[] = [
+  {
+    id: 'dev_starter',
+    name: 'API Starter',
+    monthlyInr: 499,
+    monthlyUsd: 7,
+    monthlyRequests: '25,000 requests/mo',
+    rateLimit: '60 req/min',
+    features: ['Scoped API keys', 'Text, Chat & OCR endpoints', 'Usage logs & webhook alerts'],
+  },
+  {
+    id: 'dev_scale',
+    name: 'API Scale',
+    monthlyInr: 1999,
+    monthlyUsd: 25,
+    monthlyRequests: '150,000 requests/mo',
+    rateLimit: '300 req/min',
+    features: ['All AI & PDF Studio routes', 'Priority routing & retries', 'Team key management'],
+  },
+  {
+    id: 'dev_enterprise',
+    name: 'API Enterprise',
+    monthlyInr: 7999,
+    monthlyUsd: 99,
+    monthlyRequests: '1,000,000+ requests/mo',
+    rateLimit: 'Custom SLA',
+    features: ['Dedicated throughput', 'Custom GST invoicing', 'Audit logs & SLA support'],
+  },
+];
 
 export const COUNTRY_CURRENCIES: CountryCurrencyConfig[] = [
   {

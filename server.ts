@@ -90,6 +90,13 @@ import { createGamesRouter } from './server/routes/gamesRoutes.ts';
 import { createDeveloperStoreRouter } from './server/routes/developerStoreRoutes.ts';
 import { createStoryverseRouter } from './server/routes/storyverseRoutes.ts';
 import { createAccountantRouter } from './server/routes/accountantRoutes.ts';
+import { createSupportChatRouter } from './server/routes/supportChatRoutes.ts';
+import { createRazorpayRouter } from './server/routes/razorpayRoutes.ts';
+import {
+  processRazorpayWebhookEvent,
+  verifyRazorpayWebhookSignature,
+} from './server/services/razorpayService.ts';
+import { consumeAiQuota, getUserQuotaSnapshot } from './server/services/quotaService.ts';
 import { recordVerifiedDeveloperWebhookSession } from './server/services/developerStoreService.ts';
 import { createMultiplayerGamesHandler } from './server/services/multiplayerGameServer.ts';
 import {
@@ -200,6 +207,26 @@ async function bootstrap() {
     }
   );
 
+  // Razorpay Webhook route requires raw body HMAC-SHA256 verification before JSON parsing
+  app.post(
+    '/api/razorpay/webhook',
+    express.raw({ type: 'application/json', limit: '64kb' }),
+    (req, res) => {
+      const sig = req.headers['x-razorpay-signature'];
+      const rawBody = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
+      if (!verifyRazorpayWebhookSignature(rawBody, typeof sig === 'string' ? sig : undefined)) {
+        res.status(400).json({ error: 'Invalid or unconfigured Razorpay webhook signature.' });
+        return;
+      }
+      try {
+        const result = processRazorpayWebhookEvent(rawBody);
+        res.json({ received: true, ...result });
+      } catch {
+        res.status(400).json({ error: 'Malformed Razorpay webhook payload.' });
+      }
+    }
+  );
+
   // In-App Browser Proxy route must receive raw unparsed request bodies before express.json()
   const browserProxyRateLimiter = createRateLimiter({
     windowMs: 60 * 1000,
@@ -287,6 +314,16 @@ async function bootstrap() {
     });
   });
 
+  // Authoritative server-side quota & AI credit wallet status
+  app.get('/api/account/quota', requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const snapshot = await getUserQuotaSnapshot(req.user!, req.rawIdToken);
+      res.json(snapshot);
+    } catch {
+      res.status(500).json({ error: 'Unable to load account quota status.' });
+    }
+  });
+
   // Text AI standard completion endpoint
   app.post('/api/ai/generate', requireAiAccess, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
     const validation = validateAiRequest(req.body);
@@ -314,10 +351,27 @@ async function bootstrap() {
       if (!hasPaidPlan) {
         res.status(403).json({
           error:
-            'AI Music & Beats Assistant is restricted to paid M2M AI subscription plans (Basic, Pro, or Enterprise). Please upgrade your plan to compose beats.',
+            'AI Music & Beats Assistant is restricted to paid M2M AI subscription plans (Basic, Pro, or Ultimate). Please upgrade your plan to compose beats.',
         });
         return;
       }
+    }
+
+    const quota = await consumeAiQuota({
+      user: req.user!,
+      rawIdToken: req.rawIdToken,
+      toolId,
+      costUnits: 1,
+    });
+    if (!quota.allowed) {
+      res.status(429).json({
+        error: quota.reason,
+        quotaExceeded: true,
+        requestsToday: quota.requestsToday,
+        dailyLimit: quota.dailyLimit,
+        creditsBalance: quota.creditsBalance,
+      });
+      return;
     }
 
     try {
@@ -383,10 +437,27 @@ async function bootstrap() {
       if (!hasPaidPlan) {
         res.status(403).json({
           error:
-            'AI Music & Beats Assistant is restricted to paid M2M AI subscription plans (Basic, Pro, or Enterprise). Please upgrade your plan to compose beats.',
+            'AI Music & Beats Assistant is restricted to paid M2M AI subscription plans (Basic, Pro, or Ultimate). Please upgrade your plan to compose beats.',
         });
         return;
       }
+    }
+
+    const streamQuota = await consumeAiQuota({
+      user: req.user!,
+      rawIdToken: req.rawIdToken,
+      toolId,
+      costUnits: 1,
+    });
+    if (!streamQuota.allowed) {
+      res.status(429).json({
+        error: streamQuota.reason,
+        quotaExceeded: true,
+        requestsToday: streamQuota.requestsToday,
+        dailyLimit: streamQuota.dailyLimit,
+        creditsBalance: streamQuota.creditsBalance,
+      });
+      return;
     }
 
     res.setHeader('Content-Type', 'text/event-stream');
@@ -678,6 +749,21 @@ async function bootstrap() {
       res.status(400).json({ error: attachResult.error });
       return;
     }
+
+    const imageQuota = await consumeAiQuota({
+      user: req.user!,
+      rawIdToken: req.rawIdToken,
+      toolId: 'image',
+      costUnits: 1,
+    });
+    if (!imageQuota.allowed) {
+      res.status(429).json({
+        error: imageQuota.reason,
+        quotaExceeded: true,
+        creditsBalance: imageQuota.creditsBalance,
+      });
+      return;
+    }
     const plugins = validatePluginsInput(body.plugins);
     const mode =
       body.mode === 'sticker' ||
@@ -739,6 +825,21 @@ async function bootstrap() {
     const attachResult = validateAttachmentsInput(body.attachments);
     if (!attachResult.ok) {
       res.status(400).json({ error: attachResult.error });
+      return;
+    }
+
+    const videoQuota = await consumeAiQuota({
+      user: req.user!,
+      rawIdToken: req.rawIdToken,
+      toolId: 'video',
+      costUnits: 2,
+    });
+    if (!videoQuota.allowed) {
+      res.status(429).json({
+        error: videoQuota.reason,
+        quotaExceeded: true,
+        creditsBalance: videoQuota.creditsBalance,
+      });
       return;
     }
 
@@ -964,8 +1065,24 @@ async function bootstrap() {
     void handleM2MtubeDownloadRequest(req, res);
   });
 
-  app.options(['/api/browser/session/cookies', '/api/browser/session/storage'], (_req, res) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
+  const applyProxySyncCors = (req: express.Request, res: express.Response) => {
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+    const host = (req.headers['x-forwarded-host'] || req.headers.host || '').toString().split(',')[0].trim();
+    if (origin && host) {
+      try {
+        const parsed = new URL(origin);
+        if (parsed.host === host || parsed.hostname.endsWith('.run.app') || parsed.hostname === 'm2mai.online') {
+          res.setHeader('Access-Control-Allow-Origin', origin);
+          res.setHeader('Vary', 'Origin');
+        }
+      } catch {
+        // Omit CORS header for malformed origin
+      }
+    }
+  };
+
+  app.options(['/api/browser/session/cookies', '/api/browser/session/storage'], (req, res) => {
+    applyProxySyncCors(req, res);
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     res.setHeader('Access-Control-Max-Age', '86400');
@@ -973,7 +1090,7 @@ async function bootstrap() {
   });
 
   app.post('/api/browser/session/cookies', browserProxyRateLimiter, (req, res) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
+    applyProxySyncCors(req, res);
     const body = (req.body || {}) as {
       ctx?: unknown;
       sig?: unknown;
@@ -993,7 +1110,7 @@ async function bootstrap() {
   });
 
   app.post('/api/browser/session/storage', browserProxyRateLimiter, (req, res) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
+    applyProxySyncCors(req, res);
     const body = (req.body || {}) as {
       ctx?: unknown;
       sig?: unknown;
@@ -1299,6 +1416,12 @@ async function bootstrap() {
 
   // M2M AI Accountant (OCR Scanner, Bank Statement Parser, Grounded AI CFO, Board Reports)
   app.use('/api/accountant', createAccountantRouter());
+
+  // M2M AI Context-Aware Gemini Support & Multi-Step Booking Chatbot
+  app.use('/api/support-chat', createSupportChatRouter());
+
+  // M2M AI Razorpay Subscriptions, Credit Packs, GST Invoices, Refunds & Revenue Analytics
+  app.use('/api/razorpay', createRazorpayRouter());
 
   // Ensure unmatched /api/* endpoints always return JSON 404 instead of falling through to SPA HTML
   app.use('/api', (_req, res) => {

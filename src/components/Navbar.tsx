@@ -19,6 +19,10 @@ export type AppRoute =
   | { view: 'admin' }
   | { view: 'privacy' }
   | { view: 'terms' }
+  | { view: 'refund' }
+  | { view: 'cancellation' }
+  | { view: 'about' }
+  | { view: 'contact' }
   | { view: 'publish' };
 
 interface NavbarProps {

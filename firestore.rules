@@ -48,8 +48,8 @@ service cloud.firestore {
     }
 
     function isAutoActivateEnabled() {
-      return !exists(/databases/$(database)/documents/merchantSettings/public)
-        || get(/databases/$(database)/documents/merchantSettings/public).data.autoActivatePayments == true;
+      // Disabled for payment security: paid plans must only activate after verified server payment/webhook or admin approval.
+      return false;
     }
 
     // --- Validation Blueprints ---

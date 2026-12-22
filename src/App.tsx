@@ -20,6 +20,7 @@ import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { MobileAppShell } from './components/MobileAppShell';
 import { Navbar, type AppRoute } from './components/Navbar';
 import { OfflineIndicator } from './components/PWAInstallBanner';
+import { SupportChatbotWidget } from './components/SupportChatbotWidget';
 import { WorkspaceLayout } from './components/WorkspaceLayout';
 import { HomePage } from './pages/HomePage';
 import { ToolWorkspacePage } from './pages/ToolWorkspacePage';
@@ -86,13 +87,41 @@ function M2MRouter() {
       if (params.has('ultron_pair')) {
         return { view: 'tool', toolId: 'ultron' };
       }
-      if (window.location.pathname.replace(/\/+$/, '') === '/architecture-studio') {
+      const cleanPath = window.location.pathname.replace(/\/+$/, '');
+      if (cleanPath === '/architecture-studio') {
         return { view: 'tool', toolId: 'architecture' };
       }
-      if (window.location.pathname.replace(/\/+$/, '') === '/m2m-browser') {
+      if (cleanPath === '/m2m-browser') {
         return { view: 'browser_portal' };
       }
+      if (cleanPath === '/privacy') return { view: 'privacy' };
+      if (cleanPath === '/terms') return { view: 'terms' };
+      if (cleanPath === '/refund-policy' || cleanPath === '/refund') return { view: 'refund' };
+      if (cleanPath === '/cancellation-policy' || cleanPath === '/cancellation') {
+        return { view: 'cancellation' };
+      }
+      if (cleanPath === '/about') return { view: 'about' };
+      if (cleanPath === '/contact') return { view: 'contact' };
+      if (cleanPath === '/billing' || cleanPath === '/pricing') return { view: 'billing' };
+
+      const requestedView = (params.get('view') || '').trim().toLowerCase();
+      if (requestedView === 'store') return { view: 'store', initialTab: 'apps' };
+      if (requestedView === 'games') return { view: 'games' };
+      if (requestedView === 'developer') return { view: 'developer' };
+      if (requestedView === 'billing') return { view: 'billing' };
+      if (requestedView === 'dashboard') return { view: 'dashboard' };
+      if (requestedView === 'privacy') return { view: 'privacy' };
+      if (requestedView === 'terms') return { view: 'terms' };
+      if (requestedView === 'refund') return { view: 'refund' };
+      if (requestedView === 'cancellation') return { view: 'cancellation' };
+      if (requestedView === 'about') return { view: 'about' };
+      if (requestedView === 'contact') return { view: 'contact' };
+      if (requestedView === 'publish') return { view: 'publish' };
+
       const requestedTool = (params.get('tool') || '').trim();
+      if (requestedTool === 'games') {
+        return { view: 'games' };
+      }
       if (requestedTool && AI_TOOLS.some((t) => t.id === requestedTool)) {
         return { view: 'tool', toolId: requestedTool };
       }
@@ -360,6 +389,10 @@ function M2MRouter() {
             )}
             {(route.view === 'privacy' ||
               route.view === 'terms' ||
+              route.view === 'refund' ||
+              route.view === 'cancellation' ||
+              route.view === 'about' ||
+              route.view === 'contact' ||
               route.view === 'publish') && (
               <Suspense fallback={<RouteLoadingFallback />}>
                 <LegalPage page={route.view} onNavigate={(r) => handleNavigate(r)} />
@@ -379,6 +412,13 @@ function M2MRouter() {
       <PersistentUltronHud
         isOnUltronTool={route.view === 'tool' && route.toolId === 'ultron'}
         onOpenUltronTool={() => handleNavigate({ view: 'tool', toolId: 'ultron' })}
+      />
+
+      {/* Context-Aware Gemini Support & Multi-Step Booking Chatbot */}
+      <SupportChatbotWidget
+        currentRoute={route}
+        surfaceMode={surfaceMode}
+        onNavigate={(r) => handleNavigate(r)}
       />
 
       <OfflineIndicator />

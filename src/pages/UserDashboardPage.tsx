@@ -3,9 +3,13 @@ import {
   ArrowRight,
   CheckCircle2,
   Clock,
+  CreditCard,
   Loader2,
+  Printer,
+  Receipt,
   Search,
   Star,
+  Wallet,
   X,
 } from 'lucide-react';
 import { AI_TOOLS, type AiToolDefinition } from '../data/tools';
@@ -32,10 +36,42 @@ interface UserDashboardPageProps {
   onOpenAuth: (mode: 'login' | 'signup') => void;
 }
 
+interface ServerQuotaSnapshot {
+  plan: 'free' | 'basic' | 'pro' | 'enterprise';
+  dailyLimit: number;
+  requestsToday: number;
+  remainingToday: number;
+  totalRequests: number;
+  creditsBalance: number;
+  recentCreditTransactions: Array<{
+    id: string;
+    delta: number;
+    reason: string;
+    createdAt: string;
+  }>;
+}
+
+interface BillingInvoiceItem {
+  invoiceNumber: string;
+  paymentId: string;
+  orderOrSubscriptionId: string;
+  description: string;
+  subtotalInr: number;
+  gstInr: number;
+  totalInr: number;
+  currency: 'INR';
+  status: 'paid' | 'refunded';
+  issuedAt: string;
+  refundId?: string;
+}
+
 export function UserDashboardPage({ onNavigate, onOpenAuth }: UserDashboardPageProps) {
-  const { firebaseUser, userProfile, isVerified } = useAuth();
+  const { firebaseUser, userProfile, isVerified, getIdToken } = useAuth();
   const [conversations, setConversations] = useState<ConversationRecord[]>([]);
   const [usageLogs, setUsageLogs] = useState<UsageLogRecord[]>([]);
+  const [serverQuota, setServerQuota] = useState<ServerQuotaSnapshot | null>(null);
+  const [invoices, setInvoices] = useState<BillingInvoiceItem[]>([]);
+  const [selectedInvoice, setSelectedInvoice] = useState<BillingInvoiceItem | null>(null);
   const [displayNameInput, setDisplayNameInput] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileSaved, setProfileSaved] = useState(false);
@@ -58,11 +94,36 @@ export function UserDashboardPage({ onNavigate, onOpenAuth }: UserDashboardPageP
     if (!dashboardUid || !isVerified) return;
     const unsubConv = subscribeToUserConversations(dashboardUid, null, setConversations);
     const unsubLogs = subscribeToUserUsageLogs(dashboardUid, setUsageLogs);
+
+    let active = true;
+    void (async () => {
+      try {
+        const token = await getIdToken();
+        const headers = { Authorization: `Bearer ${token}` };
+        const [qResp, bResp] = await Promise.all([
+          fetch('/api/account/quota', { headers }).catch(() => null),
+          fetch('/api/razorpay/billing-history', { headers }).catch(() => null),
+        ]);
+        if (!active) return;
+        if (qResp && qResp.ok) {
+          const qData = (await qResp.json()) as ServerQuotaSnapshot;
+          setServerQuota(qData);
+        }
+        if (bResp && bResp.ok) {
+          const bData = (await bResp.json()) as { invoices?: BillingInvoiceItem[] };
+          if (Array.isArray(bData.invoices)) setInvoices(bData.invoices);
+        }
+      } catch {
+        // Silently keep Firestore metrics visible if server quota call fails
+      }
+    })();
+
     return () => {
+      active = false;
       unsubConv();
       unsubLogs();
     };
-  }, [dashboardUid, isVerified]);
+  }, [dashboardUid, isVerified, getIdToken]);
 
   const favoriteTools = useMemo(
     () =>
@@ -127,12 +188,16 @@ export function UserDashboardPage({ onNavigate, onOpenAuth }: UserDashboardPageP
   }
 
   const today = getTodayUtcDate();
-  const usedToday = userProfile.lastRequestDate === today ? userProfile.requestsToday : 0;
-  const remaining = Math.max(0, userProfile.dailyLimit - usedToday);
+  const effectiveDailyLimit = serverQuota?.dailyLimit ?? userProfile.dailyLimit;
+  const usedToday =
+    serverQuota?.requestsToday ??
+    (userProfile.lastRequestDate === today ? userProfile.requestsToday : 0);
+  const remaining = serverQuota?.remainingToday ?? Math.max(0, effectiveDailyLimit - usedToday);
   const quotaPct = Math.min(
     100,
-    Math.round((usedToday / Math.max(1, userProfile.dailyLimit)) * 100)
+    Math.round((usedToday / Math.max(1, effectiveDailyLimit)) * 100)
   );
+  const creditsBalance = serverQuota?.creditsBalance ?? 0;
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -355,7 +420,7 @@ export function UserDashboardPage({ onNavigate, onOpenAuth }: UserDashboardPageP
         <div className="p-5 rounded-2xl border border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#172038]">
           <p className="text-xs text-[#525E7A] dark:text-[#A4ADC2]">Daily Requests Used</p>
           <p className="mt-2 font-mono text-2xl font-bold tabular-nums text-[#101629] dark:text-white">
-            {usedToday} / {userProfile.dailyLimit}
+            {usedToday} / {effectiveDailyLimit}
           </p>
           <div className="mt-3 h-1.5 w-full rounded-full bg-[#E8ECF5] dark:bg-[#202B42] overflow-hidden">
             <div className="h-full m2m-gradient-primary" style={{ width: `${quotaPct}%` }} />
@@ -378,11 +443,20 @@ export function UserDashboardPage({ onNavigate, onOpenAuth }: UserDashboardPageP
         </div>
 
         <div className="p-5 rounded-2xl border border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#172038]">
-          <p className="text-xs text-[#525E7A] dark:text-[#A4ADC2]">Total Requests</p>
-          <p className="mt-2 font-mono text-2xl font-bold tabular-nums text-[#101629] dark:text-white">
-            {userProfile.totalRequests}
+          <p className="text-xs text-[#525E7A] dark:text-[#A4ADC2] flex items-center gap-1.5">
+            <Wallet className="w-3.5 h-3.5 text-[#8055F7] dark:text-[#16C7DF]" />
+            <span>AI Credit Wallet</span>
           </p>
-          <p className="mt-2 text-xs text-[#525E7A] dark:text-[#A4ADC2]">Lifetime AI runs</p>
+          <p className="mt-2 font-mono text-2xl font-bold tabular-nums text-[#101629] dark:text-white">
+            {creditsBalance.toLocaleString()}
+          </p>
+          <button
+            type="button"
+            onClick={() => onNavigate({ view: 'billing' })}
+            className="mt-2 text-xs font-semibold text-[#8055F7] dark:text-[#16C7DF] hover:underline"
+          >
+            Top up credits →
+          </button>
         </div>
 
         <div className="p-5 rounded-2xl border border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#172038]">
@@ -390,7 +464,124 @@ export function UserDashboardPage({ onNavigate, onOpenAuth }: UserDashboardPageP
           <p className="mt-2 font-mono text-2xl font-bold tabular-nums text-[#101629] dark:text-white">
             {conversations.length}
           </p>
-          <p className="mt-2 text-xs text-[#525E7A] dark:text-[#A4ADC2]">Private to your account</p>
+          <p className="mt-2 text-xs text-[#525E7A] dark:text-[#A4ADC2]">
+            Total AI runs: {serverQuota?.totalRequests ?? userProfile.totalRequests}
+          </p>
+        </div>
+      </div>
+
+      {/* Credit Transactions & Verified Billing / GST Invoices */}
+      <div className="grid lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-5 p-6 rounded-2xl border border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#172038] space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-[#101629] dark:text-white flex items-center gap-2">
+              <CreditCard className="w-4 h-4 text-[#8055F7] dark:text-[#16C7DF]" />
+              <span>Credit Wallet Ledger</span>
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate({ view: 'billing' })}
+              className="text-xs font-semibold text-[#8055F7] dark:text-[#16C7DF] hover:underline"
+            >
+              Buy Packs
+            </button>
+          </div>
+          {!serverQuota || serverQuota.recentCreditTransactions.length === 0 ? (
+            <p className="text-xs text-[#525E7A] dark:text-[#A4ADC2] leading-relaxed">
+              No prepaid credit transactions yet. Credits never expire and kick in automatically when your daily plan limit is reached.
+            </p>
+          ) : (
+            <div className="divide-y divide-[#101629]/8 dark:divide-white/8 text-xs">
+              {serverQuota.recentCreditTransactions.slice(0, 6).map((tx) => (
+                <div key={tx.id} className="py-2.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-medium text-[#101629] dark:text-white truncate">{tx.reason}</p>
+                    <p className="text-[11px] text-[#525E7A] dark:text-[#A4ADC2]">
+                      {new Date(tx.createdAt).toLocaleDateString()}
+                    </p>
+                  </div>
+                  <span
+                    className={`font-mono font-bold tabular-nums shrink-0 ${
+                      tx.delta >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'
+                    }`}
+                  >
+                    {tx.delta >= 0 ? `+${tx.delta}` : tx.delta}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="lg:col-span-7 p-6 rounded-2xl border border-[#101629]/10 dark:border-white/10 bg-white dark:bg-[#172038] space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-[#101629] dark:text-white flex items-center gap-2">
+              <Receipt className="w-4 h-4 text-[#8055F7] dark:text-[#16C7DF]" />
+              <span>Verified Billing &amp; GST Invoices</span>
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate({ view: 'billing' })}
+              className="text-xs font-semibold text-[#8055F7] dark:text-[#16C7DF] hover:underline"
+            >
+              Manage Plan
+            </button>
+          </div>
+          {invoices.length === 0 ? (
+            <p className="text-xs text-[#525E7A] dark:text-[#A4ADC2]">
+              GST-ready invoices appear here automatically after verified Razorpay subscription or credit pack payments.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="text-[#525E7A] dark:text-[#A4ADC2] border-b border-[#101629]/10 dark:border-white/10">
+                  <tr>
+                    <th className="py-2 pr-3 font-semibold">Invoice</th>
+                    <th className="py-2 pr-3 font-semibold">Description</th>
+                    <th className="py-2 pr-3 font-semibold text-right">Total</th>
+                    <th className="py-2 pr-3 font-semibold">Status</th>
+                    <th className="py-2 text-right font-semibold">Print</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#101629]/8 dark:divide-white/8">
+                  {invoices.map((inv) => (
+                    <tr key={inv.invoiceNumber}>
+                      <td className="py-2.5 pr-3 font-mono font-semibold text-[#101629] dark:text-white whitespace-nowrap">
+                        {inv.invoiceNumber}
+                      </td>
+                      <td className="py-2.5 pr-3 text-[#525E7A] dark:text-[#A4ADC2]">
+                        {inv.description}
+                      </td>
+                      <td className="py-2.5 pr-3 text-right font-mono tabular-nums whitespace-nowrap">
+                        ₹{inv.totalInr.toFixed(2)}
+                      </td>
+                      <td className="py-2.5 pr-3 capitalize">
+                        <span
+                          className={
+                            inv.status === 'paid'
+                              ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                              : 'text-amber-700 dark:text-amber-400 font-semibold'
+                          }
+                        >
+                          {inv.status}
+                        </span>
+                      </td>
+                      <td className="py-2.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedInvoice(inv)}
+                          className="inline-flex items-center gap-1 text-[#8055F7] dark:text-[#16C7DF] font-semibold hover:underline"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>View</span>
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </div>
 
@@ -558,6 +749,84 @@ export function UserDashboardPage({ onNavigate, onOpenAuth }: UserDashboardPageP
           </div>
         )}
       </div>
+
+      {/* Safe In-App Printable GST Invoice Modal */}
+      {selectedInvoice && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="gst-invoice-title"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#8055F7]">
+                  Tax Invoice (GST Inclusive)
+                </p>
+                <h3 id="gst-invoice-title" className="text-lg font-bold font-mono text-slate-900 dark:text-white">
+                  {selectedInvoice.invoiceNumber}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedInvoice(null)}
+                aria-label="Close invoice"
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-2 text-xs border-y border-slate-200 dark:border-slate-800 py-3">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Billed To</span>
+                <span className="font-medium text-slate-900 dark:text-white">{userProfile.email}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Issued Date</span>
+                <span>{new Date(selectedInvoice.issuedAt).toLocaleString()}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Payment ID</span>
+                <span className="font-mono">{selectedInvoice.paymentId}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Item</span>
+                <span className="text-right font-medium">{selectedInvoice.description}</span>
+              </div>
+              <div className="flex justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
+                <span className="text-slate-500">Taxable Subtotal</span>
+                <span className="font-mono">₹{selectedInvoice.subtotalInr.toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">GST (18%)</span>
+                <span className="font-mono">₹{selectedInvoice.gstInr.toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between text-sm font-bold text-slate-900 dark:text-white pt-1">
+                <span>Total ({selectedInvoice.status.toUpperCase()})</span>
+                <span className="font-mono">₹{selectedInvoice.totalInr.toFixed(2)}</span>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg m2m-gradient-primary text-white text-xs font-semibold"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print / Save PDF</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedInvoice(null)}
+                className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

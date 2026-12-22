@@ -80,15 +80,55 @@ interface SelfSystemStatusItem {
   summary: string;
 }
 
+interface AdminRevenueAnalyticsPayload {
+  revenue: {
+    totalRevenueInr: number;
+    totalRefundedInr: number;
+    estimatedMrrInr: number;
+    paidInvoiceCount: number;
+    refundedInvoiceCount: number;
+    activeSubscriptionCount: number;
+    failedPaymentCount: number;
+  };
+  recentInvoices: Array<{
+    invoiceNumber: string;
+    paymentId: string;
+    uid: string;
+    email: string;
+    description: string;
+    totalInr: number;
+    status: 'paid' | 'refunded';
+    issuedAt: string;
+    refundId?: string;
+  }>;
+  usage: {
+    trackedUsers: number;
+    totalRequestsToday: number;
+    totalLifetimeRequests: number;
+    totalCirculatingCredits: number;
+    topTools: Array<{ toolId: string; count: number }>;
+    topUsers: Array<{
+      uid: string;
+      email: string;
+      requestsToday: number;
+      totalRequests: number;
+      creditsBalance: number;
+    }>;
+  };
+}
+
 export function AdminDashboardPage() {
   const { isAdmin, authReady, getIdToken } = useAuth();
-  const [tab, setTab] = useState<'users' | 'usage' | 'subscriptions' | 'payments' | 'systems' | 'browser' | 'storyverse' | 'contact'>(
+  const [tab, setTab] = useState<'users' | 'revenue' | 'usage' | 'subscriptions' | 'payments' | 'systems' | 'browser' | 'storyverse' | 'contact'>(
     'users'
   );
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [logs, setLogs] = useState<UsageLogRecord[]>([]);
   const [subs, setSubs] = useState<SubscriptionRecord[]>([]);
   const [messages, setMessages] = useState<ContactMessageRecord[]>([]);
+  const [revenueAnalytics, setRevenueAnalytics] = useState<AdminRevenueAnalyticsPayload | null>(null);
+  const [confirmRefundPaymentId, setConfirmRefundPaymentId] = useState<string | null>(null);
+  const [refundingPaymentId, setRefundingPaymentId] = useState<string | null>(null);
   const [merchantForm, setMerchantForm] = useState<Omit<MerchantSettings, 'updatedAt'>>({
     ...DEFAULT_MERCHANT_SETTINGS,
   });
@@ -117,18 +157,29 @@ export function AdminDashboardPage() {
     setLoading(true);
     setError(null);
     try {
-      const [u, l, s, m, merchant, engineResp] = await Promise.all([
+      const token = await getIdToken().catch(() => '');
+      const [u, l, s, m, merchant, engineResp, analyticsResp] = await Promise.all([
         adminListAllUsers(),
         adminListRecentUsageLogs(),
         adminListSubscriptions(),
         adminListContactMessages(),
         getMerchantSettings(),
         fetch('/api/system/engine-mode').then((r) => r.json()).catch(() => null),
+        token
+          ? fetch('/api/razorpay/admin-analytics', {
+              headers: { Authorization: `Bearer ${token}` },
+            })
+              .then((r) => (r.ok ? r.json() : null))
+              .catch(() => null)
+          : Promise.resolve(null),
       ]);
       setUsers(u);
       setLogs(l);
       setSubs(s);
       setMessages(m);
+      if (analyticsResp && analyticsResp.revenue && analyticsResp.usage) {
+        setRevenueAnalytics(analyticsResp as AdminRevenueAnalyticsPayload);
+      }
       if (engineResp && (engineResp.mode === 'hybrid' || engineResp.mode === 'self_only')) {
         setEngineMode(engineResp.mode);
         setCloudAiActive(Boolean(engineResp.cloudAiActive));
@@ -341,17 +392,45 @@ export function AdminDashboardPage() {
 
     setSavingMerchant(true);
     try {
-      await adminSaveMerchantSettings(merchantForm);
+      await adminSaveMerchantSettings({ ...merchantForm, autoActivatePayments: false });
       if (merchantForm.receivingCardLast4) {
         setReceivingCardDigitsInput(`•••• •••• •••• ${merchantForm.receivingCardLast4}`);
       }
       setNotice(
-        'Merchant receiving details, debit/credit card payout configuration & live QR saved. All visitors will now see your receiving details on Plans & Billing.'
+        'Merchant receiving details & live QR saved. Manual references always remain pending until verified by an admin or gateway webhook.'
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save payment settings.');
     } finally {
       setSavingMerchant(false);
+    }
+  };
+
+  const handleRefundPayment = async (paymentId: string) => {
+    setRefundingPaymentId(paymentId);
+    setError(null);
+    setNotice(null);
+    try {
+      const token = await getIdToken();
+      const resp = await fetch('/api/razorpay/refund', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ paymentId, reason: 'Admin initiated refund' }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as { error?: string };
+      if (!resp.ok) {
+        throw new Error(data.error || 'Refund request failed.');
+      }
+      setConfirmRefundPaymentId(null);
+      setNotice(`Refund processed for payment ${paymentId}.`);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to refund payment.');
+    } finally {
+      setRefundingPaymentId(null);
     }
   };
 
@@ -444,6 +523,7 @@ export function AdminDashboardPage() {
         {(
           [
             { id: 'users', label: 'Users & Plans' },
+            { id: 'revenue', label: 'Revenue & Quotas' },
             { id: 'usage', label: 'Usage Audit' },
             { id: 'subscriptions', label: 'Subscriptions' },
             { id: 'payments', label: 'Payment & QR Setup' },
@@ -518,7 +598,7 @@ export function AdminDashboardPage() {
                           <option value="free">free (25/day)</option>
                           <option value="basic">basic (150/day)</option>
                           <option value="pro">pro (500/day)</option>
-                          <option value="enterprise">enterprise (5000/day)</option>
+                          <option value="enterprise">ultimate (5000/day)</option>
                         </select>
                       </td>
                       <td className="py-3 px-4">
@@ -542,6 +622,189 @@ export function AdminDashboardPage() {
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+
+          {tab === 'revenue' && (
+            <div className="p-6 space-y-6">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                  Revenue, Invoices &amp; API Quota Analytics
+                </h2>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Live totals from server-verified Razorpay orders, GST invoices, and backend daily quota enforcement.
+                </p>
+              </div>
+
+              {!revenueAnalytics ? (
+                <p className="text-xs text-slate-500">
+                  No server revenue analytics loaded yet. Click Refresh Data to retry.
+                </p>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
+                      <p className="text-[11px] text-slate-500">Total Revenue (INR)</p>
+                      <p className="mt-1 font-mono text-xl font-bold tabular-nums text-slate-900 dark:text-white">
+                        ₹{revenueAnalytics.revenue.totalRevenueInr.toLocaleString('en-IN')}
+                      </p>
+                    </div>
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
+                      <p className="text-[11px] text-slate-500">Estimated MRR</p>
+                      <p className="mt-1 font-mono text-xl font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                        ₹{revenueAnalytics.revenue.estimatedMrrInr.toLocaleString('en-IN')}
+                      </p>
+                    </div>
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
+                      <p className="text-[11px] text-slate-500">Active Subs / Failed</p>
+                      <p className="mt-1 font-mono text-xl font-bold tabular-nums text-slate-900 dark:text-white">
+                        {revenueAnalytics.revenue.activeSubscriptionCount} / {revenueAnalytics.revenue.failedPaymentCount}
+                      </p>
+                    </div>
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
+                      <p className="text-[11px] text-slate-500">Refunded Total</p>
+                      <p className="mt-1 font-mono text-xl font-bold tabular-nums text-amber-700 dark:text-amber-400">
+                        ₹{revenueAnalytics.revenue.totalRefundedInr.toLocaleString('en-IN')}
+                      </p>
+                    </div>
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
+                      <p className="text-[11px] text-slate-500">API Requests Today</p>
+                      <p className="mt-1 font-mono text-xl font-bold tabular-nums text-slate-900 dark:text-white">
+                        {revenueAnalytics.usage.totalRequestsToday.toLocaleString()}
+                      </p>
+                    </div>
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
+                      <p className="text-[11px] text-slate-500">Tracked Users</p>
+                      <p className="mt-1 font-mono text-xl font-bold tabular-nums text-slate-900 dark:text-white">
+                        {revenueAnalytics.usage.trackedUsers}
+                      </p>
+                    </div>
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
+                      <p className="text-[11px] text-slate-500">Lifetime Tracked Runs</p>
+                      <p className="mt-1 font-mono text-xl font-bold tabular-nums text-slate-900 dark:text-white">
+                        {revenueAnalytics.usage.totalLifetimeRequests.toLocaleString()}
+                      </p>
+                    </div>
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
+                      <p className="text-[11px] text-slate-500">Circulating Credits</p>
+                      <p className="mt-1 font-mono text-xl font-bold tabular-nums text-indigo-700 dark:text-indigo-400">
+                        {revenueAnalytics.usage.totalCirculatingCredits.toLocaleString()}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Recent Verified Invoices &amp; Refunds
+                    </h3>
+                    {revenueAnalytics.recentInvoices.length === 0 ? (
+                      <p className="text-xs text-slate-500">No verified invoices recorded yet.</p>
+                    ) : (
+                      <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-slate-50 dark:bg-slate-950 text-slate-500 border-b border-slate-200 dark:border-slate-800">
+                            <tr>
+                              <th className="py-2.5 px-3 font-semibold">Invoice</th>
+                              <th className="py-2.5 px-3 font-semibold">Customer</th>
+                              <th className="py-2.5 px-3 font-semibold">Description</th>
+                              <th className="py-2.5 px-3 font-semibold text-right">Amount</th>
+                              <th className="py-2.5 px-3 font-semibold">Status</th>
+                              <th className="py-2.5 px-3 font-semibold text-right">Action</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                            {revenueAnalytics.recentInvoices.map((inv) => (
+                              <tr key={inv.invoiceNumber}>
+                                <td className="py-2.5 px-3 font-mono font-semibold whitespace-nowrap">
+                                  {inv.invoiceNumber}
+                                </td>
+                                <td className="py-2.5 px-3 truncate max-w-[180px]">{inv.email}</td>
+                                <td className="py-2.5 px-3">{inv.description}</td>
+                                <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                                  ₹{inv.totalInr.toFixed(2)}
+                                </td>
+                                <td className="py-2.5 px-3 capitalize font-semibold">{inv.status}</td>
+                                <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                                  {inv.status === 'paid' ? (
+                                    confirmRefundPaymentId === inv.paymentId ? (
+                                      <div className="inline-flex items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          disabled={refundingPaymentId === inv.paymentId}
+                                          onClick={() => void handleRefundPayment(inv.paymentId)}
+                                          className="px-2 py-1 rounded bg-red-600 text-white text-[11px] font-semibold disabled:opacity-60"
+                                        >
+                                          {refundingPaymentId === inv.paymentId ? 'Refunding...' : 'Confirm'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmRefundPaymentId(null)}
+                                          className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 text-[11px]"
+                                        >
+                                          Cancel
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmRefundPaymentId(inv.paymentId)}
+                                        className="px-2.5 py-1 rounded border border-red-300 dark:border-red-800 text-red-700 dark:text-red-400 text-[11px] font-semibold hover:bg-red-50 dark:hover:bg-red-950/30"
+                                      >
+                                        Refund
+                                      </button>
+                                    )
+                                  ) : (
+                                    <span className="text-slate-400 text-[11px]">Refunded</span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid md:grid-cols-2 gap-4">
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950 space-y-2">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                        Top AI Tools (Server-Tracked)
+                      </h3>
+                      {revenueAnalytics.usage.topTools.length === 0 ? (
+                        <p className="text-xs text-slate-500">No tracked tool requests yet.</p>
+                      ) : (
+                        <div className="divide-y divide-slate-200/70 dark:divide-slate-800 text-xs">
+                          {revenueAnalytics.usage.topTools.slice(0, 8).map((tool) => (
+                            <div key={tool.toolId} className="py-1.5 flex justify-between">
+                              <span className="capitalize font-medium">{tool.toolId}</span>
+                              <span className="font-mono tabular-nums">{tool.count.toLocaleString()}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950 space-y-2">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                        Top Active Users
+                      </h3>
+                      {revenueAnalytics.usage.topUsers.length === 0 ? (
+                        <p className="text-xs text-slate-500">No tracked users yet.</p>
+                      ) : (
+                        <div className="divide-y divide-slate-200/70 dark:divide-slate-800 text-xs">
+                          {revenueAnalytics.usage.topUsers.slice(0, 8).map((u) => (
+                            <div key={u.uid} className="py-1.5 flex justify-between gap-2">
+                              <span className="truncate font-medium">{u.email || u.uid}</span>
+                              <span className="font-mono tabular-nums whitespace-nowrap">
+                                {u.requestsToday} today · {u.totalRequests} total
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           )}
 
@@ -1083,28 +1346,16 @@ export function AdminDashboardPage() {
                     </div>
                   </div>
 
-                  <div className="sm:col-span-2 p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
-                    <label className="flex items-start gap-3 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={merchantForm.autoActivatePayments}
-                        onChange={(e) =>
-                          setMerchantForm((prev) => ({
-                            ...prev,
-                            autoActivatePayments: e.target.checked,
-                          }))
-                        }
-                        className="mt-0.5 w-4 h-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
-                      />
-                      <div>
-                        <span className="block text-xs sm:text-sm font-semibold text-slate-900 dark:text-white">
-                          Auto-Activate Plans Immediately After Payment Reference
-                        </span>
-                        <span className="block text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                          When enabled, paying users who enter a valid Transaction / UTR Reference ID (at least 6 characters) unlock Pro or Enterprise quotas automatically without waiting for manual review. Users can also cancel anytime.
-                        </span>
-                      </div>
-                    </label>
+                  <div className="sm:col-span-2 p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex items-start gap-3">
+                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <div className="text-xs text-slate-600 dark:text-slate-400">
+                      <span className="block font-semibold text-slate-900 dark:text-white">
+                        Verified Activation Enforced
+                      </span>
+                      <span className="block mt-0.5">
+                        Manual payment references always require Admin verification (or server-verified Razorpay/Stripe webhooks) before upgrading a customer&apos;s plan or daily quota.
+                      </span>
+                    </div>
                   </div>
                 </div>
 

@@ -46,6 +46,11 @@
     <priority>0.75</priority>
   </url>
   <url>
+    <loc>https://m2mai.online/?view=billing</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.85</priority>
+  </url>
+  <url>
     <loc>https://m2mai.online/?view=privacy</loc>
     <changefreq>monthly</changefreq>
     <priority>0.50</priority>
@@ -54,5 +59,25 @@
     <loc>https://m2mai.online/?view=terms</loc>
     <changefreq>monthly</changefreq>
     <priority>0.50</priority>
+  </url>
+  <url>
+    <loc>https://m2mai.online/?view=refund</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.50</priority>
+  </url>
+  <url>
+    <loc>https://m2mai.online/?view=cancellation</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.50</priority>
+  </url>
+  <url>
+    <loc>https://m2mai.online/?view=about</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.65</priority>
+  </url>
+  <url>
+    <loc>https://m2mai.online/?view=contact</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.65</priority>
   </url>
 </urlset>

@@ -178,7 +178,7 @@ export const DEFAULT_MERCHANT_SETTINGS: MerchantSettings = {
   amazonPayId: '',
   bankDetails: '',
   customQrUrl: '',
-  autoActivatePayments: true,
+  autoActivatePayments: false,
   receivingCardHolder: '',
   receivingCardBank: '',
   receivingCardType: '',

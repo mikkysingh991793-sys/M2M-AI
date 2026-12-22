@@ -25,7 +25,9 @@ import {
 } from 'lucide-react';
 import { SUBSCRIPTION_PLANS } from '../data/tools';
 import {
+  AI_CREDIT_PACKS,
   COUNTRY_CURRENCIES,
+  DEVELOPER_API_PLANS,
   FIRST_TIME_BASIC_COUPON_CODE,
   PAYMENT_METHODS,
   TRIAL_29_DURATION_DAYS,
@@ -36,13 +38,13 @@ import {
   getPaymentMethodDefinition,
   getPlanChargeAmount,
   getTrial29ChargeAmount,
+  type AiCreditPackSpec,
   type PaymentMethodId,
 } from '../../shared/paymentsCatalog';
 import { useAuth } from '../context/AuthContext';
 import type { AppRoute } from '../components/Navbar';
 import {
   DEFAULT_MERCHANT_SETTINGS,
-  activatePaidSubscriptionWithBatch,
   adminSaveMerchantSettings,
   cancelUserSubscriptionAnytime,
   computeDefaultNextBillingDate,
@@ -66,6 +68,40 @@ interface GatewayMethodInfo {
   id: PaymentMethodId;
   configured: boolean;
   receiverHandle: string | null;
+}
+
+interface RazorpayPublicConfig {
+  configured: boolean;
+  webhookConfigured: boolean;
+  mode: 'test' | 'live' | 'unconfigured';
+  keyId: string | null;
+}
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, unknown>) => { open: () => void };
+  }
+}
+
+function loadRazorpayCheckoutScript(): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined') return resolve(false);
+    if (window.Razorpay) return resolve(true);
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src="https://checkout.razorpay.com/v1/checkout.js"]'
+    );
+    if (existing) {
+      existing.addEventListener('load', () => resolve(Boolean(window.Razorpay)));
+      existing.addEventListener('error', () => resolve(false));
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve(Boolean(window.Razorpay));
+    script.onerror = () => resolve(false);
+    document.head.appendChild(script);
+  });
 }
 
 interface CancelTarget {
@@ -102,44 +138,13 @@ function detectCardBrand(digits: string): 'VISA' | 'MC' | 'AMEX' | 'RUPAY' | 'CA
   return 'CARD';
 }
 
-function passesLuhnCheck(digits: string): boolean {
-  if (!/^\d{13,19}$/.test(digits)) return false;
-  let sum = 0;
-  let shouldDouble = false;
-  for (let i = digits.length - 1; i >= 0; i--) {
-    let digit = Number(digits[i]);
-    if (shouldDouble) {
-      digit *= 2;
-      if (digit > 9) digit -= 9;
-    }
-    sum += digit;
-    shouldDouble = !shouldDouble;
-  }
-  return sum % 10 === 0;
-}
-
-function formatCardDigits(raw: string): string {
-  const digits = raw.replace(/\D/g, '').slice(0, 19);
-  return digits.replace(/(\d{4})(?=\d)/g, '$1 ');
-}
-
 function formatExpiryInput(raw: string): string {
   const digits = raw.replace(/\D/g, '').slice(0, 4);
   if (digits.length <= 2) return digits;
   return `${digits.slice(0, 2)}/${digits.slice(2)}`;
 }
 
-function isValidExpiry(mmYy: string): boolean {
-  const m = mmYy.trim().match(/^(\d{2})\/(\d{2})$/);
-  if (!m) return false;
-  const month = Number(m[1]);
-  const year = 2000 + Number(m[2]);
-  if (month < 1 || month > 12) return false;
-  const now = new Date();
-  const currentYear = now.getFullYear();
-  const currentMonth = now.getMonth() + 1;
-  return year > currentYear || (year === currentYear && month >= currentMonth);
-}
+
 
 export function BillingPage({
   onNavigate,
@@ -202,11 +207,18 @@ export function BillingPage({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // PCI-safe local card billing fields (only masked brand + last4 ever leave browser UI)
-  const [cardHolderName, setCardHolderName] = useState<string>('');
-  const [cardNumberInput, setCardNumberInput] = useState<string>('');
-  const [cardExpiry, setCardExpiry] = useState<string>('');
-  const [cardBillingEmail, setCardBillingEmail] = useState<string>('');
+  // Server-verified Razorpay gateway status (no raw card fields ever rendered)
+  const [razorpayConfig, setRazorpayConfig] = useState<RazorpayPublicConfig>({
+    configured: false,
+    webhookConfigured: false,
+    mode: 'unconfigured',
+    keyId: null,
+  });
+  const [razorpayBusyKey, setRazorpayBusyKey] = useState<string | null>(null);
+  const [razorpayNotice, setRazorpayNotice] = useState<{
+    type: 'success' | 'info' | 'error';
+    text: string;
+  } | null>(null);
 
   // Admin inline payment receiving configuration panel
   const [adminPanelOpen, setAdminPanelOpen] = useState<boolean>(false);
@@ -235,15 +247,6 @@ export function BillingPage({
   const verifiedSessionRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (firebaseUser?.email && !cardBillingEmail) {
-      setCardBillingEmail(firebaseUser.email);
-    }
-    if (userProfile?.displayName && !cardHolderName) {
-      setCardHolderName(userProfile.displayName);
-    }
-  }, [firebaseUser?.email, userProfile?.displayName, cardBillingEmail, cardHolderName]);
-
-  useEffect(() => {
     if (preselectPlan) setSelectedPlan(preselectPlan);
     if (preselectCycle) setBillingCycle(preselectCycle);
   }, [preselectPlan, preselectCycle]);
@@ -262,6 +265,21 @@ export function BillingPage({
           }
         }
       )
+      .catch(() => {});
+
+    fetch('/api/razorpay/config')
+      .then((r) => r.json())
+      .then((data: Partial<RazorpayPublicConfig>) => {
+        setRazorpayConfig({
+          configured: Boolean(data.configured),
+          webhookConfigured: Boolean(data.webhookConfigured),
+          mode:
+            data.mode === 'live' || data.mode === 'test' || data.mode === 'unconfigured'
+              ? data.mode
+              : 'unconfigured',
+          keyId: typeof data.keyId === 'string' ? data.keyId : null,
+        });
+      })
       .catch(() => {});
   }, []);
 
@@ -360,40 +378,14 @@ export function BillingPage({
           };
 
           if (resp.ok && data.paid && data.planId) {
-            const existingMatch = subscriptions.some(
-              (s) => s.paymentReference === sessionId && s.status === 'active'
-            );
-            if (!existingMatch && merchantSettings.autoActivatePayments) {
-              const verifiedCycle = data.billingCycle || 'monthly';
-              const verifiedTrial29 = Boolean(data.isTrial29);
-              await activatePaidSubscriptionWithBatch({
-                uid: firebaseUser.uid,
-                userRole: userProfile.role,
-                currentDailyLimit: userProfile.dailyLimit,
-                plan: data.planId,
-                billingCycle: verifiedCycle,
-                countryCode: data.countryCode || 'IN',
-                currency: data.currency || 'INR',
-                amount: data.amount || 199,
-                paymentMethod: 'stripe_card',
-                paymentReference: sessionId,
-                provider: 'stripe_pending',
-                autopayEnabled: true,
-                autopayMandateRef: sessionId,
-                nextBillingDate: computeDefaultNextBillingDate(verifiedCycle, verifiedTrial29),
-                couponCode: data.couponCode,
-                discountAmount: data.discountAmount,
-                regularAmount: data.regularAmount,
-                isTrial29: verifiedTrial29,
-                trialDays: data.trialDays,
-                renewalAmount: data.renewalAmount,
-                nonRefundableAccepted: Boolean(data.nonRefundableAccepted || verifiedTrial29),
-              });
-            }
+            const label =
+              data.planId === 'enterprise'
+                ? 'ULTIMATE'
+                : data.planId.toUpperCase();
             setStatusMessage(
               data.isTrial29
-                ? `Starter payment confirmed! Your ${data.planId.toUpperCase()} 30-day starter and Autopay are now active (auto-renews after 30 days).`
-                : `Stripe payment confirmed! Your ${data.planId.toUpperCase()} plan and Autopay are now active.`
+                ? `Stripe starter payment verified (${sessionId}). Your ${label} 30-day starter activates upon server webhook sync.`
+                : `Stripe payment verified (${sessionId}). Your ${label} subscription activates upon server webhook confirmation or admin review.`
             );
           } else if (data.error) {
             setError(data.error);
@@ -405,14 +397,7 @@ export function BillingPage({
         }
       })();
     }
-  }, [
-    firebaseUser,
-    isVerified,
-    userProfile,
-    getIdToken,
-    subscriptions,
-    merchantSettings.autoActivatePayments,
-  ]);
+  }, [firebaseUser, isVerified, userProfile, getIdToken]);
 
   const activeCountry = useMemo(() => getCountryConfig(countryCode), [countryCode]);
   const selectedMethodDef = useMemo(
@@ -781,15 +766,216 @@ export function BillingPage({
     setStatusMessage(null);
     setSavingAdminMerchant(true);
     try {
-      await adminSaveMerchantSettings(adminDraft);
+      await adminSaveMerchantSettings({ ...adminDraft, autoActivatePayments: false });
       setStatusMessage(
-        'Payment receiving details updated! Customers now see your UPI/QR, bank/card payout details, and automatic plan activation is synced.'
+        'Payment receiving details updated. Manual references remain pending until verified by an administrator or confirmed via Razorpay/Stripe webhooks.'
       );
       setAdminPanelOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save payment receiving details.');
     } finally {
       setSavingAdminMerchant(false);
+    }
+  };
+
+  const handleRazorpaySubscribe = async () => {
+    if (!firebaseUser || !isVerified || !userProfile) {
+      onOpenAuth('login');
+      return;
+    }
+    setRazorpayNotice(null);
+    setRazorpayBusyKey(`sub:${selectedPlan}`);
+    try {
+      const token = await getIdToken();
+      const resp = await fetch('/api/razorpay/create-subscription', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ planId: selectedPlan, billingCycle }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        subscriptionId?: string;
+        keyId?: string;
+        planName?: string;
+        amountInr?: number;
+        error?: string;
+      };
+      if (!resp.ok || !data.subscriptionId) {
+        setRazorpayNotice({
+          type: resp.status === 503 ? 'info' : 'error',
+          text:
+            data.error ||
+            'Razorpay is not configured yet. Add RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, and RAZORPAY_WEBHOOK_SECRET in server secrets to enable verified checkout.',
+        });
+        return;
+      }
+      const loaded = await loadRazorpayCheckoutScript();
+      if (!loaded || !window.Razorpay) {
+        setRazorpayNotice({
+          type: 'error',
+          text: 'Unable to load Razorpay Checkout script. Please check your connection and try again.',
+        });
+        return;
+      }
+      const rzp = new window.Razorpay({
+        key: data.keyId || razorpayConfig.keyId,
+        subscription_id: data.subscriptionId,
+        name: 'M2M AI',
+        description: `${data.planName || selectedPlan.toUpperCase()} (${billingCycle})`,
+        prefill: {
+          name: userProfile.displayName || undefined,
+          email: firebaseUser.email || undefined,
+        },
+        theme: { color: '#4f46e5' },
+        handler: async (response: {
+          razorpay_payment_id?: string;
+          razorpay_subscription_id?: string;
+          razorpay_signature?: string;
+        }) => {
+          try {
+            const verifyResp = await fetch('/api/razorpay/verify', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify(response),
+            });
+            const verifyData = (await verifyResp.json().catch(() => ({}))) as {
+              error?: string;
+              invoice?: { invoiceNumber?: string };
+            };
+            if (!verifyResp.ok) {
+              setRazorpayNotice({
+                type: 'error',
+                text: verifyData.error || 'Signature verification failed.',
+              });
+              return;
+            }
+            setRazorpayNotice({
+              type: 'success',
+              text: `Payment verified${verifyData.invoice?.invoiceNumber ? ` · Invoice ${verifyData.invoice.invoiceNumber}` : ''}. Your subscription record is active in Billing History.`,
+            });
+          } catch (err) {
+            setRazorpayNotice({
+              type: 'error',
+              text: err instanceof Error ? err.message : 'Unable to verify payment.',
+            });
+          }
+        },
+      });
+      rzp.open();
+    } catch (err) {
+      setRazorpayNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to start Razorpay checkout.',
+      });
+    } finally {
+      setRazorpayBusyKey(null);
+    }
+  };
+
+  const handleRazorpayBuyCredits = async (pack: AiCreditPackSpec) => {
+    if (!firebaseUser || !isVerified || !userProfile) {
+      onOpenAuth('login');
+      return;
+    }
+    setRazorpayNotice(null);
+    setRazorpayBusyKey(`pack:${pack.id}`);
+    try {
+      const token = await getIdToken();
+      const resp = await fetch('/api/razorpay/create-order', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ packId: pack.id }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        orderId?: string;
+        amountPaise?: number;
+        currency?: string;
+        keyId?: string;
+        name?: string;
+        error?: string;
+      };
+      if (!resp.ok || !data.orderId) {
+        setRazorpayNotice({
+          type: resp.status === 503 ? 'info' : 'error',
+          text:
+            data.error ||
+            'Razorpay is not configured yet. Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in server secrets (Test Mode first) to purchase AI Credit Packs.',
+        });
+        return;
+      }
+      const loaded = await loadRazorpayCheckoutScript();
+      if (!loaded || !window.Razorpay) {
+        setRazorpayNotice({
+          type: 'error',
+          text: 'Unable to load Razorpay Checkout script.',
+        });
+        return;
+      }
+      const rzp = new window.Razorpay({
+        key: data.keyId || razorpayConfig.keyId,
+        order_id: data.orderId,
+        amount: data.amountPaise,
+        currency: data.currency || 'INR',
+        name: 'M2M AI',
+        description: `${pack.name} (${pack.credits.toLocaleString()} AI Credits)`,
+        prefill: {
+          name: userProfile.displayName || undefined,
+          email: firebaseUser.email || undefined,
+        },
+        theme: { color: '#7c3aed' },
+        handler: async (response: {
+          razorpay_payment_id?: string;
+          razorpay_order_id?: string;
+          razorpay_signature?: string;
+        }) => {
+          try {
+            const verifyResp = await fetch('/api/razorpay/verify', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify(response),
+            });
+            const verifyData = (await verifyResp.json().catch(() => ({}))) as {
+              error?: string;
+              invoice?: { invoiceNumber?: string };
+            };
+            if (!verifyResp.ok) {
+              setRazorpayNotice({
+                type: 'error',
+                text: verifyData.error || 'Credit pack payment verification failed.',
+              });
+              return;
+            }
+            setRazorpayNotice({
+              type: 'success',
+              text: `${pack.credits.toLocaleString()} AI credits added to your wallet${verifyData.invoice?.invoiceNumber ? ` · Invoice ${verifyData.invoice.invoiceNumber}` : ''}!`,
+            });
+          } catch (err) {
+            setRazorpayNotice({
+              type: 'error',
+              text: err instanceof Error ? err.message : 'Unable to verify credit pack payment.',
+            });
+          }
+        },
+      });
+      rzp.open();
+    } catch (err) {
+      setRazorpayNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to create credit pack order.',
+      });
+    } finally {
+      setRazorpayBusyKey(null);
     }
   };
 
@@ -803,66 +989,19 @@ export function BillingPage({
     setError(null);
     setStatusMessage(null);
 
-    const trimmedRef = paymentReference.trim();
-    const rawCardDigits = cardNumberInput.replace(/\D/g, '');
-    const hasInlineCardDetails =
-      selectedMethod === 'stripe_card' &&
-      (rawCardDigits.length > 0 || cardHolderName.trim().length > 0 || cardExpiry.trim().length > 0);
-
-    let effectiveRef = trimmedRef;
-    let derivedCardMandate = '';
-
-    if (hasInlineCardDetails) {
-      if (cardHolderName.trim().length < 2) {
-        setError('Please enter the Cardholder Name on your Visa/Mastercard/RuPay card.');
-        return;
-      }
-      if (!passesLuhnCheck(rawCardDigits)) {
-        setError('Please enter a valid 13–19 digit card number.');
-        return;
-      }
-      if (!isValidExpiry(cardExpiry)) {
-        setError('Please enter a valid non-expired card expiry date (MM/YY).');
-        return;
-      }
-      const cleanBillingEmail = (cardBillingEmail.trim() || firebaseUser.email || '').trim();
-      if (!cleanBillingEmail.includes('@')) {
-        setError('Please enter a valid Billing Email for card receipts and Autopay alerts.');
-        return;
-      }
-      const brand = detectCardBrand(rawCardDigits);
-      const last4 = rawCardDigits.slice(-4);
-      const suffix = Date.now().toString(36).slice(-4).toUpperCase();
-      if (!effectiveRef) {
-        effectiveRef = `CARD-${brand}-${last4}-${suffix}`;
-      }
-      derivedCardMandate = `AUTOPAY-${brand}-${last4}`;
-    }
+    const effectiveRef = paymentReference.trim();
 
     const isStripeLiveCheckout =
       selectedMethod === 'stripe_card' &&
       stripeConfigured &&
-      !hasInlineCardDetails &&
       !paymentReceivedConfirmed &&
       effectiveRef.length === 0;
 
-    const confirmedPayment = paymentReceivedConfirmed || hasInlineCardDetails || effectiveRef.length >= 3;
+    const confirmedPayment = paymentReceivedConfirmed || effectiveRef.length >= 3;
 
     if (paymentReceivedConfirmed && effectiveRef.length < 3) {
       setError(
         `Please enter your ${selectedMethodDef.referenceLabel} (at least 3 characters) to confirm payment.`
-      );
-      return;
-    }
-
-    if (
-      !isStripeLiveCheckout &&
-      effectiveReceivers.autoActivatePayments &&
-      effectiveRef.length > 0 &&
-      effectiveRef.length < 6
-    ) {
-      setError(
-        `Please enter the full ${selectedMethodDef.referenceLabel} (at least 6 characters) for instant automatic activation.`
       );
       return;
     }
@@ -878,13 +1017,7 @@ export function BillingPage({
 
     setLoadingSubmit(true);
     const nextBillingDate = computeDefaultNextBillingDate(billingCycle, useTrial29);
-    const cleanMandateRef = (autopayMandateRef.trim() || derivedCardMandate || effectiveRef).slice(0, 120);
-    const selectedPlanLabel =
-      selectedPlan === 'basic'
-        ? 'Basic'
-        : selectedPlan === 'pro'
-          ? 'Pro'
-          : 'Enterprise';
+    const cleanMandateRef = (autopayMandateRef.trim() || effectiveRef).slice(0, 120);
 
     try {
       // 1. Live Stripe redirect when configured and no inline card or manual reference entered
@@ -955,51 +1088,7 @@ export function BillingPage({
         }
       }
 
-      // 2. Instant Automatic Plan Activation when autoActivatePayments is ON & valid reference >= 6 chars
-      if (effectiveReceivers.autoActivatePayments && effectiveRef.length >= 6) {
-        const activated = await activatePaidSubscriptionWithBatch({
-          uid: firebaseUser.uid,
-          userRole: userProfile.role,
-          currentDailyLimit: userProfile.dailyLimit,
-          plan: selectedPlan,
-          billingCycle,
-          countryCode: activeCountry.countryCode,
-          currency: activeCountry.currency,
-          amount: effectivePricing.chargeTotal,
-          paymentMethod: selectedMethod,
-          paymentReference: effectiveRef,
-          provider: selectedMethod === 'stripe_card' ? 'stripe_pending' : selectedMethod,
-          autopayEnabled: effectiveAutopayEnabled,
-          autopayMandateRef: cleanMandateRef,
-          nextBillingDate,
-          couponCode: effectivePricing.appliedCouponCode,
-          discountAmount: effectivePricing.discountAmount,
-          regularAmount: effectivePricing.regularAmount,
-          isTrial29: useTrial29,
-          trialDays: useTrial29 ? TRIAL_29_DURATION_DAYS : 0,
-          renewalAmount: effectivePricing.renewalAmount,
-          nonRefundableAccepted: useTrial29 ? nonRefundableAccepted : false,
-        });
-
-        setPaymentReference('');
-        setCardNumberInput('');
-        setCardExpiry('');
-        setPaymentReceivedConfirmed(false);
-        setAppliedCouponCode('');
-        setCouponInput('');
-        setStatusMessage(
-          useTrial29
-            ? `₹29 30-Day Starter confirmed (${effectiveRef})! M2M ${selectedPlanLabel} (${activated.dailyLimit.toLocaleString()} requests/day) & Autopay are active now. After 30 days (${nextBillingDate}), it automatically renews at ${formatCurrencyAmount(effectivePricing.renewalAmount, countryCode)} ${activeCountry.currency}. Starter fee is non-refundable; cancel anytime.`
-            : `Payment confirmed (${effectiveRef})! Your M2M ${selectedPlanLabel} plan${
-                effectivePricing.appliedCouponCode
-                  ? ` (with coupon ${effectivePricing.appliedCouponCode})`
-                  : ''
-              } is now active with ${activated.dailyLimit.toLocaleString()} requests/day${
-                effectiveAutopayEnabled ? ` · Autopay started (next renewal ${nextBillingDate})` : ''
-              }.`
-        );
-        return;
-      }
+      // Paid subscriptions NEVER self-activate from the client without server webhook or admin verification.
 
       // 3. Fallback: Save pending_payment or payment_submitted record for Admin verification
       const token = await getIdToken();
@@ -1068,14 +1157,12 @@ export function BillingPage({
 
       if (firestoreStatus === 'payment_submitted') {
         setPaymentReference('');
-        setCardNumberInput('');
-        setCardExpiry('');
         setPaymentReceivedConfirmed(false);
       }
 
       setStatusMessage(
         data.message ||
-          'Payment record saved. An Admin can review and activate your plan shortly.'
+          'Payment record saved. An Admin will verify the transaction reference and activate your plan shortly.'
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to process payment request.');
@@ -1085,13 +1172,7 @@ export function BillingPage({
   };
 
   const trimmedRefLength = paymentReference.trim().length;
-  const inlineCardReady =
-    selectedMethod === 'stripe_card' &&
-    cardHolderName.trim().length >= 2 &&
-    passesLuhnCheck(cardNumberInput.replace(/\D/g, '')) &&
-    isValidExpiry(cardExpiry);
-  const willAutoActivate =
-    effectiveReceivers.autoActivatePayments && (trimmedRefLength >= 6 || inlineCardReady);
+  const willAutoActivate = false;
   const safeExternalPayLink = isSafeHttpUrl(selectedReceiverHandle)
     ? selectedReceiverHandle.trim()
     : null;
@@ -1455,7 +1536,7 @@ export function BillingPage({
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
-              M2M Enterprise (5,000/day)
+              M2M Ultimate (5,000/day)
             </button>
           </div>
 
@@ -1501,7 +1582,7 @@ export function BillingPage({
                 <div className="flex flex-wrap items-center gap-1.5 text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
                   <Sparkles className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                   <span>
-                    Start {selectedPlan === 'basic' ? 'Basic' : selectedPlan === 'pro' ? 'Pro' : 'Enterprise'} for {formatCurrencyAmount(getTrial29ChargeAmount(countryCode), countryCode)} (30 Days)
+                    Start {selectedPlan === 'basic' ? 'Basic' : selectedPlan === 'pro' ? 'Pro' : 'Ultimate'} for {formatCurrencyAmount(getTrial29ChargeAmount(countryCode), countryCode)} (30 Days)
                   </span>
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
@@ -1761,14 +1842,12 @@ export function BillingPage({
                   </div>
                 )}
 
-                {effectiveReceivers.autoActivatePayments && (
-                  <div className="flex items-start gap-2 pt-1 text-xs text-emerald-700 dark:text-emerald-400">
-                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>
-                      Instant Plan Activation enabled: once you fill your Card Billing Details or enter a Transaction / UTR Reference ID (6+ characters), your plan and Autopay start automatically.
-                    </span>
-                  </div>
-                )}
+                <div className="flex items-start gap-2 pt-1 text-xs text-slate-600 dark:text-slate-400">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                  <span>
+                    Paid subscriptions are activated only after server-verified Razorpay/Stripe webhook confirmation or administrator verification of your payment reference.
+                  </span>
+                </div>
 
                 {selectedMethod === 'stripe_card' && (
                   <div className="mt-3 space-y-3">
@@ -1809,105 +1888,54 @@ export function BillingPage({
                     )}
 
                     <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
                           <CreditCard className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                          <span>Card Billing Details (Visa / Mastercard / RuPay / Amex)</span>
+                          <span>Hosted Card Checkout (Razorpay &amp; Stripe)</span>
                         </div>
                         <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
                           <Lock className="w-3 h-3" />
-                          <span>Tokenized · Only last 4 saved</span>
+                          <span>No card numbers collected here</span>
                         </span>
                       </div>
-
-                    <div className="grid sm:grid-cols-2 gap-3">
-                      <div>
-                        <label
-                          htmlFor="billing-card-holder"
-                          className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1"
+                      <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                        For your security, card, UPI, and netbanking payments run strictly inside the gateway&apos;s hosted encrypted checkout window. Plans activate only after server-side signature or webhook verification.
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <span
+                          className={`px-2.5 py-1 rounded-md font-semibold ${
+                            razorpayConfig.configured
+                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900'
+                              : 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 border border-amber-200 dark:border-amber-900'
+                          }`}
                         >
-                          Cardholder Name
-                        </label>
-                        <input
-                          id="billing-card-holder"
-                          type="text"
-                          value={cardHolderName}
-                          onChange={(e) => setCardHolderName(e.target.value)}
-                          placeholder="Full name on card"
-                          autoComplete="cc-name"
-                          className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                        />
-                      </div>
-
-                      <div>
-                        <label
-                          htmlFor="billing-card-email"
-                          className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1"
-                        >
-                          Billing Email (for Autopay alerts)
-                        </label>
-                        <input
-                          id="billing-card-email"
-                          type="email"
-                          value={cardBillingEmail}
-                          onChange={(e) => setCardBillingEmail(e.target.value)}
-                          placeholder="you@example.com"
-                          autoComplete="email"
-                          className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                        />
-                      </div>
-
-                      <div>
-                        <label
-                          htmlFor="billing-card-number"
-                          className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1"
-                        >
-                          Card Number
-                        </label>
-                        <input
-                          id="billing-card-number"
-                          type="text"
-                          inputMode="numeric"
-                          value={cardNumberInput}
-                          onChange={(e) => setCardNumberInput(formatCardDigits(e.target.value))}
-                          placeholder="4532 •••• •••• 1234"
-                          autoComplete="cc-number"
-                          className="w-full px-3 py-2 text-xs sm:text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                        />
-                      </div>
-
-                      <div>
-                        <label
-                          htmlFor="billing-card-expiry"
-                          className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1"
-                        >
-                          Expiry Date (MM/YY)
-                        </label>
-                        <input
-                          id="billing-card-expiry"
-                          type="text"
-                          inputMode="numeric"
-                          value={cardExpiry}
-                          onChange={(e) => setCardExpiry(formatExpiryInput(e.target.value))}
-                          placeholder="MM/YY"
-                          autoComplete="cc-exp"
-                          maxLength={5}
-                          className="w-full px-3 py-2 text-xs sm:text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                      <span>
-                        For your security, full card numbers are never stored or sent in plain records — only masked brand &amp; last 4 digits are kept as your Autopay mandate reference.
-                      </span>
-                      {inlineCardReady && (
-                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Card Verified · Autopay &amp; Plan Auto-Start Ready</span>
+                          Razorpay: {razorpayConfig.configured ? `${razorpayConfig.mode.toUpperCase()} Ready` : 'Setup Needed'}
                         </span>
-                      )}
-                    </div>
+                        <span
+                          className={`px-2.5 py-1 rounded-md font-semibold ${
+                            stripeConfigured
+                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900'
+                              : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+                          }`}
+                        >
+                          Stripe: {stripeConfigured ? 'Configured' : 'Optional / Not Configured'}
+                        </span>
+                      </div>
+                      <div className="pt-1 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={razorpayBusyKey !== null}
+                          onClick={() => void handleRazorpaySubscribe()}
+                          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-60"
+                        >
+                          {razorpayBusyKey === `sub:${selectedPlan}` && (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          )}
+                          <span>
+                            Subscribe via Razorpay ({selectedPlan === 'basic' ? 'Basic' : selectedPlan === 'pro' ? 'Pro' : 'Ultimate'} · {billingCycle})
+                          </span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 )}
@@ -1999,9 +2027,7 @@ export function BillingPage({
                   I have completed the payment ({formatCurrencyAmount(effectivePricing.chargeTotal, countryCode)} {activeCountry.currency})
                 </span>
                 <span className="block text-xs text-slate-600 dark:text-slate-400">
-                  {effectiveReceivers.autoActivatePayments
-                    ? `Enter your ${selectedMethodDef.referenceLabel} (at least 6 characters) below to activate your ${selectedPlan.toUpperCase()} plan right away.`
-                    : `Submit your ${selectedMethodDef.referenceLabel} for Admin verification.`}
+                  Submit your {selectedMethodDef.referenceLabel} for verified Admin review.
                 </span>
               </div>
             </label>
@@ -2013,11 +2039,7 @@ export function BillingPage({
               >
                 {selectedMethodDef.referenceLabel}{' '}
                 <span className="font-normal text-slate-500">
-                  {effectiveReceivers.autoActivatePayments
-                    ? '(Required: 6+ chars for instant activation)'
-                    : paymentReceivedConfirmed
-                      ? '(Required)'
-                      : '(Optional until paid)'}
+                  {paymentReceivedConfirmed ? '(Required)' : '(Optional until paid)'}
                 </span>
               </label>
               <input
@@ -2047,7 +2069,7 @@ export function BillingPage({
 
           <div className="flex flex-wrap items-center justify-between gap-4">
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Basic: 150/day (limited features) · Pro: 500/day · Enterprise: 5,000/day · ₹29 starter non-refundable · Cancel anytime.
+              Basic: 150/day (₹199/mo) · Pro: 500/day (₹499/mo) · Ultimate: 5,000/day (₹999/mo) · Cancel anytime.
             </p>
 
             <button
@@ -2059,15 +2081,12 @@ export function BillingPage({
               <span>
                 {selectedMethod === 'stripe_card' &&
                 stripeConfigured &&
-                !inlineCardReady &&
                 !paymentReceivedConfirmed &&
                 trimmedRefLength === 0
                   ? `Pay ${formatCurrencyAmount(effectivePricing.chargeTotal, countryCode)} with Stripe`
                   : willAutoActivate
-                    ? useTrial29
-                      ? `Start ${selectedPlan === 'basic' ? 'Basic' : selectedPlan === 'pro' ? 'Pro' : 'Enterprise'} (${formatCurrencyAmount(effectivePricing.chargeTotal, countryCode)} · 30 Days + Autopay)`
-                      : `Activate ${selectedPlan === 'basic' ? 'Basic' : selectedPlan === 'pro' ? 'Pro' : 'Enterprise'} & Start Autopay`
-                    : paymentReceivedConfirmed || trimmedRefLength >= 3 || inlineCardReady
+                    ? `Activate ${selectedPlan === 'basic' ? 'Basic' : selectedPlan === 'pro' ? 'Pro' : 'Ultimate'}`
+                    : paymentReceivedConfirmed || trimmedRefLength >= 3
                       ? `Submit Payment Reference (${selectedMethodDef.shortName})`
                       : `Save ${selectedMethodDef.shortName} Payment Intent`}
               </span>
@@ -2342,17 +2361,12 @@ export function BillingPage({
                   </div>
                 </div>
 
-                <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={adminDraft.autoActivatePayments}
-                    onChange={(e) =>
-                      setAdminDraft((d) => ({ ...d, autoActivatePayments: e.target.checked }))
-                    }
-                    className="w-4 h-4 rounded border-slate-300 text-blue-600"
-                  />
-                  <span>Automatically activate Basic/Pro/Enterprise plans &amp; start Autopay upon payment confirmation</span>
-                </label>
+                <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>
+                    Security policy: manual payment references always require administrator verification (or server-verified Razorpay/Stripe webhooks) before upgrading a plan.
+                  </span>
+                </p>
 
                 <div className="flex justify-end">
                   <button
@@ -2368,6 +2382,137 @@ export function BillingPage({
             )}
           </div>
         )}
+      </div>
+
+      {/* Razorpay AI Credit Packs & Developer API Plans */}
+      <div className="space-y-6">
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#8055F7] dark:text-[#16C7DF]">
+                Pay-As-You-Go Top-Ups
+              </p>
+              <h2 className="mt-1 text-lg font-bold text-slate-900 dark:text-white">
+                Prepaid AI Credit Packs
+              </h2>
+              <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                Credits never expire and automatically cover requests after your daily plan allowance is used. Powered by server-verified Razorpay Checkout.
+              </p>
+            </div>
+            <span
+              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold ${
+                razorpayConfig.configured
+                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900'
+                  : 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 border border-amber-200 dark:border-amber-900'
+              }`}
+            >
+              {razorpayConfig.configured
+                ? `Razorpay ${razorpayConfig.mode.toUpperCase()} Mode`
+                : 'Razorpay Setup Required'}
+            </span>
+          </div>
+
+          {razorpayNotice && (
+            <div
+              className={`p-3.5 rounded-lg text-xs border ${
+                razorpayNotice.type === 'success'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-200'
+                  : razorpayNotice.type === 'info'
+                    ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900 text-amber-900 dark:text-amber-200'
+                    : 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-900 text-red-700 dark:text-red-300'
+              }`}
+            >
+              {razorpayNotice.text}
+            </div>
+          )}
+
+          <div className="grid md:grid-cols-3 gap-4">
+            {AI_CREDIT_PACKS.map((pack) => (
+              <div
+                key={pack.id}
+                className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950 flex flex-col justify-between gap-4"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">{pack.name}</h3>
+                    {pack.badge && (
+                      <span className="text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
+                        {pack.badge}
+                      </span>
+                    )}
+                  </div>
+                  <p className="font-mono text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
+                    {countryCode === 'IN' ? `₹${pack.priceInr.toLocaleString('en-IN')}` : `$${pack.priceUsd}`}
+                    <span className="ml-1.5 text-xs font-normal text-slate-500">
+                      · {pack.credits.toLocaleString()} credits
+                    </span>
+                  </p>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                    {pack.description}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={razorpayBusyKey !== null}
+                  onClick={() => void handleRazorpayBuyCredits(pack)}
+                  className="w-full py-2 px-3 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 disabled:opacity-60 inline-flex items-center justify-center gap-2"
+                >
+                  {razorpayBusyKey === `pack:${pack.id}` && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  )}
+                  <span>Buy {pack.credits.toLocaleString()} Credits</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#8055F7] dark:text-[#16C7DF]">
+                For Teams &amp; Builders
+              </p>
+              <h2 className="mt-1 text-lg font-bold text-slate-900 dark:text-white">
+                Developer API Subscriptions
+              </h2>
+            </div>
+            {onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate({ view: 'developer' })}
+                className="px-3.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                Open Developer Console
+              </button>
+            )}
+          </div>
+          <div className="grid md:grid-cols-3 gap-4">
+            {DEVELOPER_API_PLANS.map((apiPlan) => (
+              <div
+                key={apiPlan.id}
+                className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950 space-y-2"
+              >
+                <p className="text-sm font-bold text-slate-900 dark:text-white">{apiPlan.name}</p>
+                <p className="font-mono text-xl font-bold text-slate-900 dark:text-white tabular-nums">
+                  {countryCode === 'IN' ? `₹${apiPlan.monthlyInr.toLocaleString('en-IN')}` : `$${apiPlan.monthlyUsd}`}
+                  <span className="text-xs font-normal text-slate-500"> / mo</span>
+                </p>
+                <p className="text-[11px] font-medium text-indigo-700 dark:text-indigo-400">
+                  {apiPlan.monthlyRequests} · {apiPlan.rateLimit}
+                </p>
+                <ul className="space-y-1 pt-1 text-xs text-slate-600 dark:text-slate-400">
+                  {apiPlan.features.map((feat) => (
+                    <li key={feat} className="flex items-start gap-1.5">
+                      <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                      <span>{feat}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
 
       {/* Step 3: Subscription & Payment History with Per-Row Cancel Anytime */}
