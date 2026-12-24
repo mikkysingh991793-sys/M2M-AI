@@ -58,6 +58,7 @@ import {
   type M2MBrowserTab,
   type SitePermissionConfig,
 } from './types';
+import { BrowserDnsSettingsPanel } from './BrowserDnsSettingsPanel';
 
 interface BrowserInternalPagesProps {
   tab: M2MBrowserTab;
@@ -85,6 +86,7 @@ interface BrowserInternalPagesProps {
   onOpenBilling?: () => void;
   onOpenAiWithPdf: (fileName: string, excerpt: string) => void;
   onUpdateTab: (tabId: string, patch: Partial<M2MBrowserTab>) => void;
+  onClearCookiesAndCache?: () => Promise<void>;
 }
 
 export function BrowserInternalPages({
@@ -113,6 +115,7 @@ export function BrowserInternalPages({
   onOpenBilling,
   onOpenAiWithPdf,
   onUpdateTab,
+  onClearCookiesAndCache,
 }: BrowserInternalPagesProps) {
   const { firebaseUser, userProfile, isAdmin } = useAuth();
 
@@ -150,14 +153,6 @@ export function BrowserInternalPages({
     warnings: string[];
   } | null>(null);
   const [scanLoading, setScanLoading] = useState(false);
-
-  const [dohHost, setDohHost] = useState('example.com');
-  const [dohResult, setDohResult] = useState<{
-    provider: string;
-    encrypted: boolean;
-    records: Array<{ type: string; data: string; ttl: number }>;
-  } | null>(null);
-  const [dohLoading, setDohLoading] = useState(false);
   const [privacyNotice, setPrivacyNotice] = useState<string | null>(null);
 
   // Encrypted Vault state
@@ -263,25 +258,6 @@ export function BrowserInternalPages({
       setPrivacyNotice(err instanceof Error ? err.message : 'Unable to scan URL.');
     } finally {
       setScanLoading(false);
-    }
-  };
-
-  const handleRunDohLookup = async () => {
-    setDohLoading(true);
-    setPrivacyNotice(null);
-    try {
-      const resp = await fetch(`/api/browser/doh?host=${encodeURIComponent(dohHost.trim())}`);
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.error || 'DoH query failed.');
-      setDohResult({
-        provider: data.provider || 'Cloudflare DoH',
-        encrypted: Boolean(data.encrypted),
-        records: Array.isArray(data.records) ? data.records : [],
-      });
-    } catch (err) {
-      setPrivacyNotice(err instanceof Error ? err.message : 'Unable to query DoH.');
-    } finally {
-      setDohLoading(false);
     }
   };
 
@@ -777,8 +753,22 @@ export function BrowserInternalPages({
             </div>
             <div className={`p-4 rounded-xl border space-y-1 ${cardCls}`}>
               <p className={`text-[11px] font-semibold ${mutedCls}`}>Encrypted DNS (DoH)</p>
-              <p className="text-2xl font-extrabold capitalize">{settings.dohProvider}</p>
-              <p className={`text-[11px] ${mutedCls}`}>Verified server-side over HTTPS</p>
+              <p className="text-2xl font-extrabold capitalize">
+                {!settings.dohEnabled
+                  ? 'Off'
+                  : settings.dohMode === 'auto'
+                    ? settings.dohAutoPolicy === 'security_filtered'
+                      ? 'Auto · Quad9'
+                      : 'Auto'
+                    : settings.dohProvider}
+              </p>
+              <p className={`text-[11px] ${mutedCls}`}>
+                {settings.dohEnabled
+                  ? settings.dohStrictMode
+                    ? 'Strict encrypted mode'
+                    : 'OS fallback allowed'
+                  : 'Using OS / system DNS'}
+              </p>
             </div>
           </div>
 
@@ -840,55 +830,19 @@ export function BrowserInternalPages({
             )}
           </div>
 
-          {/* Live DoH Lookup Tester */}
-          <div className={`p-5 rounded-xl border space-y-3 ${cardCls}`}>
-            <h2 className="text-sm font-bold flex items-center gap-2">
-              <Lock className="w-4 h-4 text-[#8055F7]" />
-              <span>DNS-over-HTTPS (DoH) Resolver Test</span>
-            </h2>
-            <div className="flex flex-wrap gap-2">
-              <input
-                type="text"
-                value={dohHost}
-                onChange={(e) => setDohHost(e.target.value)}
-                placeholder="example.com"
-                className={`flex-1 min-w-[200px] px-3 py-2 rounded-lg border text-xs ${inputCls}`}
-              />
-              <button
-                type="button"
-                disabled={dohLoading}
-                onClick={() => void handleRunDohLookup()}
-                className="px-4 py-2 rounded-lg bg-[#8055F7] hover:bg-[#7044ee] text-white text-xs font-semibold disabled:opacity-60"
-              >
-                {dohLoading ? 'Resolving...' : 'Test Encrypted DNS'}
-              </button>
-            </div>
-            {dohResult && (
-              <div className="p-3 rounded-lg border border-white/10 bg-black/20 space-y-1.5 text-xs">
-                <p className="text-emerald-300 text-[11px] font-semibold">
-                  Resolved via {dohResult.provider} ({dohResult.encrypted ? 'HTTPS Encrypted' : 'Plain'})
-                </p>
-                {dohResult.records.length === 0 ? (
-                  <p className={mutedCls}>No A/CNAME records returned.</p>
-                ) : (
-                  <div className="space-y-1 font-mono text-[11px]">
-                    {dohResult.records.map((r, i) => (
-                      <div key={`${r.data}-${i}`} className="flex justify-between gap-2">
-                        <span>{r.type} → {r.data}</span>
-                        <span className={mutedCls}>TTL {r.ttl}s</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+          {/* Full Free DNS-over-HTTPS (DoH) Settings & Health Dashboard */}
+          <BrowserDnsSettingsPanel
+            settings={settings}
+            isLight={isLight}
+            onUpdateSettings={onUpdateSettings}
+            onNotify={(msg) => setPrivacyNotice(msg)}
+          />
 
-          <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-950/20 flex items-start justify-between gap-4 text-xs">
-            <div className="space-y-1">
-              <p className="font-bold text-amber-300">Honest Incognito Disclosure</p>
+          <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-950/20 flex flex-wrap items-start justify-between gap-4 text-xs">
+            <div className="space-y-1 max-w-2xl">
+              <p className="font-bold text-amber-300">Honest Incognito &amp; Privacy Data Scope</p>
               <p className="text-slate-300 leading-relaxed">
-                Incognito mode clears local tabs, cookies, and session history when closed, but does <strong>not</strong> hide your IP address from websites, employers, or your ISP. For network-level anonymity, use a trusted VPN.
+                Clearing data removes local history, download queue, active proxy cookies/session storage, and the server DoH cache. Incognito mode does <strong>not</strong> hide your IP address from websites, employers, or your ISP.
               </p>
             </div>
             <button
@@ -896,11 +850,16 @@ export function BrowserInternalPages({
               onClick={async () => {
                 await onClearAllHistory();
                 onClearDownloads();
-                setPrivacyNotice('Local history and download queue cleared.');
+                if (onClearCookiesAndCache) {
+                  await onClearCookiesAndCache();
+                } else {
+                  await fetch('/api/browser/doh/cache/clear', { method: 'POST' }).catch(() => {});
+                }
+                setPrivacyNotice('History, downloads, proxy cookies/storage, and DNS cache cleared.');
               }}
               className="px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold whitespace-nowrap shrink-0"
             >
-              Clear Data
+              Clear Data &amp; Cookies
             </button>
           </div>
         </div>
@@ -1024,6 +983,14 @@ export function BrowserInternalPages({
               ))}
             </div>
           </div>
+
+          {/* DNS-over-HTTPS Settings (Synchronized with Privacy Dashboard) */}
+          <BrowserDnsSettingsPanel
+            settings={settings}
+            isLight={isLight}
+            onUpdateSettings={onUpdateSettings}
+            compact
+          />
 
           {/* Homepage Widgets */}
           <div className={`p-5 rounded-xl border space-y-3 ${cardCls}`}>

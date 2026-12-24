@@ -54,14 +54,35 @@ export type UltronSpeechLocale =
   | 'en-GB'
   | 'pa-IN'
   | 'ur-PK'
+  | 'bn-IN'
+  | 'ta-IN'
+  | 'te-IN'
+  | 'mr-IN'
+  | 'gu-IN'
+  | 'kn-IN'
+  | 'ml-IN'
   | 'es-ES'
   | 'fr-FR'
   | 'de-DE'
+  | 'it-IT'
+  | 'pt-BR'
+  | 'ru-RU'
   | 'ar-SA'
+  | 'zh-CN'
+  | 'zh-TW'
   | 'ja-JP'
-  | 'bn-IN'
-  | 'ta-IN'
-  | 'te-IN';
+  | 'ko-KR'
+  | 'tr-TR'
+  | 'nl-NL'
+  | 'pl-PL'
+  | 'vi-VN'
+  | 'th-TH'
+  | 'id-ID'
+  | 'fa-IR'
+  | 'he-IL'
+  | 'uk-UA'
+  | 'sv-SE'
+  | 'el-GR';
 
 export interface AuthorizedDocItem {
   id: string;
@@ -482,7 +503,7 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
   const [statusLabel, setStatusLabel] = useState('Listening mode');
   const [streamingReply, setStreamingReply] = useState('');
   const [smartSuggestion, setSmartSuggestion] = useState<string | null>(
-    'Say "Hey ULTRON, open YouTube and play music" or connect your Phone & Laptop under Devices.'
+    'Say "Hey ULTRON" in Hindi, Hinglish, or English to control tools, media & devices.'
   );
   const [error, setError] = useState<string | null>(null);
   const [autoRetryInfo, setAutoRetryInfo] = useState<{
@@ -497,8 +518,8 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
     {
       id: 'welcome',
       role: 'ultron',
-      text: 'Hello, Boss. ULTRON online in deep Hindi & multilingual baritone mode. Say "Hey ULTRON" anytime — safeguards and PIN protection are armed.',
-      actionBadge: 'Online · Safeguards Active',
+      text: 'Hello, Boss. ULTRON is online in Listening Mode with Hindi native voice, active safeguards, and background control. Say "Hey ULTRON" anytime.',
+      actionBadge: 'ULTRON Online · Safeguards Armed',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     },
   ]);
@@ -1021,8 +1042,8 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
       voiceProfile.language.includes('Hindi') ||
       voiceProfile.speechLocale === 'hi-IN' ||
       voiceProfile.timbre === 'hindi_native_deep'
-        ? `मैं अल्ट्रॉन हूँ, ${voiceProfile.bossName}। मुझे भी नया बनना था। आपके सभी सिस्टम, दस्तावेज़ और सुरक्षा कवच मेरे नियंत्रण में तैयार हैं।`
-        : `I am ULTRON, ${voiceProfile.bossName}. All systems, Hindi and global voice recognition, and cross-device safeguards are online.`;
+        ? `मैं अल्ट्रॉन हूँ, ${voiceProfile.bossName}। आपके सभी सिस्टम, आवाज़ पहचान और सुरक्षा कवच मेरे नियंत्रण में तैयार हैं।`
+        : `I am ULTRON, ${voiceProfile.bossName}. All M2M AI systems, background listening, and device safeguards are online.`;
     await speakUltronReply(sample);
   }, [voiceProfile.bossName, voiceProfile.language, voiceProfile.speechLocale, voiceProfile.timbre, speakUltronReply]);
 
@@ -2211,7 +2232,7 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
         }
 
         // 4. Open M2M AI Application ("ULTRON, open my M2M AI application.")
-        if (/(open|launch|start)\s+(my\s+)?m2m(\s+ai)?(\s+application|\s+app)?\b/i.test(lower)) {
+        if (/(open|launch|start|kholo|chalao)\s+(my\s+)?m2m(\s+ai)?(\s+application|\s+app)?\b/i.test(lower)) {
           const reply = 'Opening M2M AI. How can I help you?';
           recordAudit({ action: 'Open M2M AI', risk: 'low', status: 'Executed', detail: 'Opened M2M AI workspace.' });
           appendLog({ role: 'ultron', text: reply, actionBadge: 'M2M AI Active' });
@@ -2256,11 +2277,11 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
               };
               intentDescription = `Dialing ${numMatch[1]} on your paired phone`;
             }
-          } else if (/(open|launch|start|chalu)\s+/i.test(lower) && !/(youtube and play|coding|study|excel|business)/i.test(lower)) {
+          } else if (/(open|launch|start|chalu|kholo)\s+/i.test(lower) && !/(youtube and play|coding|study|excel|business)/i.test(lower)) {
             const appMatch = lower.match(
               /\b(whatsapp|youtube|instagram|chrome|camera|settings|maps|spotify|telegram|gmail|phone|dialer|messages|calculator|gallery|photos|play store|facebook)\b/i
             );
-            const appName = appMatch?.[1] || sanitized.replace(/^(hey\s+)?ultron[,\s]*/i, '').trim();
+            const appName = appMatch?.[1] || sanitized.replace(/^(hey\s+)?(vision|ultron)[,\s]*/i, '').trim();
             phoneActionPayload = { action: 'phone_open_app', appName };
             intentDescription = `Opening ${appName} on your Android phone`;
           }
@@ -2299,16 +2320,44 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
-        // 6. Open Specific M2M AI Workspace Tools
+        // 6. Open ANY M2M AI Workspace Tool or Page (Multilingual Control Everything)
         if (
-          /(open|launch|go to|switch to)\s+(browser|web browser|music|beats|beat maker|daw|song|study|education|translate|image|video|excel|business|chat|billing|plans|google workspace|drive|gmail|tasks|sheets|slides)/i.test(
+          /(open|launch|go to|switch to|show|kholo|chalao|abrir|ouvrir|öffnen|افتح|開く|열어|открой)/i.test(lower) &&
+          /(browser|web browser|music|beats|beat maker|daw|song|study|education|translate|translation|image|video|excel|business|chat|billing|plans|google workspace|drive|gmail|tasks|sheets|slides|accountant|tax|invoice|gst|storyverse|story|studio|editor|fashion|architecture|pdf|social|voice|hologram|interface|vision|dashboard|profile|home|apps|games|admin)/i.test(
             lower
           )
         ) {
           let targetRoute: AppRoute = { view: 'tool', toolId: 'chat' };
           let targetLabel = 'AI Chat Assistant';
 
-          if (/browser/.test(lower)) {
+          if (/accountant|tax|invoice|gst/.test(lower)) {
+            targetRoute = { view: 'tool', toolId: 'accountant' };
+            targetLabel = 'AI Accountant';
+          } else if (/storyverse|story/.test(lower)) {
+            targetRoute = { view: 'tool', toolId: 'storyverse' };
+            targetLabel = 'StoryVerse AI';
+          } else if (/studio|editor/.test(lower)) {
+            targetRoute = { view: 'tool', toolId: 'studio' };
+            targetLabel = 'M2M Studio';
+          } else if (/fashion/.test(lower)) {
+            targetRoute = { view: 'tool', toolId: 'fashion' };
+            targetLabel = 'Fashion Studio';
+          } else if (/architecture/.test(lower)) {
+            targetRoute = { view: 'tool', toolId: 'architecture' };
+            targetLabel = 'Architecture Studio';
+          } else if (/pdf/.test(lower)) {
+            targetRoute = { view: 'tool', toolId: 'pdf' };
+            targetLabel = 'PDF Studio';
+          } else if (/social/.test(lower)) {
+            targetRoute = { view: 'tool', toolId: 'social' };
+            targetLabel = 'Social AI';
+          } else if (/voice/.test(lower)) {
+            targetRoute = { view: 'tool', toolId: 'voice' };
+            targetLabel = 'Live Voice Coach';
+          } else if (/ultron|assistant/.test(lower)) {
+            targetRoute = { view: 'tool', toolId: 'ultron' };
+            targetLabel = 'ULTRON Voice Console';
+          } else if (/browser/.test(lower)) {
             targetRoute = { view: 'tool', toolId: 'browser' };
             targetLabel = 'Web Browser';
           } else if (/music|beats|beat maker|daw|song/.test(lower)) {
@@ -2323,7 +2372,7 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
           } else if (/video|youtube/.test(lower)) {
             targetRoute = { view: 'tool', toolId: 'video' };
             targetLabel = 'AI Video & YouTube Player';
-          } else if (/translate/.test(lower)) {
+          } else if (/translate|translation/.test(lower)) {
             targetRoute = { view: 'tool', toolId: 'translation' };
             targetLabel = 'AI Translation Assistant';
           } else if (/excel/.test(lower)) {
@@ -2335,6 +2384,21 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
           } else if (/billing|plans/.test(lower)) {
             targetRoute = { view: 'billing' };
             targetLabel = 'Plans & Billing';
+          } else if (/dashboard|profile/.test(lower)) {
+            targetRoute = { view: 'dashboard' };
+            targetLabel = 'User Dashboard';
+          } else if (/home/.test(lower)) {
+            targetRoute = { view: 'home' };
+            targetLabel = 'Home';
+          } else if (/apps|app store|store/.test(lower)) {
+            targetRoute = { view: 'store' };
+            targetLabel = 'App Store';
+          } else if (/games/.test(lower)) {
+            targetRoute = { view: 'games' };
+            targetLabel = 'Games Store';
+          } else if (/admin/.test(lower)) {
+            targetRoute = { view: 'admin' };
+            targetLabel = 'Admin Dashboard';
           } else if (/google workspace|drive|gmail|tasks|sheets|slides/.test(lower)) {
             targetRoute = { view: 'workspace' };
             targetLabel = 'Google Workspace';
@@ -2884,7 +2948,13 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
 
       const wakeLower = voiceProfile.wakeWord.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim();
       const spokenLower = transcript.toLowerCase();
-      if (wakeWordOnly && wakeLower && !spokenLower.includes(wakeLower) && !spokenLower.includes('ultron')) {
+      const isWakeHit =
+        !wakeWordOnly ||
+        (wakeLower && spokenLower.includes(wakeLower)) ||
+        /\b(vision|ultron|vishon|vizhan)\b/i.test(spokenLower) ||
+        spokenLower.includes('विज़न') ||
+        spokenLower.includes('अल्ट्रॉन');
+      if (!isWakeHit) {
         setStatusLabel(`Waiting for "${voiceProfile.wakeWord}"...`);
         return;
       }
@@ -3109,7 +3179,7 @@ export function UltronProvider({ children }: { children: React.ReactNode }) {
         );
       } else if (route.view === 'tool' && route.toolId === 'chat') {
         setSmartSuggestion(
-          'ULTRON Suggestion: Live 2026 Research is active here, or speak a command to control your phone & desktop.'
+          'ULTRON Suggestion: Live 2026 Research is active here, or speak a command in Hindi/English to control your workspace.'
         );
       }
     },
@@ -3576,7 +3646,7 @@ export function PersistentUltronHud({
               isListening
                 ? 'bg-blue-600 text-white'
                 : isSpeaking
-                  ? 'bg-emerald-600 text-white'
+                  ? 'bg-amber-600 text-white'
                   : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
             }`}
           >
@@ -3584,7 +3654,7 @@ export function PersistentUltronHud({
           </button>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <span className="text-[11px] font-bold tracking-wider text-blue-400 uppercase">
+              <span className={`text-[11px] font-bold tracking-wider uppercase ${isSpeaking ? 'text-amber-400' : 'text-blue-400'}`}>
                 ULTRON
               </span>
               {hasActiveBridge && (

@@ -31,6 +31,10 @@ export interface BrowserHomepageWidgets {
   showReadingNotes: boolean;
 }
 
+export type DohProviderOption = 'cloudflare' | 'google' | 'quad9' | 'custom';
+export type DohModeOption = 'auto' | 'manual';
+export type DohAutoPolicyOption = 'standard' | 'security_filtered';
+
 export interface BrowserSettingsState {
   defaultEngine: BrowserEnginePref;
   themePreset: BrowserThemePreset;
@@ -41,7 +45,13 @@ export interface BrowserSettingsState {
   blockThirdPartyCookies: boolean;
   lowDataMode: boolean;
   autoSuspendMinutes: 0 | 5 | 15 | 30 | 60;
-  dohProvider: 'cloudflare' | 'google' | 'quad9';
+  dohEnabled: boolean;
+  dohMode: DohModeOption;
+  dohProvider: DohProviderOption;
+  dohCustomEndpoint: string;
+  dohStrictMode: boolean;
+  dohAutoPolicy: DohAutoPolicyOption;
+  dnsPrefetch: boolean;
   syncBookmarks: boolean;
   syncSettings: boolean;
   syncTabGroups: boolean;
@@ -275,7 +285,13 @@ export const DEFAULT_BROWSER_SETTINGS: BrowserSettingsState = {
   blockThirdPartyCookies: true,
   lowDataMode: false,
   autoSuspendMinutes: 15,
+  dohEnabled: true,
+  dohMode: 'auto',
   dohProvider: 'cloudflare',
+  dohCustomEndpoint: '',
+  dohStrictMode: true,
+  dohAutoPolicy: 'standard',
+  dnsPrefetch: true,
   syncBookmarks: true,
   syncSettings: true,
   syncTabGroups: true,

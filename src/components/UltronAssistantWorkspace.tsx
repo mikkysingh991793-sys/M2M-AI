@@ -64,9 +64,9 @@ const DEFAULT_ROADMAP = [
   { id: 'p1', phase: 'Phase 1', title: 'Voice Assistant: Speech-to-text, Hindi/Global TTS & voice recognition', done: true },
   { id: 'p2', phase: 'Phase 2', title: 'M2M AI Integration: App controls, document search & reminder scheduling', done: true },
   { id: 'p3', phase: 'Phase 3', title: 'Android Control: Foreground background listener, Intents, ADB & Biometrics', done: true },
-  { id: 'p4', phase: 'Phase 4', title: 'Windows 11 Control: FastAPI + Python background service, file search & safe shutdown', done: true },
-  { id: 'p5', phase: 'Phase 5', title: 'Personal Data & Safeguards: Authorized folders, SQLite/local vault & activity logs', done: true },
-  { id: 'p6', phase: 'Phase 6', title: 'Advanced ULTRON: Online/offline modes, wake-word daemon & multi-device sync', done: true },
+  { id: 'p4', phase: 'Phase 4', title: 'Desktop Integration: Windows 11 companion daemon (FastAPI + SQLite + ADB)', done: true },
+  { id: 'p5', phase: 'Phase 5', title: 'Personal Data & Safeguards: Authorized folders, confirmation gates & activity logs', done: true },
+  { id: 'p6', phase: 'Phase 6', title: 'Advanced Automation: Smart-home routines, Wi-Fi/Bluetooth & multi-device sync', done: true },
 ];
 
 const LANGUAGE_PRESETS: Array<{ label: string; locale: UltronSpeechLocale }> = [
@@ -80,11 +80,32 @@ const LANGUAGE_PRESETS: Array<{ label: string; locale: UltronSpeechLocale }> = [
   { label: 'Bengali (বাংলা)', locale: 'bn-IN' },
   { label: 'Tamil (தமிழ்)', locale: 'ta-IN' },
   { label: 'Telugu (తెలుగు)', locale: 'te-IN' },
+  { label: 'Marathi (मराठी)', locale: 'mr-IN' },
+  { label: 'Gujarati (ગુજરાતી)', locale: 'gu-IN' },
+  { label: 'Kannada (ಕನ್ನಡ)', locale: 'kn-IN' },
+  { label: 'Malayalam (മലയാളം)', locale: 'ml-IN' },
   { label: 'Spanish (Español)', locale: 'es-ES' },
-  { label: 'Arabic (العربية)', locale: 'ar-SA' },
   { label: 'French (Français)', locale: 'fr-FR' },
   { label: 'German (Deutsch)', locale: 'de-DE' },
+  { label: 'Italian (Italiano)', locale: 'it-IT' },
+  { label: 'Portuguese (Português)', locale: 'pt-BR' },
+  { label: 'Russian (Русский)', locale: 'ru-RU' },
+  { label: 'Arabic (العربية)', locale: 'ar-SA' },
+  { label: 'Chinese Simplified (简体中文)', locale: 'zh-CN' },
+  { label: 'Chinese Traditional (繁體中文)', locale: 'zh-TW' },
   { label: 'Japanese (日本語)', locale: 'ja-JP' },
+  { label: 'Korean (한국어)', locale: 'ko-KR' },
+  { label: 'Turkish (Türkçe)', locale: 'tr-TR' },
+  { label: 'Dutch (Nederlands)', locale: 'nl-NL' },
+  { label: 'Polish (Polski)', locale: 'pl-PL' },
+  { label: 'Vietnamese (Tiếng Việt)', locale: 'vi-VN' },
+  { label: 'Thai (ไทย)', locale: 'th-TH' },
+  { label: 'Indonesian (Bahasa Indonesia)', locale: 'id-ID' },
+  { label: 'Persian (فارسی)', locale: 'fa-IR' },
+  { label: 'Hebrew (עברית)', locale: 'he-IL' },
+  { label: 'Ukrainian (Українська)', locale: 'uk-UA' },
+  { label: 'Swedish (Svenska)', locale: 'sv-SE' },
+  { label: 'Greek (Ελληνικά)', locale: 'el-GR' },
 ];
 
 const PYTHON_WINDOWS_DAEMON_SCRIPT = `"""
@@ -941,10 +962,10 @@ ${pairingCode ? `python3 "$(dirname "$0")/ultron_windows_daemon.py" --bridge "${
         <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 overflow-x-auto">
           {(
             [
-              { id: 'console', label: 'Voice Console' },
-              { id: 'identity', label: 'Hindi & All-Language Voice' },
-              { id: 'safeguards', label: 'Safeguards, Vault & Schedule' },
-              { id: 'devices', label: 'Always-On Background & Bridge' },
+              { id: 'console', label: 'ULTRON Console' },
+              { id: 'identity', label: 'Hindi & Voice Identity' },
+              { id: 'safeguards', label: 'Safeguards & Schedule' },
+              { id: 'devices', label: 'Background & Bridge' },
               { id: 'roadmap', label: '6-Phase Architecture' },
             ] as const
           ).map((tab) => (
@@ -992,7 +1013,7 @@ ${pairingCode ? `python3 "$(dirname "$0")/ultron_windows_daemon.py" --bridge "${
             disabled={isSpeaking}
             className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
           >
-            Test Ultron Voice
+            Test ULTRON Voice
           </button>
 
           {isSpeaking ? (
@@ -1025,8 +1046,8 @@ ${pairingCode ? `python3 "$(dirname "$0")/ultron_windows_daemon.py" --bridge "${
       {activeTab === 'console' && (
         <div className="flex-1 min-h-0 flex flex-col">
           {/* HUD Listening Banner */}
-          <div className="px-4 sm:px-6 py-5 bg-slate-950 text-white border-b border-slate-800">
-            <div className="max-w-4xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="px-4 sm:px-6 py-4 bg-slate-950 text-white border-b border-slate-800">
+            <div className="max-w-4xl mx-auto flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <div className="flex items-center gap-4">
                 <button
                   type="button"
@@ -1036,7 +1057,7 @@ ${pairingCode ? `python3 "$(dirname "$0")/ultron_windows_daemon.py" --bridge "${
                     isListening
                       ? 'bg-blue-600 ring-4 ring-blue-500/30 text-white'
                       : isSpeaking
-                        ? 'bg-emerald-600 ring-4 ring-emerald-500/30 text-white'
+                        ? 'bg-amber-600 ring-4 ring-amber-500/30 text-white'
                         : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
                   }`}
                 >
@@ -1044,7 +1065,7 @@ ${pairingCode ? `python3 "$(dirname "$0")/ultron_windows_daemon.py" --bridge "${
                 </button>
                 <div>
                   <div className="flex flex-wrap items-center gap-2.5">
-                    <span className="font-display text-xs font-bold tracking-[0.2em] text-blue-400 uppercase">
+                    <span className="font-display text-xs font-bold tracking-[0.22em] text-blue-400 uppercase">
                       ULTRON
                     </span>
                     <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400 font-semibold">
@@ -1056,17 +1077,17 @@ ${pairingCode ? `python3 "$(dirname "$0")/ultron_windows_daemon.py" --bridge "${
                       · {voiceProfile.timbre === 'hindi_native_deep'
                         ? 'Hindi Native Baritone'
                         : voiceProfile.timbre === 'ultron_metallic'
-                          ? 'Deep Metallic AI Voice'
+                          ? 'Deep Metallic ULTRON Voice'
                           : voiceProfile.timbre === 'deep_commander'
                             ? 'Deep Bass Commander'
                             : 'Natural Butler Voice'}
                     </span>
                   </div>
                   <h2 className="mt-0.5 text-lg sm:text-xl font-bold tracking-tight text-white">
-                    Voice assistant active · {voiceProfile.bossName}
+                    Personal voice assistant · {voiceProfile.bossName}
                   </h2>
                   <p className="text-xs text-slate-400">
-                    Hindi, Native Indian accent &amp; All Languages · Wake word: "{voiceProfile.wakeWord}" · PIN Safeguard Armed
+                    Hindi, Hinglish &amp; Global Languages · Wake phrase: &quot;{voiceProfile.wakeWord}&quot; · Always active with safeguards
                   </p>
                 </div>
               </div>
@@ -1081,7 +1102,7 @@ ${pairingCode ? `python3 "$(dirname "$0")/ultron_windows_daemon.py" --bridge "${
                     }
                     className="accent-blue-600"
                   />
-                  <span>Always-On Background</span>
+                  <span>Always-On</span>
                 </label>
                 <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-slate-300 cursor-pointer">
                   <input
@@ -1226,16 +1247,16 @@ ${pairingCode ? `python3 "$(dirname "$0")/ultron_windows_daemon.py" --bridge "${
               <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                 {[
                   {
-                    label: 'Open M2M AI',
-                    cmd: 'ULTRON, open my M2M AI application.',
+                    label: 'Open YouTube Music',
+                    cmd: 'ULTRON, open YouTube and play relaxing focus music.',
                   },
                   {
-                    label: 'Find Authorized Docs',
-                    cmd: 'ULTRON, find my important documents.',
+                    label: 'Search Permitted Docs',
+                    cmd: 'ULTRON, find my authorized tax invoice document.',
                   },
                   {
-                    label: 'Message Confirmation',
-                    cmd: 'ULTRON, send a message to my friend.',
+                    label: 'Add Reminder',
+                    cmd: 'ULTRON, remind me to review M2M AI roadmap tomorrow at 10 AM.',
                   },
                   {
                     label: 'Safe PC Shutdown Check',
@@ -1246,7 +1267,9 @@ ${pairingCode ? `python3 "$(dirname "$0")/ultron_windows_daemon.py" --bridge "${
                     key={preset.label}
                     type="button"
                     disabled={isProcessing}
-                    onClick={() => void executeUltronCommand(preset.cmd)}
+                    onClick={() => {
+                      void executeUltronCommand(preset.cmd);
+                    }}
                     className="text-left p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-600/60 transition-colors disabled:opacity-50"
                   >
                     <p className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
@@ -1512,7 +1535,7 @@ ${pairingCode ? `python3 "$(dirname "$0")/ultron_windows_daemon.py" --bridge "${
         </div>
       )}
 
-      {/* Tab 2: Hindi Native Accent & All-Language Voice Identity */}
+      {/* Tab 2: Hindi Native Accent & Voice Identity */}
       {activeTab === 'identity' && (
         <div className="flex-1 overflow-y-auto p-4 sm:p-6">
           <div className="max-w-3xl mx-auto space-y-6">
@@ -1521,10 +1544,10 @@ ${pairingCode ? `python3 "$(dirname "$0")/ultron_windows_daemon.py" --bridge "${
                 <ShieldCheck className="w-5 h-5 text-blue-600" />
                 <div>
                   <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                    ULTRON Hindi Native Accent, Multilingual Voice &amp; Security PIN
+                    ULTRON Hindi Native Accent, Voiceprint &amp; Security PIN
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Deep cinematic baritone tuned for Hindi, Indian English (Hinglish), and every world language.
+                    Deep cinematic baritone tuned for Hindi, Indian English (Hinglish), and global languages.
                   </p>
                 </div>
               </div>

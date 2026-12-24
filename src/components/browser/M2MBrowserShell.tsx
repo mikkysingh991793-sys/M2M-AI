@@ -165,7 +165,7 @@ export function M2MBrowserShell({
   const incognitoSessionRef = useRef<{ sessionId: string; sig: string } | null>(null);
   const [rawYouTubeTabs, setRawYouTubeTabs] = useState<Record<string, boolean>>({});
   const [forceProxyTabs, setForceProxyTabs] = useState<Record<string, boolean>>({});
-  const [trackersBlockedCount, setTrackersBlockedCount] = useState<number>(14);
+  const [trackersBlockedCount, setTrackersBlockedCount] = useState<number>(0);
 
   // UI chrome state
   const [omniboxValue, setOmniboxValue] = useState('');
@@ -334,6 +334,66 @@ export function M2MBrowserShell({
       }
     };
   }, [createOrRenewProxySession]);
+
+  // Sync real server-measured tracker block counts from active proxy sessions
+  useEffect(() => {
+    const sessions = [proxySession, incognitoProxySession].filter(Boolean) as Array<{
+      sessionId: string;
+      sig: string;
+    }>;
+    if (sessions.length === 0) return;
+    let cancelled = false;
+    const syncCounts = async () => {
+      let total = 0;
+      await Promise.all(
+        sessions.map(async (s) => {
+          try {
+            const resp = await fetch(
+              `/api/browser/session/data?ctx=${encodeURIComponent(s.sessionId)}&sig=${encodeURIComponent(s.sig)}`
+            );
+            if (!resp.ok) return;
+            const data = (await resp.json()) as { blockedTrackerCount?: number };
+            total += Number(data.blockedTrackerCount) || 0;
+          } catch {
+            // ignore transient network errors
+          }
+        })
+      );
+      if (!cancelled) setTrackersBlockedCount(total);
+    };
+    void syncCounts();
+    const timer = window.setInterval(() => void syncCounts(), 15000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [proxySession, incognitoProxySession, activeTab?.url]);
+
+  // Optional DNS prefetch hints for top bookmarked/speed-dial origins when user enables it
+  useEffect(() => {
+    const selector = 'link[data-m2m-dns-prefetch="1"]';
+    document.head.querySelectorAll(selector).forEach((el) => el.remove());
+    if (!settings.dnsPrefetch) return;
+    const origins = new Set<string>();
+    for (const s of shortcuts.slice(0, 8)) {
+      try {
+        const u = new URL(s.url);
+        if (u.protocol === 'https:') origins.add(u.origin);
+      } catch {
+        // skip invalid
+      }
+    }
+    origins.forEach((origin) => {
+      const link = document.createElement('link');
+      link.rel = 'dns-prefetch';
+      link.href = origin;
+      link.setAttribute('data-m2m-dns-prefetch', '1');
+      document.head.appendChild(link);
+    });
+    return () => {
+      document.head.querySelectorAll(selector).forEach((el) => el.remove());
+    };
+  }, [settings.dnsPrefetch, shortcuts]);
 
   // Listen to M2M Browser proxy iframe bridge messages (nav, title, loaded, open_tab, download_file, session_expired)
   useEffect(() => {
@@ -633,14 +693,11 @@ export function M2MBrowserShell({
         readerMode: settings.lowDataMode,
         lastActiveAt: Date.now(),
       });
-      if (settings.trackerShield) {
-        setTrackersBlockedCount((c) => c + 1 + Math.floor(Math.random() * 3));
-      }
       recordVisit(getHostnameLabel(safe), safe, settings.defaultEngine, targetTab?.incognito);
       loadSafetyCheck(tabId, safe);
       loadReaderContent(tabId, safe);
     },
-    [tabs, settings.lowDataMode, settings.trackerShield, settings.defaultEngine, updateTab, recordVisit, loadSafetyCheck, loadReaderContent]
+    [tabs, settings.lowDataMode, settings.defaultEngine, updateTab, recordVisit, loadSafetyCheck, loadReaderContent]
   );
 
   useEffect(() => {
@@ -1074,6 +1131,24 @@ export function M2MBrowserShell({
             setShowAiDrawer(true);
           }}
           onUpdateTab={updateTab}
+          onClearCookiesAndCache={async () => {
+            const sessions = [proxySession, incognitoProxySession].filter(Boolean) as Array<{
+              sessionId: string;
+              sig: string;
+            }>;
+            await Promise.allSettled([
+              ...sessions.map((s) =>
+                fetch(
+                  `/api/browser/session/data?ctx=${encodeURIComponent(s.sessionId)}&sig=${encodeURIComponent(
+                    s.sig
+                  )}&cookies=1&storage=1`,
+                  { method: 'DELETE' }
+                )
+              ),
+              fetch('/api/browser/doh/cache/clear', { method: 'POST' }),
+            ]);
+            setTrackersBlockedCount(0);
+          }}
         />
       );
     }

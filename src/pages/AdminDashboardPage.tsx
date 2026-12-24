@@ -102,17 +102,18 @@ interface AdminRevenueAnalyticsPayload {
     refundId?: string;
   }>;
   usage: {
-    trackedUsers: number;
-    totalRequestsToday: number;
-    totalLifetimeRequests: number;
-    totalCirculatingCredits: number;
-    topTools: Array<{ toolId: string; count: number }>;
+    activeTrackedUsers: number;
+    requestsTodayTotal: number;
+    requestsAllTimeTotal: number;
+    totalCreditsCirculating: number;
+    topTools: Array<{ toolId: string; requests: number }>;
     topUsers: Array<{
       uid: string;
       email: string;
       requestsToday: number;
       totalRequests: number;
       creditsBalance: number;
+      lastToolId?: string;
     }>;
   };
 }
@@ -177,8 +178,54 @@ export function AdminDashboardPage() {
       setLogs(l);
       setSubs(s);
       setMessages(m);
-      if (analyticsResp && analyticsResp.revenue && analyticsResp.usage) {
-        setRevenueAnalytics(analyticsResp as AdminRevenueAnalyticsPayload);
+      if (analyticsResp && typeof analyticsResp === 'object' && analyticsResp.revenue && analyticsResp.usage) {
+        const rev = analyticsResp.revenue;
+        const usg = analyticsResp.usage;
+        setRevenueAnalytics({
+          revenue: {
+            totalRevenueInr: Number(rev.totalRevenueInr ?? 0) || 0,
+            totalRefundedInr: Number(rev.totalRefundedInr ?? 0) || 0,
+            estimatedMrrInr: Number(rev.estimatedMrrInr ?? 0) || 0,
+            paidInvoiceCount: Number(rev.paidInvoiceCount ?? 0) || 0,
+            refundedInvoiceCount: Number(rev.refundedInvoiceCount ?? 0) || 0,
+            activeSubscriptionCount: Number(rev.activeSubscriptionCount ?? 0) || 0,
+            failedPaymentCount: Number(rev.failedPaymentCount ?? 0) || 0,
+          },
+          recentInvoices: Array.isArray(analyticsResp.recentInvoices)
+            ? analyticsResp.recentInvoices
+            : [],
+          usage: {
+            activeTrackedUsers: Number(usg.activeTrackedUsers ?? usg.trackedUsers ?? 0) || 0,
+            requestsTodayTotal: Number(usg.requestsTodayTotal ?? usg.totalRequestsToday ?? 0) || 0,
+            requestsAllTimeTotal: Number(usg.requestsAllTimeTotal ?? usg.totalLifetimeRequests ?? 0) || 0,
+            totalCreditsCirculating: Number(usg.totalCreditsCirculating ?? usg.totalCirculatingCredits ?? 0) || 0,
+            topTools: Array.isArray(usg.topTools)
+              ? usg.topTools.map((t: { toolId?: string; requests?: number; count?: number }) => ({
+                  toolId: String(t.toolId ?? 'unknown'),
+                  requests: Number(t.requests ?? t.count ?? 0) || 0,
+                }))
+              : [],
+            topUsers: Array.isArray(usg.topUsers)
+              ? usg.topUsers.map(
+                  (usr: {
+                    uid?: string;
+                    email?: string;
+                    requestsToday?: number;
+                    totalRequests?: number;
+                    creditsBalance?: number;
+                    lastToolId?: string;
+                  }) => ({
+                    uid: String(usr.uid ?? ''),
+                    email: String(usr.email ?? 'unknown'),
+                    requestsToday: Number(usr.requestsToday ?? 0) || 0,
+                    totalRequests: Number(usr.totalRequests ?? 0) || 0,
+                    creditsBalance: Number(usr.creditsBalance ?? 0) || 0,
+                    lastToolId: usr.lastToolId,
+                  })
+                )
+              : [],
+          },
+        });
       }
       if (engineResp && (engineResp.mode === 'hybrid' || engineResp.mode === 'self_only')) {
         setEngineMode(engineResp.mode);
@@ -646,49 +693,49 @@ export function AdminDashboardPage() {
                     <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
                       <p className="text-[11px] text-slate-500">Total Revenue (INR)</p>
                       <p className="mt-1 font-mono text-xl font-bold tabular-nums text-slate-900 dark:text-white">
-                        ₹{revenueAnalytics.revenue.totalRevenueInr.toLocaleString('en-IN')}
+                        ₹{(Number(revenueAnalytics.revenue?.totalRevenueInr) || 0).toLocaleString('en-IN')}
                       </p>
                     </div>
                     <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
                       <p className="text-[11px] text-slate-500">Estimated MRR</p>
                       <p className="mt-1 font-mono text-xl font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
-                        ₹{revenueAnalytics.revenue.estimatedMrrInr.toLocaleString('en-IN')}
+                        ₹{(Number(revenueAnalytics.revenue?.estimatedMrrInr) || 0).toLocaleString('en-IN')}
                       </p>
                     </div>
                     <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
                       <p className="text-[11px] text-slate-500">Active Subs / Failed</p>
                       <p className="mt-1 font-mono text-xl font-bold tabular-nums text-slate-900 dark:text-white">
-                        {revenueAnalytics.revenue.activeSubscriptionCount} / {revenueAnalytics.revenue.failedPaymentCount}
+                        {Number(revenueAnalytics.revenue?.activeSubscriptionCount) || 0} / {Number(revenueAnalytics.revenue?.failedPaymentCount) || 0}
                       </p>
                     </div>
                     <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
                       <p className="text-[11px] text-slate-500">Refunded Total</p>
                       <p className="mt-1 font-mono text-xl font-bold tabular-nums text-amber-700 dark:text-amber-400">
-                        ₹{revenueAnalytics.revenue.totalRefundedInr.toLocaleString('en-IN')}
+                        ₹{(Number(revenueAnalytics.revenue?.totalRefundedInr) || 0).toLocaleString('en-IN')}
                       </p>
                     </div>
                     <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
                       <p className="text-[11px] text-slate-500">API Requests Today</p>
                       <p className="mt-1 font-mono text-xl font-bold tabular-nums text-slate-900 dark:text-white">
-                        {revenueAnalytics.usage.totalRequestsToday.toLocaleString()}
+                        {(Number(revenueAnalytics.usage?.requestsTodayTotal) || 0).toLocaleString()}
                       </p>
                     </div>
                     <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
                       <p className="text-[11px] text-slate-500">Tracked Users</p>
                       <p className="mt-1 font-mono text-xl font-bold tabular-nums text-slate-900 dark:text-white">
-                        {revenueAnalytics.usage.trackedUsers}
+                        {(Number(revenueAnalytics.usage?.activeTrackedUsers) || 0).toLocaleString()}
                       </p>
                     </div>
                     <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
                       <p className="text-[11px] text-slate-500">Lifetime Tracked Runs</p>
                       <p className="mt-1 font-mono text-xl font-bold tabular-nums text-slate-900 dark:text-white">
-                        {revenueAnalytics.usage.totalLifetimeRequests.toLocaleString()}
+                        {(Number(revenueAnalytics.usage?.requestsAllTimeTotal) || 0).toLocaleString()}
                       </p>
                     </div>
                     <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
                       <p className="text-[11px] text-slate-500">Circulating Credits</p>
                       <p className="mt-1 font-mono text-xl font-bold tabular-nums text-indigo-700 dark:text-indigo-400">
-                        {revenueAnalytics.usage.totalCirculatingCredits.toLocaleString()}
+                        {(Number(revenueAnalytics.usage?.totalCreditsCirculating) || 0).toLocaleString()}
                       </p>
                     </div>
                   </div>
@@ -697,7 +744,7 @@ export function AdminDashboardPage() {
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
                       Recent Verified Invoices &amp; Refunds
                     </h3>
-                    {revenueAnalytics.recentInvoices.length === 0 ? (
+                    {(revenueAnalytics.recentInvoices ?? []).length === 0 ? (
                       <p className="text-xs text-slate-500">No verified invoices recorded yet.</p>
                     ) : (
                       <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
@@ -713,7 +760,7 @@ export function AdminDashboardPage() {
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                            {revenueAnalytics.recentInvoices.map((inv) => (
+                            {(revenueAnalytics.recentInvoices ?? []).map((inv) => (
                               <tr key={inv.invoiceNumber}>
                                 <td className="py-2.5 px-3 font-mono font-semibold whitespace-nowrap">
                                   {inv.invoiceNumber}
@@ -721,7 +768,7 @@ export function AdminDashboardPage() {
                                 <td className="py-2.5 px-3 truncate max-w-[180px]">{inv.email}</td>
                                 <td className="py-2.5 px-3">{inv.description}</td>
                                 <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
-                                  ₹{inv.totalInr.toFixed(2)}
+                                  ₹{(Number(inv.totalInr) || 0).toFixed(2)}
                                 </td>
                                 <td className="py-2.5 px-3 capitalize font-semibold">{inv.status}</td>
                                 <td className="py-2.5 px-3 text-right whitespace-nowrap">
@@ -770,14 +817,14 @@ export function AdminDashboardPage() {
                       <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
                         Top AI Tools (Server-Tracked)
                       </h3>
-                      {revenueAnalytics.usage.topTools.length === 0 ? (
+                      {(revenueAnalytics.usage?.topTools ?? []).length === 0 ? (
                         <p className="text-xs text-slate-500">No tracked tool requests yet.</p>
                       ) : (
                         <div className="divide-y divide-slate-200/70 dark:divide-slate-800 text-xs">
-                          {revenueAnalytics.usage.topTools.slice(0, 8).map((tool) => (
+                          {(revenueAnalytics.usage?.topTools ?? []).slice(0, 8).map((tool) => (
                             <div key={tool.toolId} className="py-1.5 flex justify-between">
                               <span className="capitalize font-medium">{tool.toolId}</span>
-                              <span className="font-mono tabular-nums">{tool.count.toLocaleString()}</span>
+                              <span className="font-mono tabular-nums">{(Number(tool.requests) || 0).toLocaleString()}</span>
                             </div>
                           ))}
                         </div>
@@ -787,15 +834,15 @@ export function AdminDashboardPage() {
                       <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
                         Top Active Users
                       </h3>
-                      {revenueAnalytics.usage.topUsers.length === 0 ? (
+                      {(revenueAnalytics.usage?.topUsers ?? []).length === 0 ? (
                         <p className="text-xs text-slate-500">No tracked users yet.</p>
                       ) : (
                         <div className="divide-y divide-slate-200/70 dark:divide-slate-800 text-xs">
-                          {revenueAnalytics.usage.topUsers.slice(0, 8).map((u) => (
+                          {(revenueAnalytics.usage?.topUsers ?? []).slice(0, 8).map((u) => (
                             <div key={u.uid} className="py-1.5 flex justify-between gap-2">
                               <span className="truncate font-medium">{u.email || u.uid}</span>
                               <span className="font-mono tabular-nums whitespace-nowrap">
-                                {u.requestsToday} today · {u.totalRequests} total
+                                {(Number(u.requestsToday) || 0).toLocaleString()} today · {(Number(u.totalRequests) || 0).toLocaleString()} total
                               </span>
                             </div>
                           ))}

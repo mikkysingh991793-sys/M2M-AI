@@ -14,6 +14,7 @@ export type AppRoute =
   | { view: 'store'; initialTab?: 'apps' | 'games' }
   | { view: 'developer' }
   | { view: 'workspace' }
+  | { view: 'open_studio' }
   | { view: 'dashboard' }
   | { view: 'billing'; preselectPlan?: 'basic' | 'pro' | 'enterprise'; preselectCycle?: 'monthly' | 'annual' }
   | { view: 'admin' }
@@ -83,6 +84,13 @@ export function Navbar({ onNavigate, onOpenAuth, onOpenSearch, onOpenApp }: Navb
               className="hover:text-[#101629] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
             >
               AI Ecosystem
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate({ view: 'open_studio' })}
+              className="font-semibold text-[#8055F7] dark:text-[#16C7DF] hover:opacity-85 transition-opacity whitespace-nowrap shrink-0"
+            >
+              Open Studio
             </button>
             <button
               type="button"
@@ -257,6 +265,16 @@ export function Navbar({ onNavigate, onOpenAuth, onOpenSearch, onOpenApp }: Navb
               className="block w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-[#101629] dark:text-[#E8ECF5] hover:bg-[#E8ECF5] dark:hover:bg-[#202B42]"
             >
               AI Ecosystem
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOpen(false);
+                onNavigate({ view: 'open_studio' });
+              }}
+              className="block w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#8055F7] dark:text-[#16C7DF] hover:bg-[#E8ECF5] dark:hover:bg-[#202B42]"
+            >
+              Open Creation Studio (Zero API Keys)
             </button>
             <button
               type="button"

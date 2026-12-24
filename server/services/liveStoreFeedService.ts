@@ -54,7 +54,7 @@ export interface LiveFeedResponse {
 
 const REFRESH_INTERVAL_MS = 60 * 1000;
 const FETCH_TIMEOUT_MS = 8000;
-const MAX_RSS_ITEMS = 50;
+const MAX_RSS_ITEMS = 100;
 
 const BLOCKED_GAMBLING_PATTERN =
   /\b(casino|gambl|roulette|blackjack|poker|rummy|teen\s*patti|slots?|jackpot|betting|sportsbook|lottery|satta|matka|wagering|real\s*money|cash\s*game|fantasy\s*cash|aviator|crash\s*bet|baccarat|craps|bingo\s*cash|spin\s*to\s*win)\b/i;
@@ -388,11 +388,13 @@ async function refreshCountryFeed(country: string): Promise<void> {
   }
 
   const job = (async () => {
-    const [topAppsRes, newAppsRes, topGamesRes, newGamesRes] = await Promise.all([
+    const [topAppsRes, newAppsRes, newAllAppsRes, topGamesRes, newGamesRes, newAllGamesRes] = await Promise.all([
       fetchJsonWithTimeout(`https://itunes.apple.com/${country}/rss/topfreeapplications/limit=${MAX_RSS_ITEMS}/json`),
       fetchJsonWithTimeout(`https://itunes.apple.com/${country}/rss/newfreeapplications/limit=${MAX_RSS_ITEMS}/json`),
+      fetchJsonWithTimeout(`https://itunes.apple.com/${country}/rss/newapplications/limit=${MAX_RSS_ITEMS}/json`),
       fetchJsonWithTimeout(`https://itunes.apple.com/${country}/rss/topfreeapplications/limit=${MAX_RSS_ITEMS}/genre=6014/json`),
       fetchJsonWithTimeout(`https://itunes.apple.com/${country}/rss/newfreeapplications/limit=${MAX_RSS_ITEMS}/genre=6014/json`),
+      fetchJsonWithTimeout(`https://itunes.apple.com/${country}/rss/newapplications/limit=${MAX_RSS_ITEMS}/genre=6014/json`),
     ]);
 
     const merged = new Map<string, LiveFeedStoreItem>();
@@ -422,8 +424,10 @@ async function refreshCountryFeed(country: string): Promise<void> {
 
     pushBatch(topAppsRes, 'app', false, true);
     pushBatch(newAppsRes, 'app', true, false);
+    pushBatch(newAllAppsRes, 'app', true, false);
     pushBatch(topGamesRes, 'game', false, true);
     pushBatch(newGamesRes, 'game', true, false);
+    pushBatch(newAllGamesRes, 'game', true, false);
 
     // Only update cache if upstream returned valid real items
     if (merged.size > 0) {
@@ -436,13 +440,13 @@ async function refreshCountryFeed(country: string): Promise<void> {
         }
       }
 
-      // Cap memory safely at 260 real live entries (150 apps + 110 games max)
+      // Cap memory safely at 400 real live entries (220 apps + 180 games max)
       const apps = Array.from(merged.values())
         .filter((i) => i.kind === 'app')
-        .slice(0, 150);
+        .slice(0, 220);
       const games = Array.from(merged.values())
         .filter((i) => i.kind === 'game')
-        .slice(0, 110);
+        .slice(0, 180);
 
       state.items = [...apps, ...games];
       state.seenIds = nextSeen;

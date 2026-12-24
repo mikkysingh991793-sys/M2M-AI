@@ -1,0 +1,119 @@
+# M2M AI Ultimate — Self-Hosted GPU Worker Stack (Zero Paid API Keys)
+#
+# Run on a dedicated NVIDIA GPU server (Ubuntu 22.04+, Docker Engine, NVIDIA Container Toolkit).
+# Configure the matching URLs and OPEN_WORKER_AUTH_TOKEN in the M2M AI backend .env file.
+#
+# Usage:
+#   cp .env.worker.example .env.worker   # (or export variables in your shell)
+#   docker compose --env-file .env.worker up -d
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: m2m-redis
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+    command: ["redis-server", "--appendonly", "yes"]
+
+  comfyui:
+    image: yanwk/comfyui-boot:cu124-slim
+    container_name: m2m-comfyui
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8188:8188"
+    environment:
+      - CLI_ARGS=--listen 0.0.0.0 --port 8188 --highvram
+    volumes:
+      - ./models/comfyui:/root/ComfyUI/models
+      - ./outputs/comfyui:/root/ComfyUI/output
+      - ./inputs/comfyui:/root/ComfyUI/input
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  kokoro-tts:
+    image: ghcr.io/remsky/kokoro-fastapi-gpu:v0.2.2
+    container_name: m2m-kokoro-tts
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8880:8880"
+    environment:
+      - USE_GPU=true
+      - PYTHONPATH=/app:/app/api
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  faster-whisper:
+    image: fedirz/faster-whisper-server:latest-cuda
+    container_name: m2m-faster-whisper
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      - WHISPER__MODEL=Systran/faster-whisper-large-v3-turbo
+      - WHISPER__INFERENCE_DEVICE=cuda
+    volumes:
+      - ./models/whisper:/root/.cache/huggingface
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: m2m-ollama
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ./models/ollama:/root/.ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  worker-bridge:
+    build:
+      context: ./worker
+      dockerfile: Dockerfile
+    container_name: m2m-worker-bridge
+    restart: unless-stopped
+    ports:
+      - "0.0.0.0:8090:8090"
+    environment:
+      - OPEN_WORKER_AUTH_TOKEN=${OPEN_WORKER_AUTH_TOKEN}
+      - AVATAR_BACKEND_READY=${AVATAR_BACKEND_READY:-false}
+      - AVATAR_WEIGHTS_DIR=/models/avatar
+    volumes:
+      - ./models/avatar:/models/avatar
+      - ./outputs/avatar:/outputs/avatar
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    depends_on:
+      - redis
+
+volumes:
+  redis_data:

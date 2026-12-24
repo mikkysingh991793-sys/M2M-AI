@@ -1147,14 +1147,19 @@ export async function handleVideoIntegrationRequest(params: {
   attachments?: ValidatedAttachment[];
 }): Promise<MediaIntegrationStatus> {
   const targetModel = 'gemini-omni-1.2-flash';
-  const safeAspect = params.aspectRatio === '9:16' ? '9:16' : '16:9';
+  const safeAspect =
+    params.aspectRatio === '9:16'
+      ? '9:16'
+      : params.aspectRatio === '1:1'
+        ? '1:1'
+        : '16:9';
   const safeResolution =
     params.resolution === '1080p' || params.resolution === '360p' ? params.resolution : '720p';
   const requestedEngine = params.engine || 'auto';
 
   const parsedDurationNum = Number.parseInt((params.duration || '10s').replace(/\D/g, ''), 10);
   const clampedDurationNum = Number.isFinite(parsedDurationNum)
-    ? Math.max(8, Math.min(15, parsedDurationNum))
+    ? Math.max(5, Math.min(15, parsedDurationNum))
     : 10;
   const safeDuration = `${clampedDurationNum}s`;
 
@@ -1232,7 +1237,7 @@ export async function handleVideoIntegrationRequest(params: {
         stream: false,
         response_format: {
           type: 'video',
-          aspect_ratio: safeAspect,
+          aspect_ratio: safeAspect === '9:16' ? '9:16' : '16:9',
           duration: safeDuration,
           resolution: safeResolution,
         },

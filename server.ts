@@ -61,9 +61,17 @@ import {
 import {
   checkBrowserUrlSafety,
   normalizeBrowserAssistAction,
-  resolveDohHostname,
   runBrowserAiAssist,
 } from './server/services/browserAiService.ts';
+import {
+  clearDohCache,
+  getDohProvidersOverview,
+  probeAllOfficialDohProviders,
+  resolveDohWithOptions,
+  type DohFilteringPolicy,
+  type DohMode,
+  type DohProviderId,
+} from './server/services/dohService.ts';
 import {
   handleM2MtubeDownloadRequest,
   handleM2MtubeStreamRequest,
@@ -92,6 +100,7 @@ import { createStoryverseRouter } from './server/routes/storyverseRoutes.ts';
 import { createAccountantRouter } from './server/routes/accountantRoutes.ts';
 import { createSupportChatRouter } from './server/routes/supportChatRoutes.ts';
 import { createRazorpayRouter } from './server/routes/razorpayRoutes.ts';
+import { createOpenAiRouter } from './server/routes/openAiRoutes.ts';
 import {
   processRazorpayWebhookEvent,
   verifyRazorpayWebhookSignature,
@@ -1252,21 +1261,72 @@ async function bootstrap() {
     }
   });
 
-  // M2M Browser DNS-over-HTTPS (DoH) Encrypted Host Resolver
+  // M2M Browser Free DNS-over-HTTPS (DoH) Encrypted Host Resolver (Cloudflare / Google / Quad9 / Custom)
   app.get('/api/browser/doh', aiRateLimiter, async (req, res) => {
     const host = typeof req.query.host === 'string' ? req.query.host.trim() : '';
     if (!host) {
       res.status(400).json({ error: 'Missing host parameter.' });
       return;
     }
+    const rawProvider = typeof req.query.provider === 'string' ? req.query.provider.trim().toLowerCase() : 'cloudflare';
+    const provider: DohProviderId =
+      rawProvider === 'google' || rawProvider === 'quad9' || rawProvider === 'custom'
+        ? rawProvider
+        : 'cloudflare';
+    const mode: DohMode = req.query.mode === 'manual' ? 'manual' : 'auto';
+    const enabled = req.query.enabled !== '0' && req.query.enabled !== 'false';
+    const strictMode = req.query.strict !== '0' && req.query.strict !== 'false';
+    const autoFilteringPolicy: DohFilteringPolicy =
+      req.query.policy === 'security_filtered' ? 'security_filtered' : 'standard';
+    const recordType = req.query.type === 'AAAA' ? 'AAAA' : 'A';
+    const customEndpoint =
+      typeof req.query.customEndpoint === 'string' ? req.query.customEndpoint.trim().slice(0, 400) : '';
+    const bypassCache = req.query.bypassCache === '1' || req.query.bypassCache === 'true';
+
     try {
-      const resolution = await resolveDohHostname(host);
-      res.json(resolution);
+      const resolution = await resolveDohWithOptions({
+        hostname: host,
+        recordType,
+        enabled,
+        mode,
+        provider,
+        customEndpoint,
+        strictMode,
+        autoFilteringPolicy,
+        bypassCache,
+      });
+      res.json({
+        ...resolution,
+        provider: resolution.providerName,
+      });
     } catch (error) {
       res.status(400).json({
         error: error instanceof Error ? error.message : 'DNS-over-HTTPS lookup failed.',
       });
     }
+  });
+
+  app.get('/api/browser/doh/providers', aiRateLimiter, (_req, res) => {
+    res.json(getDohProvidersOverview());
+  });
+
+  app.post('/api/browser/doh/test-all', aiRateLimiter, async (req, res) => {
+    const testHost =
+      typeof req.body?.host === 'string' && req.body.host.trim()
+        ? req.body.host.trim().slice(0, 253)
+        : 'example.com';
+    try {
+      const report = await probeAllOfficialDohProviders(testHost);
+      res.json(report);
+    } catch (error) {
+      res.status(400).json({
+        error: error instanceof Error ? error.message : 'Unable to probe DoH providers.',
+      });
+    }
+  });
+
+  app.post('/api/browser/doh/cache/clear', aiRateLimiter, (_req, res) => {
+    res.json({ ok: true, cache: clearDohCache() });
   });
 
   // M2M Studio — Honest capability detection, authoritative plan entitlements & server-side Gemini AI tools
@@ -1422,6 +1482,9 @@ async function bootstrap() {
 
   // M2M AI Razorpay Subscriptions, Credit Packs, GST Invoices, Refunds & Revenue Analytics
   app.use('/api/razorpay', createRazorpayRouter());
+
+  // M2M AI Ultimate Zero-API-Key Open-Source Inference Gateway & Self-Hosted Workers
+  app.use('/api/open-ai', createOpenAiRouter());
 
   // Ensure unmatched /api/* endpoints always return JSON 404 instead of falling through to SPA HTML
   app.use('/api', (_req, res) => {

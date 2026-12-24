@@ -98,6 +98,13 @@ export function BrowserArchitectureModal({ isOpen, onClose }: BrowserArchitectur
               </div>
             </div>
           </div>
+
+          <div className="p-3.5 rounded-xl border border-indigo-700/40 bg-indigo-950/25 space-y-1.5">
+            <p className="font-bold text-indigo-300">Free DNS-over-HTTPS (DoH) Layer Scope</p>
+            <p className="text-slate-300 text-[11px]">
+              Official zero-cost resolvers supported: <strong>Cloudflare</strong> (<code className="text-indigo-200">cloudflare-dns.com</code>), <strong>Google Public DNS</strong> (<code className="text-indigo-200">dns.google</code>), and <strong>Quad9</strong> (<code className="text-indigo-200">dns.quad9.net</code>) plus validated HTTPS custom endpoints. Security-filtering (Quad9) and non-filtering resolvers are never mixed as uncontrolled fallbacks. Web apps cannot override global device DNS; full OS/engine-level DoH runs in native Desktop (Chromium/WebView2 flags) and Android (Private DNS / WebView).
+            </p>
+          </div>
         </div>
       </div>
     </div>

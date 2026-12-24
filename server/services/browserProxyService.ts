@@ -2830,32 +2830,134 @@ export async function handleBrowserProxyRequest(req: Request, res: Response): Pr
             ))));
 
     if (isBotBlockPage) {
-      const safeHost = escapeHtmlText(currentUrl.hostname.replace(/^www\./i, ''));
+      const cleanHost = currentUrl.hostname.replace(/^www\./i, '');
+      const safeHost = escapeHtmlText(cleanHost);
       const safeTargetHref = escapeHtmlText(currentUrl.toString());
+      const safeNativeHref = escapeHtmlText(
+        `m2mbrowser://open?url=${encodeURIComponent(currentUrl.toString())}`
+      );
+      const isAmazonRetailHost = /(?:^|\.)amazon\.(?:in|com|co\.uk|de|fr|it|es|ca|com\.au|co\.jp|sg|ae)$/i.test(
+        cleanHost
+      );
+      const amazonOrigin = `${currentUrl.protocol}//www.${cleanHost.replace(/^www\./i, '')}`;
+      const existingQuery = (
+        currentUrl.searchParams.get('k') ||
+        currentUrl.searchParams.get('field-keywords') ||
+        currentUrl.searchParams.get('q') ||
+        ''
+      ).trim();
+      const safeExistingQuery = escapeHtmlText(existingQuery);
+      const isIndiaAmazon = /\.in$/i.test(cleanHost);
+      const amazonBrandLabel = isIndiaAmazon ? 'Amazon India' : `Amazon (${cleanHost})`;
+      const googleSearchHref = escapeHtmlText(
+        `https://www.google.com/search?q=${encodeURIComponent(`site:${cleanHost}${existingQuery ? ` ${existingQuery}` : ''}`)}`
+      );
+
+      const amazonQuickLinks = isAmazonRetailHost
+        ? [
+            { label: "Today's Deals", path: '/deals' },
+            { label: 'Best Sellers', path: '/gp/bestsellers' },
+            { label: 'Mobiles', path: isIndiaAmazon ? '/mobile-phones/b/?node=1389401031' : '/s?k=smartphones' },
+            { label: 'Electronics', path: isIndiaAmazon ? '/electronics/b/?node=976419031' : '/s?k=electronics' },
+            { label: 'Fashion', path: isIndiaAmazon ? '/gp/browse.html?node=6648217031' : '/s?k=fashion' },
+            { label: 'Home & Kitchen', path: isIndiaAmazon ? '/Home-Kitchen/b/?node=976442031' : '/s?k=home+kitchen' },
+            { label: 'Your Orders', path: '/gp/css/order-history' },
+            { label: 'Cart', path: '/gp/cart/view.html' },
+            { label: 'Prime Video', path: '/gp/video/storefront' },
+          ]
+        : [];
+
+      const amazonSectionHtml = isAmazonRetailHost
+        ? `<form class="search-row" action="${escapeHtmlText(`${amazonOrigin}/s`)}" method="GET" target="_blank" rel="noopener noreferrer">
+            <input class="search-input" type="search" name="k" value="${safeExistingQuery}" placeholder="Search products on ${escapeHtmlText(amazonBrandLabel)}..." aria-label="Search products on ${escapeHtmlText(amazonBrandLabel)}" />
+            <button class="search-btn" type="submit">Search &#8599;</button>
+          </form>
+          <div class="chips">
+            ${amazonQuickLinks
+              .map(
+                (item) =>
+                  `<a class="chip" href="${escapeHtmlText(`${amazonOrigin}${item.path}`)}" target="_blank" rel="noopener noreferrer">${escapeHtmlText(item.label)}</a>`
+              )
+              .join('')}
+          </div>`
+        : '';
+
+      const primaryBtnLabel =
+        isAmazonRetailHost && existingQuery
+          ? `Open "${existingQuery.slice(0, 28)}" on ${cleanHost}`
+          : `Open ${cleanHost} in New Tab`;
+
       res.setHeader('Cache-Control', 'no-store');
       res.status(200).type('html').send(`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Open ${safeHost}</title>
+<title>${escapeHtmlText(isAmazonRetailHost ? amazonBrandLabel : `Open ${cleanHost}`)}</title>
 <style>
   *{box-sizing:border-box}
-  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0c1222;color:#e8ecf5}
-  .card{max-width:480px;width:100%;background:#151e34;border:1px solid rgba(255,255,255,.12);border-radius:18px;padding:28px;text-align:center}
-  h1{margin:0 0 10px;font-size:20px;color:#fff}
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:radial-gradient(circle at top,#182342,#0b1120 68%);color:#e8ecf5}
+  .card{max-width:560px;width:100%;background:rgba(20,29,51,.96);border:1px solid rgba(255,255,255,.12);border-radius:20px;padding:30px;text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.45)}
+  .badge{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:rgba(22,199,223,.12);border:1px solid rgba(22,199,223,.3);color:#67e8f9;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;margin-bottom:12px}
+  h1{margin:0 0 10px;font-size:22px;color:#fff;letter-spacing:-.01em}
   p{margin:0 0 18px;font-size:13px;line-height:1.6;color:#b8c3db}
-  .btn{display:inline-flex;align-items:center;justify-content:center;padding:11px 22px;border-radius:12px;background:linear-gradient(135deg,#8055f7,#16c7df);color:#fff;font-weight:700;font-size:13px;text-decoration:none}
-  .host{margin-top:14px;font-size:11px;font-family:ui-monospace,monospace;color:#7e8da8;word-break:break-all}
+  .search-row{display:flex;gap:8px;margin:0 0 14px}
+  .search-input{flex:1;min-width:0;padding:11px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.16);background:#0c1222;color:#fff;font-size:13px;outline:none}
+  .search-input:focus{border-color:#16c7df}
+  .search-btn{padding:11px 16px;border-radius:12px;border:0;background:#ff9900;color:#111827;font-weight:800;font-size:13px;cursor:pointer;white-space:nowrap}
+  .search-btn:hover{background:#ffad33}
+  .chips{display:flex;flex-wrap:wrap;justify-content:center;gap:7px;margin:0 0 20px}
+  .chip{display:inline-flex;align-items:center;padding:6px 11px;border-radius:9px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);color:#dbe4f3;font-size:11.5px;font-weight:600;text-decoration:none}
+  .chip:hover{background:rgba(255,255,255,.14);color:#fff}
+  .actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px}
+  .btn{display:inline-flex;align-items:center;justify-content:center;padding:11px 20px;border-radius:12px;background:linear-gradient(135deg,#8055f7,#16c7df);color:#fff;font-weight:700;font-size:13px;text-decoration:none;border:0;cursor:pointer}
+  .btn-sec{display:inline-flex;align-items:center;justify-content:center;padding:10px 14px;border-radius:12px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);color:#e2e8f0;font-weight:600;font-size:12px;text-decoration:none;cursor:pointer}
+  .btn-sec:hover{background:rgba(255,255,255,.13)}
+  .host{margin-top:16px;font-size:11px;font-family:ui-monospace,monospace;color:#7e8da8;word-break:break-all}
+  .tip{margin-top:12px;font-size:11.5px;color:#8fa0bd;line-height:1.5}
 </style>
 </head>
 <body>
   <div class="card">
-    <h1>Open ${safeHost} Directly</h1>
-    <p>${safeHost} uses strict browser verification or anti-proxy protection, so it cannot finish loading inside a web workspace frame. Open it directly in a new tab for full speed, sign-in, and video playback.</p>
-    <a class="btn" href="${safeTargetHref}" target="_blank" rel="noopener noreferrer">Open ${safeHost} in Browser</a>
+    <div class="badge">Direct Browser Required</div>
+    <h1>${escapeHtmlText(isAmazonRetailHost ? `${amazonBrandLabel} — Open Directly` : `Open ${cleanHost} Directly`)}</h1>
+    <p>${safeHost} requires direct browser verification (anti-bot firewall) and blocks cloud web-proxy frames. For full browsing, sign-in, cart, and checkout, launch it directly in a new tab${isAmazonRetailHost ? ' or search products below' : ''}.</p>
+    ${amazonSectionHtml}
+    <div class="actions">
+      <a class="btn" href="${safeTargetHref}" target="_blank" rel="noopener noreferrer">${escapeHtmlText(primaryBtnLabel)} &#8599;</a>
+      <a class="btn-sec" href="${safeNativeHref}">M2M Native App</a>
+      <a class="btn-sec" href="${googleSearchHref}" target="_blank" rel="noopener noreferrer">Search on Google</a>
+      <button class="btn-sec" type="button" id="m2m-copy-url">Copy Link</button>
+    </div>
     <div class="host">${safeTargetHref}</div>
+    <div class="tip">Tip: In the standalone M2M Browser Android APK, sites like ${safeHost} connect directly from your device without a cloud proxy.</div>
   </div>
+  <script>
+    (function(){
+      try {
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage({
+            __m2mBrowser: true,
+            type: "nav",
+            url: ${safeInlineJson(currentUrl.toString())},
+            title: ${safeInlineJson(isAmazonRetailHost ? amazonBrandLabel : cleanHost)}
+          }, "*");
+        }
+      } catch (_e) {}
+      var btn = document.getElementById("m2m-copy-url");
+      if (btn) {
+        btn.addEventListener("click", function() {
+          var target = ${safeInlineJson(currentUrl.toString())};
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(target).then(function() {
+              btn.textContent = "Copied!";
+              setTimeout(function() { btn.textContent = "Copy Link"; }, 1800);
+            }).catch(function() {});
+          }
+        });
+      }
+    })();
+  </script>
 </body>
 </html>`);
       return;

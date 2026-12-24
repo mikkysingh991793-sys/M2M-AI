@@ -71,11 +71,57 @@ fn m2m_browser_open_window(
     Ok(window_label)
 }
 
+#[derive(Serialize)]
+struct DohProviderSpec {
+    id: &'static str,
+    name: &'static str,
+    endpoint: &'static str,
+    filtering: bool,
+    chromium_flags: [&'static str; 2],
+}
+
+#[tauri::command]
+fn m2m_browser_doh_config() -> Vec<DohProviderSpec> {
+    vec![
+        DohProviderSpec {
+            id: "cloudflare",
+            name: "Cloudflare (1.1.1.1)",
+            endpoint: "https://cloudflare-dns.com/dns-query",
+            filtering: false,
+            chromium_flags: [
+                "--dns-over-https-mode=secure",
+                "--dns-over-https-templates=https://cloudflare-dns.com/dns-query",
+            ],
+        },
+        DohProviderSpec {
+            id: "google",
+            name: "Google Public DNS",
+            endpoint: "https://dns.google/dns-query",
+            filtering: false,
+            chromium_flags: [
+                "--dns-over-https-mode=secure",
+                "--dns-over-https-templates=https://dns.google/dns-query",
+            ],
+        },
+        DohProviderSpec {
+            id: "quad9",
+            name: "Quad9 (9.9.9.9)",
+            endpoint: "https://dns.quad9.net/dns-query",
+            filtering: true,
+            chromium_flags: [
+                "--dns-over-https-mode=secure",
+                "--dns-over-https-templates=https://dns.quad9.net/dns-query",
+            ],
+        },
+    ]
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             m2m_browser_runtime_info,
-            m2m_browser_open_window
+            m2m_browser_open_window,
+            m2m_browser_doh_config
         ])
         .run(tauri::generate_context!())
         .expect("error while running M2M desktop application");

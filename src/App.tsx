@@ -51,6 +51,9 @@ const DeveloperConsolePage = lazyWithRetry(() =>
 const M2MBrowserPortalPage = lazyWithRetry(() =>
   import('./pages/M2MBrowserPortalPage').then((m) => ({ default: m.M2MBrowserPortalPage }))
 );
+const OpenCreationStudio = lazyWithRetry(() =>
+  import('./components/OpenCreationStudio').then((m) => ({ default: m.OpenCreationStudio }))
+);
 
 function RouteLoadingFallback() {
   return (
@@ -94,6 +97,9 @@ function M2MRouter() {
       if (cleanPath === '/m2m-browser') {
         return { view: 'browser_portal' };
       }
+      if (cleanPath === '/open-studio' || cleanPath === '/open-ai-studio') {
+        return { view: 'open_studio' };
+      }
       if (cleanPath === '/privacy') return { view: 'privacy' };
       if (cleanPath === '/terms') return { view: 'terms' };
       if (cleanPath === '/refund-policy' || cleanPath === '/refund') return { view: 'refund' };
@@ -105,6 +111,7 @@ function M2MRouter() {
       if (cleanPath === '/billing' || cleanPath === '/pricing') return { view: 'billing' };
 
       const requestedView = (params.get('view') || '').trim().toLowerCase();
+      if (requestedView === 'open_studio' || requestedView === 'open-studio') return { view: 'open_studio' };
       if (requestedView === 'store') return { view: 'store', initialTab: 'apps' };
       if (requestedView === 'games') return { view: 'games' };
       if (requestedView === 'developer') return { view: 'developer' };
@@ -141,6 +148,7 @@ function M2MRouter() {
       route.view === 'store' ||
       route.view === 'developer' ||
       route.view === 'workspace' ||
+      route.view === 'open_studio' ||
       route.view === 'dashboard' ||
       route.view === 'billing' ||
       route.view === 'admin'
@@ -211,6 +219,7 @@ function M2MRouter() {
     route.view === 'store' ||
     route.view === 'developer' ||
     route.view === 'workspace' ||
+    route.view === 'open_studio' ||
     route.view === 'dashboard' ||
     route.view === 'billing' ||
     route.view === 'admin';
@@ -268,6 +277,7 @@ function M2MRouter() {
     }
     if (route.view === 'developer') return 'Developer Console';
     if (route.view === 'workspace') return 'Google Workspace';
+    if (route.view === 'open_studio') return 'Open Creation Studio';
     if (route.view === 'dashboard') return 'User Dashboard';
     if (route.view === 'billing') return 'Plans & Billing';
     if (route.view === 'admin') return 'Admin Console';
@@ -350,6 +360,12 @@ function M2MRouter() {
                 />
               )}
               {route.view === 'admin' && <AdminDashboardPage />}
+              {route.view === 'open_studio' && (
+                <OpenCreationStudio
+                  onNavigate={(r) => handleNavigate(r)}
+                  onOpenAuth={openAuth}
+                />
+              )}
             </Suspense>
           </WorkspaceLayout>
         </div>

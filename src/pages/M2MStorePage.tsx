@@ -111,8 +111,11 @@ export function M2MStorePage({
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [platformFilter, setPlatformFilter] = useState<'all' | StorePlatformTarget>('all');
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
+  const [storeCountry, setStoreCountry] = useState<string>('in');
   const [searchQuery, setSearchQuery] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(24);
+  const [playLookupInput, setPlayLookupInput] = useState('');
+  const [playLookupError, setPlayLookupError] = useState<string | null>(null);
 
   const [communityListings, setCommunityListings] = useState<StoreListingItem[]>([]);
   const [liveFeedListings, setLiveFeedListings] = useState<StoreListingItem[]>([]);
@@ -189,7 +192,7 @@ export function M2MStorePage({
   const syncLiveFeed = useCallback(async (force = false) => {
     setSyncingFeed(true);
     try {
-      const res = await fetch(`/api/dev-store/live-feed?kind=all&country=in${force ? '&force=1' : ''}`);
+      const res = await fetch(`/api/dev-store/live-feed?kind=all&country=${encodeURIComponent(storeCountry)}${force ? '&force=1' : ''}`);
       if (!res.ok) return;
       const data = (await res.json()) as {
         ok?: boolean;
@@ -211,7 +214,7 @@ export function M2MStorePage({
     } finally {
       setSyncingFeed(false);
     }
-  }, []);
+  }, [storeCountry]);
 
   useEffect(() => {
     void syncLiveFeed(false);
@@ -239,7 +242,7 @@ export function M2MStorePage({
       setLiveSearchLoading(true);
       try {
         const res = await fetch(
-          `/api/dev-store/live-search?q=${encodeURIComponent(q)}&kind=${storeKind}&country=in`,
+          `/api/dev-store/live-search?q=${encodeURIComponent(q)}&kind=${storeKind}&country=${encodeURIComponent(storeCountry)}`,
           { signal: controller.signal }
         );
         if (!res.ok) return;
@@ -258,7 +261,7 @@ export function M2MStorePage({
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [searchQuery, storeKind]);
+  }, [searchQuery, storeKind, storeCountry]);
 
   const allListings = useMemo(() => {
     const map = new Map<string, StoreListingItem>();
@@ -334,6 +337,45 @@ export function M2MStorePage({
       ? `https://play.google.com/store/search?q=${encodeURIComponent(q)}&c=${catParam}`
       : `https://play.google.com/store/${catParam}`;
   }, [searchQuery, storeKind]);
+
+  const handleOpenGooglePlayLookup = (e: React.FormEvent) => {
+    e.preventDefault();
+    setPlayLookupError(null);
+    const raw = playLookupInput.trim();
+    if (!raw) {
+      setPlayLookupError('Enter an app/game name, package ID (e.g. com.supercell.moco), or Google Play URL.');
+      return;
+    }
+    let targetUrl = '';
+    if (/^https:\/\/play\.google\.com\/store\/apps\/details\?/i.test(raw)) {
+      try {
+        const parsed = new URL(raw);
+        const pkg = parsed.searchParams.get('id') || '';
+        if (!/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/.test(pkg)) {
+          setPlayLookupError('That Google Play URL is missing a valid package ID.');
+          return;
+        }
+        targetUrl = `https://play.google.com/store/apps/details?id=${encodeURIComponent(pkg)}`;
+      } catch {
+        setPlayLookupError('Invalid Google Play URL.');
+        return;
+      }
+    } else if (/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/.test(raw)) {
+      targetUrl = `https://play.google.com/store/apps/details?id=${encodeURIComponent(raw)}`;
+    } else {
+      const catParam = storeKind === 'game' ? 'games' : 'apps';
+      targetUrl = `https://play.google.com/store/search?q=${encodeURIComponent(raw)}&c=${catParam}`;
+    }
+
+    const anchor = document.createElement('a');
+    anchor.href = targetUrl;
+    anchor.target = '_blank';
+    anchor.rel = 'noopener noreferrer';
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    setLiveUpdateNotice('Opened official Google Play Store listing in a new tab.');
+  };
 
   const openListingDetails = async (item: StoreListingItem) => {
     setActiveListing(item);
@@ -822,7 +864,22 @@ export function M2MStorePage({
               )}
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <select
+                value={storeCountry}
+                onChange={(e) => setStoreCountry(e.target.value)}
+                aria-label="Live store region"
+                className="min-h-[34px] px-2.5 py-1 rounded-lg border border-[#101629]/15 dark:border-white/15 bg-[#F6F8FC] dark:bg-[#101629] text-xs font-semibold text-[#101629] dark:text-white"
+              >
+                <option value="in">India (IN)</option>
+                <option value="us">United States (US)</option>
+                <option value="gb">United Kingdom (GB)</option>
+                <option value="jp">Japan (JP)</option>
+                <option value="sg">Singapore (SG)</option>
+                <option value="de">Germany (DE)</option>
+                <option value="br">Brazil (BR)</option>
+                <option value="au">Australia (AU)</option>
+              </select>
               <button
                 type="button"
                 onClick={() => setAutoSyncEnabled((prev) => !prev)}
@@ -845,6 +902,56 @@ export function M2MStorePage({
               </button>
             </div>
           </div>
+
+          {/* Direct Google Play Store Any-App / Package ID Launcher */}
+          <form
+            onSubmit={handleOpenGooglePlayLookup}
+            className="rounded-xl border border-[#16C7DF]/25 bg-[#16C7DF]/5 dark:bg-[#101629]/70 p-3 flex flex-col lg:flex-row lg:items-center gap-2.5"
+          >
+            <div className="flex-1 min-w-0">
+              <div className="text-[11px] font-bold text-[#0B8294] dark:text-[#7CE8F7] mb-1">
+                Google Play Store Direct Lookup — Search or open any of 3M+ new apps &amp; games
+              </div>
+              <input
+                type="text"
+                value={playLookupInput}
+                onChange={(e) => {
+                  setPlayLookupInput(e.target.value);
+                  if (playLookupError) setPlayLookupError(null);
+                }}
+                placeholder="Paste package ID (com.supercell.moco), Google Play URL, or any app/game name..."
+                className="w-full min-h-[38px] px-3 py-1.5 text-xs rounded-lg border border-[#101629]/12 dark:border-white/12 bg-white dark:bg-[#172038] text-[#101629] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#16C7DF]"
+              />
+              {playLookupError && (
+                <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-1">{playLookupError}</p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0 lg:self-end">
+              <button
+                type="submit"
+                className="min-h-[38px] px-3.5 py-1.5 rounded-lg m2m-gradient-primary text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Open on Google Play</span>
+              </button>
+              <a
+                href="https://play.google.com/store/apps"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[38px] px-3 py-1.5 rounded-lg border border-[#101629]/12 dark:border-white/12 bg-white dark:bg-[#172038] text-xs font-semibold text-[#525E7A] dark:text-[#C8D0E0] inline-flex items-center gap-1 whitespace-nowrap hover:text-[#101629] dark:hover:text-white"
+              >
+                All Play Apps <ArrowUpRight className="w-3 h-3" />
+              </a>
+              <a
+                href="https://play.google.com/store/games"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[38px] px-3 py-1.5 rounded-lg border border-[#101629]/12 dark:border-white/12 bg-white dark:bg-[#172038] text-xs font-semibold text-[#525E7A] dark:text-[#C8D0E0] inline-flex items-center gap-1 whitespace-nowrap hover:text-[#101629] dark:hover:text-white"
+              >
+                All Play Games <ArrowUpRight className="w-3 h-3" />
+              </a>
+            </div>
+          </form>
 
           {liveUpdateNotice && (
             <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-600/10 border border-emerald-600/25 text-xs text-emerald-800 dark:text-emerald-200">
@@ -919,6 +1026,25 @@ export function M2MStorePage({
                 >
                   All Games ({totalGameCount})
                 </button>
+                {[
+                  { id: 'featured', label: 'Featured Games' },
+                  { id: 'trending', label: 'Trending Games' },
+                  { id: 'new_releases', label: 'New Releases' },
+                  { id: 'popular', label: 'Popular Games' },
+                ].map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setSelectedCategory(cat.id)}
+                    className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                      selectedCategory === cat.id
+                        ? 'm2m-gradient-primary text-white'
+                        : 'bg-[#F6F8FC] dark:bg-[#101629] text-[#525E7A] dark:text-[#A4ADC2] hover:text-[#101629] dark:hover:text-white'
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                ))}
                 {STORE_GAME_CATEGORIES.map((cat) => (
                   <button
                     key={cat.id}

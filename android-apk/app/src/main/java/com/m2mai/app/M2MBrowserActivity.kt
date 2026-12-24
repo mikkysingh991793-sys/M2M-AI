@@ -17,12 +17,15 @@ import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.webkit.CookieManager
+import android.app.AlertDialog
+import android.webkit.SslErrorHandler
 import android.webkit.URLUtil
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.net.http.SslError
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -30,11 +33,16 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import kotlin.concurrent.thread
 
 /**
  * M2M Browser — Native Android Chromium/Blink WebView Browser Activity.
- * Supports multi-tab switching, Desktop User-Agent toggle, DownloadManager,
- * Biometric privacy lock, and direct links from external apps.
+ * Supports multi-tab switching, Desktop User-Agent toggle, Safe Browsing,
+ * strict TLS validation, HTTPS-First mixed content blocking, DownloadManager
+ * with risky-file warnings, Biometric privacy lock, and free DoH diagnostics.
  */
 class M2MBrowserActivity : Activity() {
 
@@ -48,6 +56,18 @@ class M2MBrowserActivity : Activity() {
     private var activeTabIndex = 0
     private var desktopMode = false
     private var privacyLocked = false
+    private var httpsFirst = true
+    private var selectedDohProvider = "cloudflare"
+
+    private val dohEndpoints = linkedMapOf(
+        "cloudflare" to "https://cloudflare-dns.com/dns-query",
+        "google" to "https://dns.google/dns-query",
+        "quad9" to "https://dns.quad9.net/dns-query"
+    )
+
+    private val riskyExtensions = listOf(
+        ".apk", ".aab", ".exe", ".msi", ".bat", ".cmd", ".ps1", ".jar", ".sh", ".iso"
+    )
 
     private lateinit var webContainer: FrameLayout
     private lateinit var urlInput: EditText
@@ -123,10 +143,17 @@ class M2MBrowserActivity : Activity() {
             setOnClickListener { toggleDesktopMode() }
         }
 
+        val dnsBtn = Button(this).apply {
+            text = "DNS"
+            setTextColor(Color.parseColor("#16C7DF"))
+            setBackgroundColor(Color.TRANSPARENT)
+            setOnClickListener { showDnsSettingsDialog() }
+        }
+
         tabCountBtn = Button(this).apply {
             text = "1"
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#2563EB"))
+            setBackgroundColor(Color.parseColor("#8055F7"))
             setOnClickListener { openNewTab("https://m2mai.online/?tool=browser") }
         }
 
@@ -140,6 +167,7 @@ class M2MBrowserActivity : Activity() {
         topBar.addView(fwdBtn)
         topBar.addView(urlInput)
         topBar.addView(desktopToggleBtn)
+        topBar.addView(dnsBtn)
         topBar.addView(tabCountBtn)
         topBar.addView(lockBtn)
 
@@ -201,7 +229,17 @@ class M2MBrowserActivity : Activity() {
             settings.mediaPlaybackRequiresUserGesture = false
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
             settings.userAgentString = if (desktopMode) desktopUa else mobileUa
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                settings.safeBrowsingEnabled = true
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                settings.mixedContentMode =
+                    if (httpsFirst) WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    else WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            }
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
 
@@ -224,24 +262,138 @@ class M2MBrowserActivity : Activity() {
                         urlInput.setText(uri.toString())
                         return false
                     }
+                    // Block unsafe schemes such as javascript:, data:, file:
                     return true
+                }
+
+                // Never disable TLS verification or bypass invalid SSL certificates
+                override fun onReceivedSslError(
+                    view: WebView?,
+                    handler: SslErrorHandler?,
+                    error: SslError?
+                ) {
+                    handler?.cancel()
+                    AlertDialog.Builder(this@M2MBrowserActivity)
+                        .setTitle("Connection Blocked — Invalid Certificate")
+                        .setMessage("This website's HTTPS certificate could not be verified. M2M Browser blocked the connection to keep your data safe.")
+                        .setPositiveButton("OK", null)
+                        .show()
                 }
             }
 
             setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
                 if (!url.startsWith("http://") && !url.startsWith("https://")) return@setDownloadListener
                 val filename = URLUtil.guessFileName(url, contentDisposition, mimetype)
-                val request = DownloadManager.Request(Uri.parse(url)).apply {
-                    setMimeType(mimetype)
-                    addRequestHeader("User-Agent", userAgent)
-                    setTitle(filename)
-                    setDescription("Downloading via M2M Browser")
-                    setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                    setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename)
+                val lowerUrl = url.lowercase()
+                val isRisky = lowerUrl.startsWith("http://") || riskyExtensions.any { lowerUrl.contains(it) }
+
+                val enqueueDownload = {
+                    val request = DownloadManager.Request(Uri.parse(url)).apply {
+                        setMimeType(mimetype)
+                        addRequestHeader("User-Agent", userAgent)
+                        setTitle(filename)
+                        setDescription("Downloading via M2M Browser")
+                        setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                        setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename)
+                    }
+                    val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                    dm.enqueue(request)
+                    Toast.makeText(this@M2MBrowserActivity, "Downloading $filename", Toast.LENGTH_SHORT).show()
                 }
-                val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-                dm.enqueue(request)
-                Toast.makeText(this@M2MBrowserActivity, "Downloading $filename", Toast.LENGTH_SHORT).show()
+
+                if (isRisky) {
+                    AlertDialog.Builder(this@M2MBrowserActivity)
+                        .setTitle("Verify Download Safety")
+                        .setMessage("'$filename' uses an unencrypted HTTP link or an executable/installer file type. Only download files from publishers you trust.")
+                        .setPositiveButton("Download Anyway") { _, _ -> enqueueDownload() }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                } else {
+                    enqueueDownload()
+                }
+            }
+        }
+    }
+
+    private fun showDnsSettingsDialog() {
+        val labels = arrayOf(
+            "Cloudflare (1.1.1.1) — Non-filtering",
+            "Google Public DNS — Non-filtering",
+            "Quad9 (9.9.9.9) — Security-filtering",
+            "Test Selected DoH Resolver",
+            "Clear Cookies & Browser Cache"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("DoH & Privacy Settings ($selectedDohProvider)")
+            .setItems(labels) { _, which ->
+                when (which) {
+                    0 -> {
+                        selectedDohProvider = "cloudflare"
+                        Toast.makeText(this, "DoH check set to Cloudflare. For system-wide DoH, enable Android Private DNS (one.one.one.one).", Toast.LENGTH_LONG).show()
+                    }
+                    1 -> {
+                        selectedDohProvider = "google"
+                        Toast.makeText(this, "DoH check set to Google DNS. For system-wide DoH, enable Android Private DNS (dns.google).", Toast.LENGTH_LONG).show()
+                    }
+                    2 -> {
+                        selectedDohProvider = "quad9"
+                        Toast.makeText(this, "DoH check set to Quad9 (security-filtering). For system-wide DoH, enable Android Private DNS (dns.quad9.net).", Toast.LENGTH_LONG).show()
+                    }
+                    3 -> testAndroidDohConnectivity()
+                    4 -> {
+                        CookieManager.getInstance().removeAllCookies(null)
+                        CookieManager.getInstance().flush()
+                        tabs.forEach { it.webView.clearCache(true) }
+                        Toast.makeText(this, "Cookies and browser cache cleared.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun testAndroidDohConnectivity() {
+        val provider = selectedDohProvider
+        val endpoint = dohEndpoints[provider] ?: "https://cloudflare-dns.com/dns-query"
+        // Minimal valid RFC 8484 wireformat A-record query for example.com (RD=1, AD=1)
+        val wireQueryB64 = "AAABIAABAAAAAAAAB2V4YW1wbGUDY29tAAABAAE"
+        val queryUrl = when (provider) {
+            "google" -> "https://dns.google/resolve?name=${URLEncoder.encode("example.com", "UTF-8")}&type=A"
+            "quad9" -> "$endpoint?dns=$wireQueryB64"
+            else -> "$endpoint?name=${URLEncoder.encode("example.com", "UTF-8")}&type=A"
+        }
+        Toast.makeText(this, "Testing $provider DoH...", Toast.LENGTH_SHORT).show()
+        thread {
+            val startMs = System.currentTimeMillis()
+            val message = try {
+                val conn = (URL(queryUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 4500
+                    readTimeout = 4500
+                    instanceFollowRedirects = false
+                    if (provider == "cloudflare") {
+                        setRequestProperty("Accept", "application/dns-json")
+                    } else if (provider == "quad9") {
+                        setRequestProperty("Accept", "application/dns-message")
+                    }
+                }
+                val code = conn.responseCode
+                val latency = System.currentTimeMillis() - startMs
+                conn.disconnect()
+                if (code in 200..299) {
+                    "$provider reachable in ${latency} ms over HTTPS (HTTP $code). Note: Android WebView uses OS Private DNS for page loads."
+                } else {
+                    "$provider returned HTTP $code (${latency} ms)."
+                }
+            } catch (e: Exception) {
+                "$provider check failed: ${e.message}"
+            }
+            runOnUiThread {
+                AlertDialog.Builder(this)
+                    .setTitle("DNS-over-HTTPS Check")
+                    .setMessage(message)
+                    .setPositiveButton("OK", null)
+                    .show()
             }
         }
     }
